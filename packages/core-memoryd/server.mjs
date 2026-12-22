@@ -1,7 +1,7 @@
 // Standalone HTTP core-memoryd server for agent-soul (zero hardcoded paths or personal IDs).
 // Single source of truth for memory, evidence, core blocks, inner state, working_mind, open_loops, expressions, intents, and P2 read-only hints.
 import { createServer } from 'node:http'
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, existsSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
@@ -21,6 +21,8 @@ import {
   buildMindHint,
 } from './mind.mjs'
 import { buildP2Hint } from './p2_style.mjs'
+import { listBackups, runBackup } from './backup.mjs'
+import { ingestItems, openCorpusDb, registerSource } from '../learning-p2/corpus_pipeline.mjs'
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -114,6 +116,25 @@ export function createMemorydServer(cfg = null) {
       }
 
       // ── Memories ────────────────────────────────────────────────
+      if (req.method === 'GET' && url.pathname === '/memories') {
+        const q = String(url.searchParams.get('q') ?? '').trim()
+        const status = ['active', 'forgotten', 'all'].includes(url.searchParams.get('status')) ? url.searchParams.get('status') : 'active'
+        const ownerFilter = String(url.searchParams.get('ownerId') ?? '').trim()
+        const visFilter = String(url.searchParams.get('visibility') ?? '').trim()
+        const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 50))
+        const clauses = ['character = ?']
+        const args = [characterId]
+        if (status !== 'all') { clauses.push('status = ?'); args.push(status) }
+        if (ownerFilter) { clauses.push('owner_ref = ?'); args.push(ownerFilter) }
+        if (['normal', 'private', 'shared'].includes(visFilter)) { clauses.push('visibility = ?'); args.push(visFilter) }
+        if (q) { clauses.push('(content LIKE ? OR keywords LIKE ?)'); args.push(`%${q}%`, `%${q}%`) }
+        const where = clauses.join(' AND ')
+        const total = db.prepare(`SELECT count(*) c FROM memories WHERE ${where}`).get(...args).c
+        const items = db.prepare(`SELECT id, kind, content, owner_ref AS ownerId, visibility, importance, importance_raw, status, source_type, recall_count, created_at, updated_at, invalid_reason
+          FROM memories WHERE ${where} ORDER BY created_at DESC LIMIT ?`).all(...args, limit)
+        return sendJson(res, 200, { ok: true, total, items })
+      }
+
       if (req.method === 'POST' && url.pathname === '/remember') {
         const body = await readBody(req)
         const content = String(body.content ?? '').trim()
@@ -219,6 +240,71 @@ export function createMemorydServer(cfg = null) {
       }
 
       // ── P2 Read-Only Style & Meme Hint ───────────────────────────
+      if (req.method === 'GET' && url.pathname === '/p2/stats') {
+        const dbPath = appCfg.paths.corpusDb
+        if (!dbPath || !existsSync(dbPath)) {
+          return sendJson(res, 200, { ok: true, exists: false, dbPath, totalItems: 0, byStatus: [], byTone: [], bySource: [] })
+        }
+        const cdb = new DatabaseSync(dbPath, { readOnly: true })
+        try {
+          const totalItems = cdb.prepare('SELECT count(*) c FROM items').get().c
+          const byStatus = cdb.prepare('SELECT quality_status AS status, count(*) c FROM items GROUP BY quality_status ORDER BY c DESC').all()
+          const byTone = cdb.prepare('SELECT tone_tier, trigger_policy, quality_status, count(*) c FROM items GROUP BY tone_tier, trigger_policy, quality_status ORDER BY c DESC').all()
+          const bySource = cdb.prepare('SELECT source_id, quality_status, count(*) c FROM items GROUP BY source_id, quality_status ORDER BY source_id, quality_status').all()
+          return sendJson(res, 200, { ok: true, exists: true, dbPath, totalItems, byStatus, byTone, bySource, enabled: appCfg.p2?.enabled === true })
+        } finally {
+          cdb.close()
+        }
+      }
+
+      if (req.method === 'POST' && url.pathname === '/p2/import') {
+        const body = await readBody(req)
+        const sourceId = String(body.sourceId || 'user-import').replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 48) || 'user-import'
+        let rawItems = Array.isArray(body.items) ? body.items : null
+        if (!rawItems && typeof body.jsonl === 'string') {
+          rawItems = body.jsonl.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => JSON.parse(l))
+        }
+        if (!rawItems || rawItems.length === 0) {
+          return sendJson(res, 400, { ok: false, error: 'items_or_jsonl_required' })
+        }
+        if (rawItems.length > 2000) {
+          return sendJson(res, 400, { ok: false, error: 'batch_too_large_max_2000' })
+        }
+        const cdb = openCorpusDb(appCfg.paths.corpusDb)
+        try {
+          registerSource(cdb, {
+            source_id: sourceId,
+            platform: String(body.platform || 'user_import'),
+            title: String(body.sourceTitle || sourceId),
+            license_tag: String(body.licenseTag || 'user-local'),
+            collector: 'agent-soul-console',
+            allow_style: body.allowStyle !== false,
+          })
+          const existing = new Set(cdb.prepare('SELECT item_id FROM items').all().map((r) => r.item_id))
+          const now = Date.now()
+          const fresh = []
+          for (let i = 0; i < rawItems.length; i++) {
+            const x = rawItems[i]
+            if (!x || typeof x !== 'object' || !x.content) continue
+            const id = String(x.item_id || `${sourceId}-${now.toString(36)}-${i}`)
+            if (existing.has(id)) continue
+            fresh.push({
+              ...x,
+              item_id: id,
+              source_id: sourceId,
+              kind: ['post', 'reply', 'comment', 'transcript', 'video_segment'].includes(x.kind) ? x.kind : 'post',
+              published_at: Number.isFinite(Number(x.published_at)) ? Number(x.published_at) : now,
+              external_id: x.external_id ?? id,
+            })
+          }
+          if (fresh.length === 0) return sendJson(res, 200, { ok: true, skipped: rawItems.length, inserted: 0 })
+          const summary = ingestItems(cdb, fresh, { now })
+          return sendJson(res, 200, { ok: true, sourceId, inserted: summary.total, skipped: rawItems.length - fresh.length, summary })
+        } finally {
+          cdb.close()
+        }
+      }
+
       if (req.method === 'GET' && url.pathname === '/p2/hint') {
         const query = url.searchParams.get('q') ?? ''
         const mode = ['both', 'style', 'meme'].includes(url.searchParams.get('mode')) ? url.searchParams.get('mode') : 'both'
@@ -314,6 +400,15 @@ export function createMemorydServer(cfg = null) {
         const b = await readBody(req)
         const out = action === 'claim' ? claimIntent(db, Number(id), Date.now()) : finishIntent(db, Number(id), String(b.status || ''), b.note ?? null, Date.now())
         return sendJson(res, out.ok ? 200 : 409, out)
+      }
+
+      // ── Backups ──────────────────────────────────────────────────
+      if (req.method === 'GET' && url.pathname === '/backups') {
+        return sendJson(res, 200, { ok: true, backupDir: appCfg.paths.backupDir, items: listBackups(appCfg) })
+      }
+      if (req.method === 'POST' && url.pathname === '/backups') {
+        const resBackup = runBackup({ cfg: appCfg, verifyRestore: true })
+        return sendJson(res, 200, resBackup)
       }
 
       // ── Raw message ingest (native channels write directly here) ─

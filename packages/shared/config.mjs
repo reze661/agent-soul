@@ -45,12 +45,13 @@ export function resolveFromRoot(p, baseDir = REPO_ROOT) {
 
 export function loadConfig({ configPath = null, skipEnv = false } = {}) {
   if (!skipEnv) loadDotEnv()
+  const readJson = (p) => JSON.parse(readFileSync(p, 'utf8').replace(/^\uFEFF/, ''))
   const examplePath = resolve(REPO_ROOT, 'soul.config.example.json')
-  const base = existsSync(examplePath) ? JSON.parse(readFileSync(examplePath, 'utf8')) : {}
+  const base = existsSync(examplePath) ? readJson(examplePath) : {}
   const chosenPath = configPath
     ? resolve(configPath)
     : (process.env.SOUL_CONFIG ? resolve(process.env.SOUL_CONFIG) : resolve(REPO_ROOT, 'soul.config.json'))
-  const userCfg = existsSync(chosenPath) ? JSON.parse(readFileSync(chosenPath, 'utf8')) : {}
+  const userCfg = existsSync(chosenPath) ? readJson(chosenPath) : {}
   const cfg = deepMerge(base, userCfg)
 
   const dataDir = process.env.SOUL_HOME

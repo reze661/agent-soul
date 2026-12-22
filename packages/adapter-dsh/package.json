@@ -1,8 +1,44 @@
 {
   "name": "agent-soul-memory-adapter",
-  "version": "1.0.0",
-  "description": "Optional thin DSH host adapter pointing to agent-soul core-memoryd HTTP API.",
+  "version": "1.1.0",
+  "description": "Native DSH plugin for agent-soul: visual Settings dashboard (Overview/Memories/Core/State/P2/Integrations/Backups), automatic prompt injection, and soul tools. Zero dependency on dsh-fish-soul.",
   "type": "module",
   "main": "./index.js",
-  "license": "MIT"
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "api-client.js",
+    "inject.js",
+    "toolkit.mjs",
+    "cordis.patch.yml"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "slots"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
 }

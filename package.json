@@ -1,6 +1,6 @@
 {
   "name": "agent-soul",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Portable, host-agnostic soul engine for AI agents: long-term memory with evidence, inner state & working mind, tiered style/meme RAG, LLM safety guard proxy, universal MCP server, and lightweight channel shells.",
   "type": "module",
   "license": "MIT",

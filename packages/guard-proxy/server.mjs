@@ -86,6 +86,44 @@ export function createGuardProxyServer(cfg = null) {
       return sendJson(res, 200, stopInfo(stopFile))
     }
 
+    // Trigger emergency STOP locally (intentional design: NO remote resume endpoint — delete data/STOP manually).
+    if (req.method === 'POST' && url.pathname === '/v1/brain/stop') {
+      const body = await readBody(req).catch(() => ({}))
+      const info = triggerStop(String(body.reason || 'console_manual'), { source: 'console_ui' }, stopFile)
+      logRow({ event: 'manual_stop', reason: body.reason || 'console_manual' })
+      return sendJson(res, 200, info)
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/brain/test') {
+      const upstreamBase = String(appCfg.llm?.baseURL || process.env.LLM_BASE_URL || '').replace(/\/+$/, '')
+      const model = String(appCfg.llm?.model || process.env.LLM_MODEL || '')
+      const apiKey = readApiKey(appCfg.llm?.apiKeyEnv || 'LLM_API_KEY')
+      if (!upstreamBase || !apiKey) {
+        return sendJson(res, 200, { ok: false, configured: false, error: 'LLM_BASE_URL 或 LLM_API_KEY 未配置（当前为离线预览模式）' })
+      }
+      const t0 = Date.now()
+      try {
+        const r = await fetch(`${upstreamBase}/chat/completions`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 16, stream: false }),
+          signal: AbortSignal.timeout(15_000),
+        })
+        const data = await r.json().catch(() => null)
+        return sendJson(res, 200, {
+          ok: r.ok,
+          configured: true,
+          status: r.status,
+          model: data?.model || model,
+          latencyMs: Date.now() - t0,
+          usage: data?.usage ?? null,
+          error: r.ok ? null : (data?.error?.message || `HTTP ${r.status}`),
+        })
+      } catch (err) {
+        return sendJson(res, 200, { ok: false, configured: true, latencyMs: Date.now() - t0, error: String(err?.message || err) })
+      }
+    }
+
     if (req.method === 'GET' && url.pathname === '/v1/brain/budget') {
       return sendJson(res, 200, budgetStatus(Date.now(), budgetOpts))
     }
@@ -140,7 +178,7 @@ export function createGuardProxyServer(cfg = null) {
         delete payload.tool_choice
       }
 
-      const upstreamBase = String(process.env.LLM_BASE_URL || appCfg.llm?.baseURL || '').replace(/\/+$/, '')
+      const upstreamBase = String(appCfg.llm?.baseURL || process.env.LLM_BASE_URL || '').replace(/\/+$/, '')
       const apiKey = readApiKey(appCfg.llm?.apiKeyEnv || 'LLM_API_KEY')
       if (!upstreamBase || !apiKey) {
         return sendJson(res, 503, { error: { message: 'Upstream LLM not configured in .env or soul.config.json', type: 'upstream_unconfigured' } })

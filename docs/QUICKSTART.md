@@ -42,25 +42,30 @@ npm stop
 npm start
 ```
 
-## 4. 接入任意 MCP Harness
+## 4. 接入 DSH 与其他 Harness
 
-确保 `core-memoryd` 正在运行（`npm start` 已启动），然后在你的客户端 MCP 配置中加入：
+### DSH 原生插件（推荐优先，含可视化设置面板）
 
-```json
-{
-  "mcpServers": {
-    "agent-soul": {
-      "command": "node",
-      "args": ["--no-warnings", "/path/to/agent-soul/bin/agent-soul.mjs", "mcp"],
-      "env": {
-        "SOUL_MEMORYD_URL": "http://127.0.0.1:8731"
-      }
-    }
-  }
-}
+确保 `core-memoryd` 与 `guard-proxy` 正在运行（`npm start` 已启动），然后执行：
+
+```bash
+dsh plugin --profile desktop add "/path/to/agent-soul/packages/adapter-dsh"
 ```
 
-暴露的 6 个工具：`soul_recall`、`soul_remember`、`soul_core`、`soul_state_hint`、`soul_mind_hint`、`soul_p2_hint`。
+重启 DSH 后，在 **「设置 → Agent Soul」** 中即可直接使用原生中文控制台（总览 / 记忆 / 人格 / 状态与心境 / P2 语料 / 接入与备份），且不依赖 `dsh-fish-soul`。
+
+### 一键接入 Claude Code / Cursor / OpenCode / Codex / 通用 MCP
+
+```bash
+node --no-warnings bin/agent-soul.mjs install claude-code --write   # 自动合并并保留 .bak 备份
+node --no-warnings bin/agent-soul.mjs install cursor --write
+node --no-warnings bin/agent-soul.mjs install opencode --write
+node --no-warnings bin/agent-soul.mjs install codex --dry-run
+```
+
+也可在控制台 `http://127.0.0.1:8780` 的「宿主接入」页直接一键复制对应配置。
+
+暴露的 6 个 MCP 工具：`soul_recall`、`soul_remember`、`soul_core`、`soul_state_hint`、`soul_mind_hint`、`soul_p2_hint`。
 
 > Windows 路径请将 `/path/to/agent-soul` 替换为实际绝对路径（JSON 中使用 `\\` 或 `/`）。
 

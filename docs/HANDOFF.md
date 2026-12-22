@@ -13,9 +13,11 @@
 
 ```text
 agent-soul/
-├── bin/agent-soul.mjs                   # 统一 CLI：init/start/stop/status/backup/audit/mcp/test
+├── bin/agent-soul.mjs                   # 统一 CLI：init/start/stop/status/backup/audit/install/mcp/test
 ├── packages/
-│   ├── shared/config.mjs                # 统一配置加载（soul.config.example.json + soul.config.json + .env + env 覆盖）
+│   ├── shared/
+│   │   ├── config.mjs                   # 统一配置加载（自动去 UTF-8 BOM + .env + env 覆盖）
+│   │   └── installers.mjs               # Harness 配置生成与安全合并器（支持 .bak 备份）
 │   ├── core-memoryd/
 │   │   ├── schema.mjs                   # memoryd.db 全量表结构与默认种子
 │   │   ├── server.mjs                   # HTTP API (:8731)
@@ -40,16 +42,20 @@ agent-soul/
 │   │   ├── eval_style_ab.mjs            # 风格 A/B 对比评测脚本
 │   │   └── fixtures/synthetic_seed.json # 脱敏合成示例语料（CC0-1.0）
 │   ├── adapter-mcp/server.mjs           # 通用 stdio MCP Server（JSON-RPC 2.0）
-│   ├── adapter-dsh/                     # 可选薄 DSH 插件适配器（不绑定任何第三方聊天插件）
-│   │   ├── package.json
+│   ├── adapter-dsh/                     # 原生 DSH 插件（含中文设置页仪表盘 + 4 工具 + 自动注入）
+│   │   ├── package.json                 # dsh.bundle.patch + dsh.client
+│   │   ├── cordis.patch.yml
 │   │   ├── toolkit.mjs                  # defineTool 兜底与 JSON Schema 转换
-│   │   ├── client.js
-│   │   ├── inject.js
-│   │   └── index.js
+│   │   ├── api-client.js                # core-memoryd / guard-proxy HTTP 客户端
+│   │   ├── inject.js                    # 同步缓存 + 异步预取
+│   │   ├── index.js                     # 宿主端入口 + 同源 /api/agent-soul/* 代理
+│   │   └── client.js                    # 零构建 __ModuleLoader__ 设置页 UI
 │   └── channels/                        # 自有轻量外壳
 │       ├── archive/index.mjs            # 独立 SQLite 消息归档 + 镜像 /raw_messages
 │       ├── core-protocol/index.mjs      # InboundEvent -> OutboundAction 统一编排器
-│       ├── cli-webui/server.mjs         # 零依赖本地 WebUI 与调试面板 (:8780)
+│       ├── cli-webui/
+│       │   ├── server.mjs               # 独立控制台 HTTP 服务 (:8780)
+│       │   └── ui.mjs                   # 7 页中文可视化灵魂控制台（含调试沙盒）
 │       └── onebot-qq/server.mjs         # 通用 OneBot 11 HTTP 适配器 (:8800)
 ├── scripts/
 │   ├── privacy_check.mjs                # 隐私/密钥/误提交文件扫描器

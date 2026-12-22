@@ -1,0 +1,4 @@
+# agent-soul DSH bundle patch: mounts the standalone agent-soul plugin (zero third-party chat plugin dependency).
+- insert:
+    - id: agent-soul
+      name: 'agent-soul-memory-adapter'

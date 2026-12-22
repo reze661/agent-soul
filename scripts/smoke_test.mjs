@@ -15,6 +15,9 @@ import { createOneBotAdapterServer } from '../packages/channels/onebot-qq/server
 import { ChatArchive } from '../packages/channels/archive/index.mjs'
 import { ingestItems, openCorpusDb, registerSource } from '../packages/learning-p2/corpus_pipeline.mjs'
 import { loadConfig } from '../packages/shared/config.mjs'
+import { installTarget, SUPPORTED_TARGETS } from '../packages/shared/installers.mjs'
+import { mountWebRoutes } from '../packages/adapter-dsh/index.js'
+import vm from 'node:vm'
 
 const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..')
 
@@ -250,9 +253,41 @@ try {
   assert.equal(tickRes.skipped, false)
   assert.ok(tickRes.processedMsgs >= 1)
 
-  // 7. WebUI & guard-proxy budget accounting (cached tokens excluded!)
+  // 7. Visual Soul Console, extended management APIs & guard-proxy budget accounting (cached tokens excluded!)
   const htmlRes = await fetch(`http://127.0.0.1:${wuiPort}/`)
   assert.equal(htmlRes.status, 200)
+  const htmlText = await htmlRes.text()
+  assert.ok(htmlText.includes('Agent Soul 控制台'), 'Console HTML should render Chinese dashboard')
+
+  const memList = await reqJson(`http://127.0.0.1:${wuiPort}/api/memories?q=coffee`)
+  assert.equal(memList.body.ok, true)
+  assert.ok(memList.body.items.length >= 1, 'Console /api/memories should return coffee memory')
+
+  const p2StatsRes = await reqJson(`http://127.0.0.1:${wuiPort}/api/p2/stats`)
+  assert.equal(p2StatsRes.body.ok, true)
+  assert.ok(p2StatsRes.body.totalItems >= 10)
+
+  const p2ImportRes = await reqJson(`http://127.0.0.1:${wuiPort}/api/p2/import`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      sourceId: 'smoke-ui-import',
+      jsonl: JSON.stringify({ item_id: 'ui-m1', kind: 'post', content: '测试新梗 | 别名：csxg | 释义：冒烟测试动态导入词条。', tone_tier: 'knowledge_only' }),
+    }),
+  })
+  assert.equal(p2ImportRes.body.ok, true)
+  assert.equal(p2ImportRes.body.inserted, 1)
+  const p2HitNew = await reqJson(`${mdUrl}/p2/hint?${new URLSearchParams({ q: 'csxg', mode: 'meme' })}`)
+  assert.ok(p2HitNew.body.memeCount >= 1, 'Dynamically imported meme alias must hit immediately via mtime reload')
+
+  const intRes = await reqJson(`http://127.0.0.1:${wuiPort}/api/integrations`)
+  assert.equal(intRes.body.ok, true)
+  assert.equal(intRes.body.items.length, SUPPORTED_TARGETS.length)
+
+  const llmTest = await reqJson(`http://127.0.0.1:${wuiPort}/api/guard/test`, { method: 'POST' })
+  assert.equal(llmTest.body.ok, true)
+  assert.equal(llmTest.body.status, 200)
+  upstreamHits = 0
+
   const chatRes = await reqJson(`http://127.0.0.1:${wuiPort}/api/chat`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ text: '下雨忘带伞在地铁口', isGroup: false }),
@@ -276,8 +311,11 @@ try {
   })
   assert.equal(obBadGroup.body.skipped, 'group_not_allowed')
 
-  // 9. STOP kill-switch (must block with 0 additional upstream LLM calls)
-  writeFileSync(cfg.paths.stopFile, JSON.stringify({ reason: 'smoke_stop' }), 'utf8')
+  // 9. STOP kill-switch via Console API (must block with 0 additional upstream LLM calls)
+  const stopTrigger = await reqJson(`http://127.0.0.1:${wuiPort}/api/guard/stop`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason: 'smoke_stop' }),
+  })
+  assert.equal(stopTrigger.body.stopped, true)
   const stopCall = await reqJson(`${gpUrl}/v1/chat/completions`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ messages: [{ role: 'user', content: 'hello during stop' }] }),
@@ -295,15 +333,57 @@ try {
   // 10. MCP stdio handshake + tools/list + tools/call
   await testMcpStdio(mdUrl)
 
-  // 11. Verified backup + restore integrity check
+  // 11. Verified backup + restore integrity check + Console /api/backups list
   const bak = runBackup({ outRoot: cfg.paths.backupDir, verifyRestore: true, keep: 3, cfg })
   assert.equal(bak.ok, true)
   assert.ok(bak.files >= 3 && bak.restored === bak.files)
+  const bakList = await reqJson(`http://127.0.0.1:${wuiPort}/api/backups`)
+  assert.equal(bakList.body.ok, true)
+  assert.ok(bakList.body.items.length >= 1)
+
+  // 12. Harness installer dry-run + safe merge write test
+  for (const t of SUPPORTED_TARGETS) {
+    const dry = installTarget(t, cfg, { write: false })
+    assert.equal(dry.ok, true, `Installer dry-run failed for ${t}`)
+  }
+  const fakeClaudeCfg = join(tmp, 'fake-claude.json')
+  writeFileSync(fakeClaudeCfg, JSON.stringify({ mcpServers: { existing: { command: 'echo', args: ['keep'] } } }, null, 2), 'utf8')
+  const merged = installTarget('claude-code', cfg, { write: true, configPathOverride: fakeClaudeCfg })
+  assert.equal(merged.ok, true)
+  assert.equal(merged.mode, 'written')
+  const parsedMerged = JSON.parse(readFileSync(fakeClaudeCfg, 'utf8'))
+  assert.ok(parsedMerged.mcpServers.existing, 'Installer must preserve existing MCP servers')
+  assert.ok(parsedMerged.mcpServers['agent-soul'], 'Installer must add agent-soul MCP server')
+  assert.ok(merged.backupPath && statSync(merged.backupPath).size > 0, 'Installer must create .bak backup')
+
+  // 13. Native DSH plugin verification (webServer routes + __ModuleLoader__ settings.section registration)
+  const registeredRoutes = []
+  assert.equal(mountWebRoutes({ webServer: { register: (r) => registeredRoutes.push(r) } }), true)
+  assert.equal(registeredRoutes[0]?.path, '/api/agent-soul')
+
+  let dshBundle = null
+  const registeredSlots = []
+  const fakeWin = { __ModuleLoader__: { load: (def) => { dshBundle = def } } }
+  vm.runInNewContext(readFileSync(resolve(ROOT, 'packages/adapter-dsh/client.js'), 'utf8'), {
+    window: fakeWin,
+    document: { getElementById: () => null, createElement: () => ({ id: '', textContent: '', parentNode: null }), head: { appendChild: () => {} } },
+  })
+  assert.equal(dshBundle?.id, 'agent-soul-memory-adapter')
+  const fakeMod = dshBundle.factory(() => ({ createElement: () => null, Component: class {}, useState: (v) => [v, () => {}], useEffect: () => {}, useCallback: (fn) => fn }))
+  fakeMod.apply({
+    effect: (fn) => fn(),
+    slots: { inject: (_s, cb) => cb(), register: (meta, comp) => registeredSlots.push({ meta, comp }) },
+  })
+  assert.equal(registeredSlots[0]?.meta?.name, 'settings.section')
+  assert.equal(registeredSlots[0]?.meta?.id, 'agent-soul')
 
   console.log(JSON.stringify({
     ok: true,
     syntaxChecked: scripts.length,
     seed: { accepted_style: seedSummary.accepted_style, knowledge_only: seedSummary.knowledge_only, rejected: seedSummary.rejected },
+    console: '7 tabs + memories + p2 dynamic import + llm probe + stop api + backups ok',
+    installer: `${SUPPORTED_TARGETS.length} targets dry-run + safe merge write ok`,
+    dshPlugin: 'webServer /api/agent-soul + settings.section agent-soul ok',
     recallIsolation: 'owner=2 group=1 stranger=0',
     budgetEffectiveTokens: bud.body.used,
     upstreamHitsDuringStop: 0,

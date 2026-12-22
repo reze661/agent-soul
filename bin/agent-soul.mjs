@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, openSync, readFileSync, unlinkSync, writeFile
 import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { ensureDataDirs, loadConfig, REPO_ROOT } from '../packages/shared/config.mjs'
+import { installTarget, SUPPORTED_TARGETS } from '../packages/shared/installers.mjs'
 import { ensureMemorydSchema } from '../packages/core-memoryd/schema.mjs'
 import { runBackup } from '../packages/core-memoryd/backup.mjs'
 import { ingestItems, openCorpusDb, registerSource } from '../packages/learning-p2/corpus_pipeline.mjs'
@@ -168,6 +169,21 @@ switch (cmd) {
     break
   }
 
+  case 'install': {
+    const target = process.argv[3] || ''
+    if (!target || target === 'list') {
+      console.log(JSON.stringify({ ok: true, supported: SUPPORTED_TARGETS, usage: 'node bin/agent-soul.mjs install <target> [--write] [--config <path>]' }, null, 2))
+      break
+    }
+    const write = process.argv.includes('--write')
+    const cfgIdx = process.argv.indexOf('--config')
+    const configPathOverride = cfgIdx >= 0 && process.argv[cfgIdx + 1] ? process.argv[cfgIdx + 1] : null
+    const res = installTarget(target, cfg, { write, configPathOverride })
+    console.log(JSON.stringify(res, null, 2))
+    if (!res.ok) process.exit(1)
+    break
+  }
+
   case 'mcp': {
     await import('../packages/adapter-mcp/server.mjs')
     break
@@ -188,6 +204,7 @@ switch (cmd) {
       '  status  Query health endpoints',
       '  backup  Snapshot SQLite DBs with SHA-256 manifest + restore verification',
       '  audit   Run P2 learning corpus safety & provenance audit',
+      '  install Generate or safely merge config for dsh | claude-code | codex | cursor | opencode | mcp',
       '  mcp     Start stdio JSON-RPC 2.0 MCP server',
       '  test    Run isolated end-to-end smoke test suite',
     ].join('\n'))

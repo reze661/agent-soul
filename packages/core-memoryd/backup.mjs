@@ -85,3 +85,27 @@ export function runBackup({ outRoot = null, verifyRestore = true, keep = 14, cfg
   }
   return { ok: true, snapDir, files: manifest.files.filter((f) => !f.skipped).length, restored }
 }
+
+export function listBackups(cfg = null) {
+  const appCfg = cfg ?? loadConfig()
+  const root = resolve(appCfg.paths.backupDir)
+  if (!existsSync(root)) return []
+  return readdirSync(root)
+    .filter((d) => d.startsWith('snap-'))
+    .sort()
+    .reverse()
+    .slice(0, 30)
+    .map((name) => {
+      const mPath = join(root, name, 'manifest.json')
+      let manifest = null
+      if (existsSync(mPath)) {
+        try { manifest = JSON.parse(readFileSync(mPath, 'utf8')) } catch { manifest = null }
+      }
+      return {
+        name,
+        path: join(root, name),
+        createdAt: manifest?.createdAt ?? null,
+        files: (manifest?.files || []).filter((f) => !f.skipped).map((f) => ({ name: f.name, bytes: f.bytes, integrity: f.integrity })),
+      }
+    })
+}

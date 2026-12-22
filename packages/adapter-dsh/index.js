@@ -1,11 +1,27 @@
-// Optional thin DSH adapter for agent-soul (zero dependency on any specific third-party chat plugin).
-// Connects DSH agent presets to agent-soul core-memoryd via HTTP API.
+// Native DSH host plugin for agent-soul (zero dependency on dsh-fish-soul).
+// 1) Mounts per-preset systemPrompt injection (core + state + working_mind + P2 hints)
+// 2) Registers 4 read-only soul tools (soul_recall, soul_state, soul_core, soul_meme)
+// 3) Registers same-origin /api/agent-soul/* HTTP routes so DSH's native Settings panel
+//    renders a full visual dashboard without CORS issues.
 import { defineTool } from './toolkit.mjs'
-import { clip, coreBlocks, p2Hint, recallMemories, stateHint } from './client.js'
+import { clip, consoleUrl, coreBlocks, guardUrl, memorydUrl, p2Hint, recallMemories, reqJson, stateHint } from './api-client.js'
 import { config, injectionText, refresh } from './inject.js'
 
-export const name = 'agent-soul-memory'
-export const inject = ['tools']
+export const name = 'agent-soul-memory-adapter'
+export const inject = ['tools', 'webServer']
+
+function sendJson(res, status, body) {
+  const s = JSON.stringify(body)
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(s) })
+  res.end(s)
+}
+
+async function readBody(req) {
+  const chunks = []
+  for await (const c of req) chunks.push(c)
+  if (!chunks.length) return {}
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
 
 function extractQueryText(payload, agent) {
   const fromContent = (c) => {
@@ -39,7 +55,122 @@ function presetOf(ctx, agent) {
   return agent?.session?.header?.agentPreset || null
 }
 
+export function mountWebRoutes(ctx) {
+  const ws = ctx?.webServer
+  if (!ws || typeof ws.register !== 'function') return false
+  ws.register({
+    kind: 'prefix',
+    path: '/api/agent-soul',
+    handler: async (req, res) => {
+      const fullUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const route = fullUrl.pathname.replace(/^\/api\/agent-soul/, '') || '/'
+      const md = memorydUrl()
+      const gp = guardUrl()
+      try {
+        if (route === '/status' && req.method === 'GET') {
+          const [memoryd, stats, state, stateRaw, mind, guard, budget, stop] = await Promise.all([
+            reqJson(md, '/health').then((r) => r.ok ? r.data : null).catch(() => null),
+            reqJson(md, '/stats').then((r) => r.ok ? r.data : null).catch(() => null),
+            reqJson(md, '/state/hint').then((r) => r.ok ? r.data : null).catch(() => null),
+            reqJson(md, '/state').then((r) => r.ok ? r.data : null).catch(() => null),
+            reqJson(md, '/mind/hint').then((r) => r.ok ? r.data : null).catch(() => null),
+            reqJson(gp, '/health').then((r) => r.ok ? r.data : null).catch(() => null),
+            reqJson(gp, '/v1/brain/budget').then((r) => r.ok ? r.data : null).catch(() => null),
+            reqJson(gp, '/v1/brain/stop').then((r) => r.ok ? r.data : null).catch(() => null),
+          ])
+          return sendJson(res, 200, { ok: true, memorydUrl: md, guardUrl: gp, consoleUrl: consoleUrl(), preset: config().preset, memoryd, stats, state, stateRaw, mind, guard, budget, stop })
+        }
+        if (route === '/memories' && req.method === 'GET') {
+          const r = await reqJson(md, `/memories${fullUrl.search}`)
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route === '/remember' && req.method === 'POST') {
+          const b = await readBody(req)
+          const r = await reqJson(md, '/remember', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route === '/forget' && req.method === 'POST') {
+          const b = await readBody(req)
+          const r = await reqJson(md, '/forget', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route === '/core' && req.method === 'GET') {
+          const r = await reqJson(md, '/core')
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route.startsWith('/core/') && req.method === 'POST') {
+          const b = await readBody(req)
+          const r = await reqJson(md, route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route === '/open_loops' && req.method === 'GET') {
+          const r = await reqJson(md, `/open_loops${fullUrl.search}`)
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route.startsWith('/open_loops') && req.method === 'POST') {
+          const b = await readBody(req)
+          const r = await reqJson(md, route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route === '/p2/stats' && req.method === 'GET') {
+          const r = await reqJson(md, '/p2/stats')
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route === '/p2/hint' && req.method === 'GET') {
+          const r = await reqJson(md, `/p2/hint${fullUrl.search}`)
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route === '/p2/import' && req.method === 'POST') {
+          const b = await readBody(req)
+          const r = await reqJson(md, '/p2/import', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }, 30000)
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route === '/guard/test' && req.method === 'POST') {
+          const r = await reqJson(gp, '/v1/brain/test', { method: 'POST' }, 20000)
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route === '/guard/stop' && req.method === 'POST') {
+          const b = await readBody(req).catch(() => ({}))
+          const r = await reqJson(gp, '/v1/brain/stop', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route === '/backups' && req.method === 'GET') {
+          const r = await reqJson(md, '/backups')
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route === '/backups' && req.method === 'POST') {
+          const r = await reqJson(md, '/backups', { method: 'POST' }, 30000)
+          return sendJson(res, r.status, r.data ?? {})
+        }
+        if (route === '/integrations' && req.method === 'GET') {
+          try {
+            const [{ loadConfig }, { buildIntegrations }] = await Promise.all([
+              import('../shared/config.mjs'),
+              import('../shared/installers.mjs'),
+            ])
+            return sendJson(res, 200, { ok: true, items: buildIntegrations(loadConfig()) })
+          } catch {
+            return sendJson(res, 200, {
+              ok: true,
+              items: [
+                { id: 'dsh', name: 'DSH (DeepSeek Harness)', mode: '原生插件（当前已加载）', recommended: true, command: `SOUL_MEMORYD_URL=${md} SOUL_GUARD_URL=${gp}` },
+                { id: 'mcp', name: '通用 MCP 客户端', mode: 'stdio JSON-RPC 2.0', recommended: false, command: 'node --no-warnings <agent-soul>/bin/agent-soul.mjs mcp' },
+              ],
+            })
+          }
+        }
+        return sendJson(res, 404, { ok: false, error: `unknown_route:${route}` })
+      } catch (err) {
+        return sendJson(res, 502, { ok: false, error: String(err?.message || err) })
+      }
+    },
+  })
+  return true
+}
+
 export function apply(ctx) {
+  try { mountWebRoutes(ctx) } catch { /* host lacks webServer */ }
+
   const injected = (globalThis[Symbol.for('agent-soul.dsh.injected')] ??= new WeakSet())
   const bySession = new Map()
 

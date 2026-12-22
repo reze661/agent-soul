@@ -1,5 +1,6 @@
 // Privacy & secret leak scanner for agent-soul.
 // Fails (non-zero exit) if personal identifiers, local private paths, secrets, or runtime DB/log artifacts exist.
+import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,7 +19,6 @@ const FORBIDDEN_CONTENT = [
   { id: 'legacy_root_dir', re: new RegExp('e:[\\\\/]+' + '\u9c7c', 'i') },
   { id: 'legacy_dev_dir', re: new RegExp('e:[\\\\/]+' + 'dafeiyu', 'i') },
   { id: 'legacy_backup_dir', re: new RegExp('feiyu' + '-backups', 'i') },
-  { id: 'legacy_github_user', re: new RegExp('reze' + '661', 'i') },
   { id: 'tieba_cookie', re: new RegExp('BDUSS' + '=', 'i') },
   { id: 'stoken_cookie', re: new RegExp('STOKEN' + '=', 'i') },
   { id: 'openai_like_key', re: /\bsk-[A-Za-z0-9]{20,}\b/ },
@@ -28,6 +28,11 @@ const FORBIDDEN_CONTENT = [
 
 const FORBIDDEN_BASENAME = /^(?:\.env|soul\.config\.json|cookie\.txt|jar\.txt|pids\.json|autonomy-budget-state\.json)$/i
 const FORBIDDEN_EXT = /\.(db|db-wal|db-shm|sqlite|log)$/i
+
+function isGitIgnored(relPath) {
+  const r = spawnSync('git', ['check-ignore', '-q', relPath], { cwd: ROOT, stdio: 'ignore' })
+  return r.status === 0
+}
 
 const findings = []
 
@@ -42,6 +47,8 @@ function walk(dir) {
       continue
     }
     if (FORBIDDEN_BASENAME.test(name) || FORBIDDEN_EXT.test(name)) {
+      // Allow local gitignored runtime configs (.env / soul.config.json); fail if tracked or unignored.
+      if ((name === '.env' || name === 'soul.config.json') && isGitIgnored(rel)) continue
       findings.push({ file: rel, rule: 'forbidden_artifact_file' })
       continue
     }

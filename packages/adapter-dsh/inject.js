@@ -1,5 +1,5 @@
-// Synchronous prompt cache + async prefetcher for optional DSH adapter.
-import { clip, coreBlocks, mindHint, p2Hint, stateHint } from './client.js'
+// Synchronous prompt cache + async prefetcher for the native DSH adapter.
+import { clip, coreBlocks, mindHint, p2Hint, stateHint } from './api-client.js'
 
 const cache = { core: '', state: '', mind: '', p2: '', p2Skipped: null, updatedAt: 0 }
 let inflight = null
