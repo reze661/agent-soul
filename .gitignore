@@ -1,0 +1,26 @@
+# Runtime data & local state (NEVER commit)
+data/
+backups/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+*.jsonl
+STOP
+
+# Local secrets & user config (use *.example.* templates)
+.env
+.env.*
+!.env.example
+soul.config.json
+cookie.txt
+jar.txt
+*.key
+*.pem
+*credentials*
+
+# OS / editor / node
+node_modules/
+.DS_Store
+Thumbs.db

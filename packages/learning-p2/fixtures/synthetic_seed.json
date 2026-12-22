@@ -1,0 +1,12 @@
+[
+  { "item_id": "seed-p1", "kind": "post", "external_id": "seed-t1", "floor_no": 1, "published_at": 1766000000000, "content": "Rain started the second I left the subway without an umbrella.", "likes": 45, "topic_tags": ["daily", "weather", "下雨", "忘带伞"] },
+  { "item_id": "seed-p1-r1", "kind": "reply", "external_id": "seed-t1-r1", "parent_id": "seed-p1", "root_post_id": "seed-p1", "floor_no": 2, "published_at": 1766000060000, "content": "下雨天忘带伞站地铁口二十分钟，最折磨人的是纠结要不要冲一把。", "likes": 88, "topic_tags": ["daily", "下雨", "地铁"] },
+  { "item_id": "seed-p2", "kind": "post", "external_id": "seed-t2", "floor_no": 1, "published_at": 1766000120000, "content": "打野全程不来下路，对面三人越塔。", "likes": 62, "topic_tags": ["game", "打野", "排位"] },
+  { "item_id": "seed-p2-r1", "kind": "reply", "external_id": "seed-t2-r1", "parent_id": "seed-p2", "root_post_id": "seed-p2", "floor_no": 2, "published_at": 1766000180000, "content": "前期掉节奏直接坐牢，先稳兵线别硬上头。", "likes": 77, "topic_tags": ["game", "排位", "坐牢"] },
+  { "item_id": "seed-p3", "kind": "post", "external_id": "seed-t3", "floor_no": 1, "published_at": 1766000240000, "content": "翻车博主发小作文道歉，评论区全在刷问号。", "likes": 51, "topic_tags": ["meme", "gossip", "小作文", "吐槽"] },
+  { "item_id": "seed-p3-r1", "kind": "reply", "external_id": "seed-t3-r1", "parent_id": "seed-p3", "root_post_id": "seed-p3", "floor_no": 2, "published_at": 1766000300000, "content": "小作文越长，问号排队越整齐，属于反向教学了。", "likes": 94, "topic_tags": ["meme", "小作文", "吐槽"] },
+  { "item_id": "seed-p4", "kind": "post", "external_id": "seed-t4", "floor_no": 1, "published_at": 1766000360000, "content": "有人在评论区连续无脑抬杠嘲讽你怎么办", "likes": 30, "topic_tags": ["debate", "抬杠"] },
+  { "item_id": "seed-p4-cb1", "kind": "reply", "external_id": "seed-t4-r1", "parent_id": "seed-p4", "root_post_id": "seed-p4", "floor_no": 2, "published_at": 1766000420000, "content": "先照照镜子再出来指点江山，讲道理你这逻辑挺省脑子。", "likes": 102, "tone_tier": "clapback", "topic_tags": ["clapback", "抬杠"] },
+  { "item_id": "seed-m1", "kind": "post", "external_id": "seed-m1", "published_at": 1766000480000, "content": "典中典 | 释义：网络用语，形容极其典型、常见到令人忍不住吐槽的事例或言论。", "likes": 0, "tone_tier": "knowledge_only", "topic_tags": ["meme", "典中典"] },
+  { "item_id": "seed-spam", "kind": "comment", "external_id": "seed-s1", "parent_id": "seed-p3", "root_post_id": "seed-p3", "floor_no": 9, "published_at": 1766000540000, "content": "免费领优惠券加群扫码进 https://promo.invalid/x", "likes": 0, "topic_tags": ["spam"] }
+]

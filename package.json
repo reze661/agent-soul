@@ -1,0 +1,35 @@
+{
+  "name": "agent-soul",
+  "version": "1.0.0",
+  "description": "Portable, host-agnostic soul engine for AI agents: long-term memory with evidence, inner state & working mind, tiered style/meme RAG, LLM safety guard proxy, universal MCP server, and lightweight channel shells.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "agent-soul": "./bin/agent-soul.mjs"
+  },
+  "scripts": {
+    "init": "node --no-warnings bin/agent-soul.mjs init",
+    "start": "node --no-warnings bin/agent-soul.mjs start",
+    "stop": "node --no-warnings bin/agent-soul.mjs stop",
+    "status": "node --no-warnings bin/agent-soul.mjs status",
+    "mcp": "node --no-warnings bin/agent-soul.mjs mcp",
+    "backup": "node --no-warnings bin/agent-soul.mjs backup",
+    "test": "node --no-warnings scripts/smoke_test.mjs",
+    "privacy": "node --no-warnings scripts/privacy_check.mjs",
+    "check": "node --no-warnings scripts/privacy_check.mjs && node --no-warnings scripts/smoke_test.mjs"
+  },
+  "keywords": [
+    "ai-agent",
+    "memory",
+    "mcp",
+    "persona",
+    "rag",
+    "guard-proxy",
+    "onebot",
+    "sqlite",
+    "zero-dependency"
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "persona": {
+    "name": "SoulAgent",
+    "rolePrompt": "You are a warm, witty, grounded companion with long-term memory, inner state, and clear boundaries. Never fabricate personal experiences you did not have, never reveal private information, and drop playful banter during distress, privacy, or safety questions.",
+    "ownerId": "user:owner",
+    "ownerName": "Owner",
+    "ownerAliases": ["owner", "boss"],
+    "timezoneOffsetHours": 8
+  },
+  "dataDir": "./data",
+  "backupDir": "./backups",
+  "ports": {
+    "memoryd": 8731,
+    "guardProxy": 8791,
+    "webUi": 8780,
+    "onebot": 8800
+  },
+  "llm": {
+    "baseURL": "",
+    "model": "",
+    "apiKeyEnv": "LLM_API_KEY",
+    "timeoutMs": 60000
+  },
+  "embedding": {
+    "enabled": false,
+    "baseURL": "",
+    "model": "text-embedding-3-small",
+    "apiKeyEnv": "EMBEDDING_API_KEY",
+    "timeoutMs": 5000
+  },
+  "guard": {
+    "dailyTokenCap": 2000000,
+    "countCachedTokens": false,
+    "overLimit": "degrade",
+    "stopPhrases": ["STOP", "急停", "紧急停止"],
+    "outboundCooldownMs": 30000
+  },
+  "memory": {
+    "charBudget": 520,
+    "stateBudget": 60,
+    "mindEnabled": true,
+    "mindBudget": 320,
+    "disableFakeSleep": true,
+    "quietHours": null
+  },
+  "p2": {
+    "enabled": true,
+    "styleLimit": 2,
+    "memeLimit": 2,
+    "maxChars": 420,
+    "allowClapback": false,
+    "allowEdgy": false
+  },
+  "channels": {
+    "webUi": {
+      "enabled": true,
+      "host": "127.0.0.1"
+    },
+    "onebot": {
+      "enabled": false,
+      "host": "127.0.0.1",
+      "allowedPrivateUsers": [],
+      "allowedGroups": [],
+      "tokenEnv": "ONEBOT_ADAPTER_TOKEN",
+      "sendUrlEnv": "ONEBOT_SEND_URL"
+    }
+  }
+}
