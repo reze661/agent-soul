@@ -31,7 +31,7 @@ async function close(server) {
 }
 
 const prompts = [], sends = [], reflections = []
-let problem, runtime, acknowledge = true
+let problem, runtime, suppress = false, acknowledge = true
 const fake = createServer(async (req, res) => {
   try {
     const chunks = []
@@ -41,7 +41,7 @@ const fake = createServer(async (req, res) => {
     if (req.url === '/v1/chat/completions') {
       assert.equal(req.headers.authorization, 'Bearer FIXTURE-MODEL')
       prompts.push(body.messages)
-      const message = { role:'assistant', content:'听起来挺有意思。' }
+      const message = { role:'assistant', content:suppress ? '[不回]' : '听起来挺有意思。' }
       if (body.response_format) {
         // Propose every supplied quote so accidentally exposed sources are observable.
         const input = JSON.parse(body.messages.at(-1).content)
@@ -92,7 +92,7 @@ try {
       id, version:'group-' + id, ...grants, ownerIsMember:true, cards:[],
       members:['11','12'].map(uid => ({
         id:uid, version:'member-' + id + '-' + uid, ...grants, approved:[],
-        from:now-60000, until:now+3600000,
+        from:now-60000, until:now+48*3600000,
       })),
     })),
   }
@@ -131,7 +131,18 @@ try {
   }
   const ownerOnly = /紫藤花架|翠绿风铃/
   const groupOnly = /玻璃海豚|同名纸鹤|纸箱|红围巾|木马|热气球|蘑菇|猫|群里有什么趣事/
+  // Space positive controls using only the fixture clock. Real reservations
+  // stay enabled, including across restarts. Withdrawals still arrive at once.
+  const lastGroup=new Map(), lastMember=new Map()
   async function chat(event) {
+    if (event.message_type==='group') {
+      const room=event.group_id, member=room+':'+event.user_id
+      const earliest=Math.max((lastGroup.get(room)??0)+16000,(lastMember.get(member)??0)+46000)
+      offset+=Math.max(0,earliest-Date.now())
+      event.time=time()
+      lastGroup.set(room,Date.now())
+      lastMember.set(member,Date.now())
+    }
     const p = prompts.length, s = sends.length
     const result = await post(event)
     assert.equal(result.delivered, acknowledge, JSON.stringify(result))
@@ -166,6 +177,60 @@ try {
 
   await restart()
   const follow = '那后来呢', memory = '你还记得我喜欢什么吗', story = '群里有什么趣事吗'
+  // A quick reply is opt-in. A previous confirmed source and a matching
+  // follow-up are both required. No second exemption or cross-actor use.
+  await chat(group('第一次问纸鹤怎么折。'))
+  offset+=7000
+  await quiet(group(follow))
+  c.quickFollow=true
+  writeFileSync(configPath,JSON.stringify(cfg))
+  await restart()
+  await quiet(group(follow)) // restarting drops the confirmed short context
+  offset+=46000
+  assert((await post(group('我把纸鹤放在书架上。'))).delivered)
+  offset+=7000
+  await quiet(group(follow,12))
+  await quiet(group('我还可以问别的吗'))
+  assert((await post(group(follow))).delivered)
+  assert.match(JSON.stringify(prompts.at(-1)),/纸鹤放在书架/)
+  offset+=7000
+  await quiet(group(follow))
+  offset+=46000
+  assert((await post(group('有只纸鹤停在窗台上。'))).delivered)
+  offset+=46000
+  suppress=true
+  const beforeSuppressed=prompts.length
+  assert.equal((await post(group(follow))).delivered,false)
+  assert.equal(prompts.length,beforeSuppressed+1)
+  suppress=false
+  offset+=7000
+  await quiet(group(follow)) // the previous confirmed input cannot unlock a newer suppressed attempt
+  offset+=3600000
+  const sourceForRecall=group('我把纸鹤放在柜子上。')
+  assert((await post(sourceForRecall)).delivered)
+  await recall({event:sourceForRecall})
+  offset+=7000
+  await quiet(group(follow))
+  offset+=46000
+  acknowledge=false
+  assert.equal((await post(group('没收到回执的纸鹤'))).delivered,false)
+  acknowledge=true
+  offset+=7000
+  await quiet(group(follow))
+  offset+=46000
+  assert((await post(group('折一只绿色纸鹤'))).delivered)
+  await quiet(group('忘掉我的群聊印象'))
+  offset+=7000
+  await quiet(group(follow))
+  policy.groups[0].members[0].version='member-71-second'
+  policy.groups[0].members[0].from=Date.now()
+  save()
+  c.quickFollow=false
+  writeFileSync(configPath,JSON.stringify(cfg))
+  offset+=3600000
+  await restart()
+  console.log('PASS quick follow-up needs an opt-in, same actor, exact follow-up and live confirmed source, including limited withdrawal')
+
   await chat(privateEvent('我把翠绿风铃收起来啦。'))
   const ambient = group('窗台有个玻璃海豚。')
   ambient.message.shift()
@@ -180,13 +245,17 @@ try {
   await ask('玻璃海豚在阳光下闪闪发亮。')
   offset += 62000
   assert.doesNotMatch(await ask(follow), /玻璃海豚/)
+  offset+=3600000
   acknowledge = false
   await chat(group('我的玻璃海豚又找到啦。'))
+  const journal=new DatabaseSync(join(dataDir,'onebot-inbox.sqlite'),{readOnly:true,allowExtension:false})
+  try {assert(journal.prepare("SELECT 1 FROM inbox WHERE state='unknown'").get())} finally {journal.close()}
   acknowledge = true
   assert.doesNotMatch(await ask(follow), /玻璃海豚/)
   await chat(privateEvent('接着聊吧。'))
   console.log('PASS direct mention, same-name and cross-group isolation, follow-up relevance, 60 s expiry and missing receipt')
 
+  offset+=3600000
   await ask('我喜欢猫')
   await restart()
   assert.doesNotMatch(await ask(memory, 12), /猫/)
@@ -198,7 +267,9 @@ try {
   assert.doesNotMatch(await ask(memory), /猫/)
   await ask('我喜欢猫')
   assert.match(await ask(memory), /猫/)
+  offset+=3600000
   await post(group('忘掉我的群聊印象'))
+  offset+=46000
   await restart()
   assert.doesNotMatch(await ask(memory), /猫/)
   console.log('PASS scoped preference survives restart, denial and explicit forgetting remove it durably')
@@ -213,7 +284,7 @@ try {
   assert.deepEqual(runtime.status().social,{state:'ready',context:true,impression:true,share:true,proactive:false})
   function draft(text, ...turns) {
     const card = {
-      id:'story-00' + room.cards.length, text, until:now+1800000, active:true,
+      id:'story-00' + room.cards.length, text, until:Date.now()+1800000, active:true,
       sources:turns.map(({ event }) => ({ userId:String(event.user_id), messageId:String(event.message_id) })),
     }
     room.cards.push(card)
@@ -242,6 +313,8 @@ try {
     assert.equal(sends[s].body.auto_escape, true)
   }
   await request()
+  // Start the card scenarios in a new 24-hour window, with the same persisted grants.
+  offset+=24*3600000
   const a = await chat(group('有个纸箱歪歪扭扭地走过客厅。'))
   const b = await chat(group('红围巾从箱底拖了一路。', 12))
   const shared = draft('群友看见一个系着红围巾的纸箱在散步。', a, b)
@@ -279,7 +352,7 @@ try {
   try {
     assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
     assert(db.prepare("SELECT 1 FROM inbox WHERE state='confirmed'").get())
-    assert(db.prepare("SELECT 1 FROM inbox WHERE state='unknown'").get())
+    assert(!db.prepare("SELECT 1 FROM inbox WHERE state='unknown'").get(), 'the 5-minute journal must expire old attempts')
   } finally { db.close() }
   console.log('PASS source recall, group reply recall and membership loss block unspent cards across restart')
 

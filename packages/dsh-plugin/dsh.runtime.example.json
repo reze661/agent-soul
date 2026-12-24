@@ -48,6 +48,7 @@
         "follow": true,
         "discoveryDir": ""
       },
+      "quickFollow": false,
       "socialPolicyPath": "",
       "allowedGroups": [],
       "participantsInformed": false,

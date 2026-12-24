@@ -81,7 +81,7 @@ export function readRuntime(path,env=process.env) {
   need(typeof c.readOwnerStore==='boolean' && typeof c.handoffId==='string','handoff')
   if (c.readOwnerStore && existsSync(location.path))need(lstatSync(location.path).isFile(),'missing_store')
   if (c.readOwnerStore && (!writer || c.handoffId))need(existsSync(cfg.paths.memorydDb),'missing_store')
-  need(typeof c.socialPolicyPath==='string','group_consent')
+  need(typeof c.quickFollow==='boolean' && typeof c.socialPolicyPath==='string','group_consent')
   if (c.socialPolicyPath) {
     const path=c.socialPolicyPath
     need(isAbsolute(path) && !/^[/\\]{2}/.test(path) && /\.json$/i.test(path),'group_consent')

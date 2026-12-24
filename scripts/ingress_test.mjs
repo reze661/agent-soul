@@ -7,7 +7,7 @@ import { createInbox, admit } from '../packages/channels/core-protocol/ingress.m
 import { SoulOrchestrator } from '../packages/channels/core-protocol/index.mjs'
 import { createOneBotAdapterServer } from '../packages/channels/onebot-qq/server.mjs'
 const home = mkdtempSync(join(tmpdir(), 'soul-ingress-'))
-const conf = { enabled: true, sessionId:'case-one', allowReflection:true, selfId: '2', ownerId: '10', allowedPrivateUsers: ['10'], allowedGroups: ['10','11'],
+const conf = { enabled: true, sessionId:'case-one', allowReflection:true, selfId: '2', ownerId: '10', allowedPrivateUsers: ['10'], allowedGroups: ['10','11','12','13','14','15','16','17','18','19','20'],
   participantsInformed: true, allowModelProcessing: true, allowOwnerContext: true, backfill: false,
   paused: false, revision: 'a', deliveryEnabled: true }
 const cfg = { paths: { dataDir: home, logsDir: home, backupDir: home }, channels: { onebot: conf },
@@ -83,7 +83,7 @@ try {
   const local = text=>app.handle({channel:'webui',channelId:'webui:local',userId:'local-owner',text})
   stopped=true
   assert.equal((await local('blocked')).mode,'stopped')
-  assert(!(await http(event(1))).delivered)
+  assert(!(await http(event(1,{group_id:19}))).delivered)
   stopped=false;failStop=true
   assert(!(await http(dm(2))).delivered)
   failStop=false
@@ -105,7 +105,8 @@ try {
   assert(!JSON.stringify(prompts[0]).includes('PRIVATE'))
   assert.deepEqual([...new Set(calls)],['/v1/brain/stop','/v1/chat/completions','/v1/brain/outbound-gate','/send_group_msg'])
   assert.deepEqual(sends[0],{group_id:10,message:'晴呀',auto_escape:true})
-  assert((await http(event(6,{message:[at]}))).delivered)
+  // Keep unrelated gating cases in separate rooms so pacing cannot mask a failed gate.
+  assert((await http(event(6,{group_id:11,message:[at]}))).delivered)
   assert.equal(prompts.length,1)
   assert((await http(dm(-5))).delivered)
   assert(JSON.stringify(prompts[1]).includes('PRIVATE-CANARY'))
@@ -119,26 +120,26 @@ try {
   console.log('PASS STOP and guard failure, explicit owner, no group reads, no QQ writes, bare mention, separate message keys')
   await http(recall(7))
   assert(!(await http(event(7))).delivered)
-  hook=()=>http(recall(8))
-  assert(!(await http(event(8))).delivered)
+  hook=()=>http(recall(8,12))
+  assert(!(await http(event(8,{group_id:12}))).delivered)
   hook=()=>{conf.revision='b'}
-  assert(!(await http(event(9))).delivered)
+  assert(!(await http(event(9,{group_id:13}))).delivered)
   hook=()=>{stopped=true}
-  assert(!(await http(event(10))).delivered)
+  assert(!(await http(event(10,{group_id:14}))).delivered)
   hook=null;stopped=false
-  sendHook=()=>http(recall(11))
-  assert(!(await http(event(11))).delivered)
+  sendHook=()=>http(recall(11,15))
+  assert(!(await http(event(11,{group_id:15}))).delivered)
   sendHook=null
   denyGate=true
-  assert(!(await http(event(12))).delivered)
+  assert(!(await http(event(12,{group_id:16}))).delivered)
   denyGate=false
   reply='[CQ:at,qq=3]'
-  assert(!(await http(event(13))).delivered)
+  assert(!(await http(event(13,{group_id:17}))).delivered)
   reply='正常回答'
   assert.equal(sends.length,3)
   noReceipt=true
-  assert.equal((await http(event(14))).delivered,false)
-  assert(!(await http(event(14))).delivered)
+  assert.equal((await http(event(14,{group_id:18}))).delivered,false)
+  assert(!(await http(event(14,{group_id:18}))).delivered)
   assert.equal(sends.length,4)
   assert.equal(reads.length+writes.length,0)
   console.log('PASS recall before input, during generation and at send, policy rotation, STOP, invalid reply, missing receipt and no retries')

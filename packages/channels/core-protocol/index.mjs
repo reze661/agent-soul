@@ -3,6 +3,7 @@
 // incoming messages into InboundEvent and receives OutboundAction from SoulOrchestrator.
 import { loadConfig } from '../../shared/config.mjs'
 import { isTicket } from './ingress.mjs'
+import { publicReplyHint } from '../onebot-qq/public-reply.mjs'
 import { publicPersona } from '../../persona/profile.mjs'
 import { OwnerContext } from './owner-context.mjs'
 import { ChatArchive } from '../archive/index.mjs'
@@ -28,7 +29,9 @@ import { ChatArchive } from '../archive/index.mjs'
  */
 
 async function fetchJson(url, init = {}, timeoutMs = 5000) {
-  const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs), ...init })
+  const deadline = AbortSignal.timeout(timeoutMs)
+  const signal = init.signal ? AbortSignal.any([init.signal,deadline]) : deadline
+  const res = await fetch(url, { redirect: 'error', ...init, signal })
   const body = await res.json().catch(() => null)
   return { ok: res.ok, status: res.status, body }
 }
@@ -68,7 +71,8 @@ export class SoulOrchestrator {
       const group=ticket && this.social?.begin(ticket)
       const scope=group?.note ?? '只回应眼前这条文字。'
       return {
-        systemPrompt: publicPersona(this.cfg) + '你正在群里接一句话。'+scope+'简短自然，不猜身份，不提私聊，不调用工具。只写纯文字，最多 150 字。',
+        systemPrompt: publicPersona(this.cfg) + scope + (ticket ? publicReplyHint(ev.text) :
+          '简短自然，不猜身份，不提私聊，不调用工具。只写纯文字，最多 150 字。'),
         history:group?.history ?? [],
         summary: { scope: 'public-turn', coreBlocks: 0, hasState: false, hasMind: false, memoryHits: 0, p2Active: false, p2Skipped: 'public', p2Chars: 0 },
         details: {},
@@ -137,8 +141,8 @@ export class SoulOrchestrator {
     }
   }
 
-  async running() {
-    const res = await fetchJson(this.guardUrl + '/v1/brain/stop', { redirect: 'error' }).catch(() => null)
+  async running(signal) {
+    const res = await fetchJson(this.guardUrl + '/v1/brain/stop', { redirect: 'error', signal }).catch(() => null)
     return res?.ok === true && res.body?.stopped === false
   }
 
@@ -153,9 +157,9 @@ export class SoulOrchestrator {
 
   async #gate(turn, allowed) {
     const valid = () => this.#bound(turn.event, turn) && allowed()
-    if (!valid() || !await this.running() || !valid()) return false
+    if (!valid() || !await this.running(turn.signal) || !valid()) return false
     const gate = await fetchJson(this.guardUrl + '/v1/brain/outbound-gate', {
-      method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
+      method: 'POST', signal:turn.signal, redirect: 'error', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ channel: 'onebot', target: turn.event.channelId, reply: true }),
     }).catch(() => null)
     return gate?.ok === true && gate.body?.allowed === true && valid()
@@ -188,13 +192,13 @@ export class SoulOrchestrator {
     const who = String(ev?.who || userId)
     const isGroup = ev?.isGroup === true
     if (!text && !ticket?.bare) return silent('error')
-    if (!valid() || !await this.running() || !valid()) return silent()
+    if (!valid() || !await this.running(ticket?.signal) || !valid()) return silent()
     if (ticket?.bare) return { ok: true, reply: '嗯？', mode: 'local', context: {}, latencyMs: Date.now() - t0 }
 
     const recent = (isGroup || ticket) ? [] : this.archive.recent(channelId, 11)
     const ctx = await this.assembleContext(ticket ? ev : { ...ev, channelId, channel, userId, isGroup, text }, ticket)
     prepared = true
-    if (!valid() || !await this.running() || !valid()) return silent()
+    if (!valid() || !await this.running(ticket?.signal) || !valid()) return silent()
     const local=ticket && !isGroup && this.ownerContext.local(ticket)
     if (local) return {ok:true,reply:local,mode:'local',context:ctx.summary,details:{},latencyMs:Date.now()-t0}
     const messages = [
@@ -206,12 +210,13 @@ export class SoulOrchestrator {
 
     // Route completion through guard-proxy (enforces STOP phrases, budget cap, usage accounting).
     const llmRes = await fetchJson(`${this.guardUrl}/v1/chat/completions`, {
+      signal:ticket?.signal,
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ model: this.cfg.llm?.model || undefined, messages, stream: false }),
     }, Number(this.cfg.llm?.timeoutMs || 60_000)).catch((err) => ({ ok: false, status: 0, body: { error: { message: String(err?.message || err) } } }))
 
-    if (!valid() || llmRes.body?.guard?.stopped || !await this.running() || !valid()) return silent()
+    if (!valid() || llmRes.body?.guard?.stopped || !await this.running(ticket?.signal) || !valid()) return silent()
     if (ticket) {
       const choice = llmRes.body?.choices?.[0]
       const msg = choice?.message

@@ -21,16 +21,20 @@ function ready(voice) {
       voice.getConfig?.()?.speak!=='never' && (voice.quotaLeft?.('tts')??1)>0
   } catch { return false }
 }
-async function renderVoice(voice,words) {
-  let timer
+async function renderVoice(voice,words,signal) {
+  let timer, cancel
   try {
+    if (signal?.aborted) return null
     const bytes=await Promise.race([voice.synthesize(words),new Promise(resolve=>{
-      timer=setTimeout(()=>resolve(null),6500)
+      cancel=()=>resolve(null)
+      timer=setTimeout(cancel,6500)
+      signal?.addEventListener('abort',cancel,{once:true})
+      if (signal?.aborted) cancel()
     })])
     if (Buffer.isBuffer(bytes) && bytes.length>0 && bytes.length<=4*1024*1024)
       return [{type:'record',data:{file:'base64://'+bytes.toString('base64')}}]
   } catch { /* one text fallback before any send */ }
-  finally {clearTimeout(timer)}
+  finally {clearTimeout(timer); if(cancel) signal?.removeEventListener('abort',cancel)}
   return null
 }
 
@@ -198,7 +202,7 @@ export class OwnerExpression {
     if (p.voice && /^\s*\[语音\]/.test(raw) && this.#allowed(t,'voice') && ready(this.voice)) {
       const words=stripForSpeech(text).text
       if (words && words.length<=100 && !noSpeech.test(words) && /[\p{L}\p{N}]/u.test(words)) {
-        const message=await renderVoice(this.voice,words)
+        const message=await renderVoice(this.voice,words,t.signal)
         if (message) return {kind:'voice',message,history:words,text}
       }
     }

@@ -85,9 +85,9 @@ export function createInbox({ now = Date.now, capacity = 2048, journal = null, o
     seen.set(k, item)
     return item
   }
-  return function receive(e, readConfig, live = () => true, since = 0) {
+  return function receive(e, readConfig, live = () => true, since = 0, signal = undefined) {
     const start = now(), cfg = readConfig(), recall = recallKey(e, cfg)
-    const delivery = cfg?.deliveryEnabled
+    const delivery = cfg?.deliveryEnabled, cfgQuick = cfg?.quickFollow
     const pin = c => JSON.stringify([c?.sessionId,c?.initiative,c?.expression,c?.ownerProfilePath,c?.readOwnerStore,c?.allowReflection,c?.ownerWriter,c?.legacyWriterStopped])
     const session = pin(cfg)
     if (recall) {
@@ -110,16 +110,16 @@ export function createInbox({ now = Date.now, capacity = 2048, journal = null, o
     const item = reserve(turn.key, start, false)
     if (!item || (journal && !journal.reserve(turn.key, start, false))) return deny('duplicate_or_capacity')
     const matches = config => {
-      if (delivery !== config?.deliveryEnabled || (!turn.event.isGroup && pin(config) !== session)) return false
+      if ((turn.event.isGroup && cfgQuick !== config?.quickFollow) || delivery !== config?.deliveryEnabled || (!turn.event.isGroup && pin(config) !== session)) return false
       const current = admit(e, config, now())
       return current.key === turn.key && current.correctionRef === turn.correctionRef && current.revision === turn.revision && current.event.userId === turn.event.userId && current.event.text === turn.event.text
     }
     const valid = () => {
       const t = now()
-      if (!live() || journal?.healthy() === false || item.revoked || t < start || t - start >= 35000 || seen.get(turn.key) !== item) return false
+      if (signal?.aborted || !live() || journal?.healthy() === false || item.revoked || t < start || t - start >= 35000 || seen.get(turn.key) !== item) return false
       return matches(readConfig())
     }
-    const ticket = Object.freeze({ ...turn, valid, matches, wasRecalled: k => seen.get(k)?.revoked === true || blockedUntil > now() || journal?.recalled(k, now()) === true })
+    const ticket = Object.freeze({ ...turn, valid, matches, signal, wasRecalled: k => seen.get(k)?.revoked === true || blockedUntil > now() || journal?.recalled(k, now()) === true })
     issued.add(ticket)
     return ticket
   }

@@ -17,7 +17,7 @@ import { styleHint } from '../packages/expression/style.mjs'
 const dir=mkdtempSync(join(tmpdir(),'expression-'))
 const c={enabled:true,ownerId:'10',selfId:'2',sessionId:'one',revision:'1',allowOwnerContext:true,allowReflection:true,
   paused:false,backfill:false,deliveryEnabled:true,participantsInformed:true,allowModelProcessing:true,
-  allowedPrivateUsers:['10'],allowedGroups:['10'],expression:{enabled:true,packDir:dir,voice:'sometimes'}}
+  allowedPrivateUsers:['10'],allowedGroups:['10','11'],expression:{enabled:true,packDir:dir,voice:'sometimes'}}
 const cfg={channels:{onebot:c},ports:{guardProxy:1,memoryd:2},persona:{rolePrompt:'PRIVATE',publicPrompt:'PUBLIC'},
   paths:{logsDir:dir,dataDir:dir,backupDir:dir,memorydDb:join(dir,'empty.db')}}
 const realFetch=globalThis.fetch, sent=[], prompts=[], spoken=[]
@@ -218,7 +218,7 @@ try {
   assert.equal(last(),'你好')
   assert.equal(spoken.length,count)
   answer='[语音]不该发'
-  assert(!(await post(groupEvent('来条语音'))).delivered)
+  assert(!(await post({...groupEvent('来条语音'),group_id:11})).delivered)
   assert(!JSON.stringify(prompts.at(-1)).includes('PRIVATE'))
   assert.equal(spoken.length,count)
   answer='好呀'
@@ -247,6 +247,17 @@ try {
   hook=null
   await send('散会了','嗯')
   const beforeCancel=sent.length
+  // A media opt-out above preserves text. A cancellation during synthesis
+  // retires the entire unsent draft even when the provider returns late.
+  const delayed=pause(), started=pause()
+  hook=async()=>{started.resolve();await delayed.promise;return blob}
+  const retired=send('来条语音','[语音]现在出发')
+  await Promise.race([started.promise,retired.then(()=>assert.fail('no voice preparation'))])
+  try {
+    assert(!(await post(privateEvent('先别发了'))).delivered)
+    assert(!(await retired).delivered)
+    assert.equal(sent.length,beforeCancel)
+  } finally {delayed.resolve()}
   hook=async()=>{await post(recall(seq));return blob}
   assert(!(await send('发条语音','[语音]好呀')).delivered)
   assert.equal(sent.length,beforeCancel)

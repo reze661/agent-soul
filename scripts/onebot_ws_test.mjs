@@ -70,6 +70,9 @@ const model = createServer(async (req, res) => {
 })
 const bridge = createServer((req, res) => { res.writeHead(404); res.end() })
 const wss = new WebSocketServer({ server: bridge })
+const realNow=Date.now
+let offset=0
+Date.now=()=>realNow()+offset
 const seconds = () => Math.floor(Date.now() / 1000)
 const dm = (id, text, time = seconds() + 1) => ({
   post_type: 'message', message_type: 'private', sub_type: 'friend', self_id: 2,
@@ -114,7 +117,7 @@ wss.on('connection', (ws, req) => {
       }
       assert(session.login && session.status && login === 2, 'unverified sender')
       assert(['send_private_msg', 'send_group_msg'].includes(action), action)
-      assert.equal(Number(params[action === 'send_private_msg' ? 'user_id' : 'group_id']), 10)
+      assert.equal(Number(params[action === 'send_private_msg' ? 'user_id' : 'group_id']), action==='send_group_msg' && sends.length===2 ? 12 : 10)
       assert.equal(params.auto_escape, true)
       sends.push({ action, message: params.message })
       if (delayReceipt) {
@@ -152,7 +155,7 @@ try {
     channels: { onebot: {
       transport: 'ws', wsUrlEnv: 'TEST_WS', tokenEnv: 'TEST_ADAPTER', enabled: true,
       selfId: '2', ownerId: '10', sessionId: 'demo', revision: 'fixture',
-      allowedPrivateUsers: ['10'], allowOwnerContext: true, allowedGroups: ['10'],
+      allowedPrivateUsers: ['10'], allowOwnerContext: true, allowedGroups: ['10','12'],
       participantsInformed: true, allowModelProcessing: true, deliveryEnabled: true,
       legacyWriterStopped: true, ownerWriter: 'disabled', readOwnerStore: false,
       allowReflection: false, initiative: { mode: 'off' }
@@ -212,8 +215,10 @@ try {
   assert(JSON.stringify(prompts.at(-1)).includes('回答私聊一'))
   post(recall(6))
   // The other conversation is a barrier: its local reply proves the notice was read.
-  post(group(7, [at]))
-  await confirmed(3, 'send_group_msg', '嗯？')
+  post({...group(7, [at]),group_id:12})
+  await until(() => sends.length===3 && status().receipt==='confirmed', 'local greeting')
+  assert.equal(sends.at(-1).action,'send_group_msg')
+  assert.match(sends.at(-1).message,/^(?:嗯？|在呢|怎么啦？|我在呀|诶，怎么了？)$/u)
   recalled.release()
   post(dm(8, '撤回之后'))
   await confirmed(4, 'send_private_msg', '回答撤回之后')
@@ -285,9 +290,11 @@ try {
   await ready(switched)
   assert.equal(sends.length,8)
   console.log('PASS account changes during generation stop the connection without forwarding the old reply')
+  offset+=46000
   post(group(20,[at,text('我喜欢猫')]))
   await confirmed(9,'send_group_msg','回答我喜欢猫')
   const pending = holdModel('你还记得我喜欢什么吗')
+  offset+=46000
   post(group(21,[at,text('你还记得我喜欢什么吗')]))
   await until(() => pending.entered,'interest lookup')
   assert.match(JSON.stringify(prompts.at(-1)),/猫猫/)
@@ -295,6 +302,7 @@ try {
   post(dm(22,'私聊不受影响'))
   await confirmed(10,'send_private_msg','回答私聊不受影响')
   pending.release()
+  offset+=46000
   post(group(23,[at,text('我喜欢摄影')]))
   await confirmed(11,'send_group_msg','回答我喜欢摄影')
   assert.equal(rt.status().social.impression,true)
@@ -305,6 +313,7 @@ try {
   assert(!rt.status().delivery)
   await ready(beforeHeartbeat)
   assert.equal(rt.status().social.impression,false)
+  offset+=46000
   post(group(24,[at,text('你还记得我喜欢什么吗')]))
   await confirmed(12,'send_group_msg','回答你还记得我喜欢什么吗')
   assert.doesNotMatch(JSON.stringify(prompts.at(-1)),/摄影|猫猫/)
@@ -318,6 +327,7 @@ try {
   if (fixtureError) throw fixtureError
   console.log('PASS unload closes the verified socket and suppresses reconnect')
 } finally {
+  Date.now=realNow
   for (const barrier of barriers.values()) barrier.release()
   await rt?.stop()
   for (const ws of wss.clients) ws.terminate()

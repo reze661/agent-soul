@@ -80,6 +80,7 @@
       "paused": false,
       "revision": "",
       "allowedPrivateUsers": [],
+      "quickFollow": false,
       "socialPolicyPath": "",
       "allowedGroups": [],
       "transport": "http",

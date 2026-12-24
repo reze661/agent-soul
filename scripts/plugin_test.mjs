@@ -111,7 +111,7 @@ try {
   const cfg={version:1,dshRuntime:{enabled:true},dataDir,ports:{onebot:port},llm:{baseURL:upstream+'/v1',model:'fixture',apiKeyEnv:'TEST_KEY'},
     persona:{ownerId:'demo',characterId:'demo',publicPrompt:'PUBLIC RULE'},
     channels:{onebot:{enabled:true,selfId:'2',ownerId:'10',allowOwnerContext:true,revision:'1',sessionId:'test',
-      allowedPrivateUsers:['10'],allowedGroups:['10'],participantsInformed:true,allowModelProcessing:true,
+      allowedPrivateUsers:['10'],allowedGroups:['10','11','12'],participantsInformed:true,allowModelProcessing:true,
       tokenEnv:'TEST_ADAPTER',sendUrlEnv:'TEST_SEND',deliveryEnabled:true,legacyWriterStopped:true,
       readOwnerStore:true,allowReflection:true,ownerWriter:'agent-soul',ownerProfilePath:join(root,'card.json'),
       expression:{enabled:true,voice:'requested',packDir:join(root,'pack')},initiative:{mode:'shadow',follow:true,plans:true}}}}
@@ -138,7 +138,7 @@ try {
   assert.equal((await off.start()).phase,'off')
   const broken=spin()
   for(const [change,issue] of [
-    [v=>v.legacyWriterStopped=false,'handoff'],[v=>v.participantsInformed=false,'group_consent'],
+    [v=>v.quickFollow='true','group_consent'],[v=>v.legacyWriterStopped=false,'handoff'],[v=>v.participantsInformed=false,'group_consent'],
     [v=>v.allowedPrivateUsers=['99'],'owner_binding'],[v=>v.ownerProfilePath=join(root,'missing'),'profile'],
     [v=>v.host='0.0.0.0','listener'],[v=>v.expression.packDir=dataDir,'pack'],
   ]){
@@ -189,7 +189,7 @@ try {
   let seq=0
   const event=(text,group=false)=>({post_type:'message',message_type:group?'group':'private',sub_type:group?'normal':'friend',
     user_id:10,sender:{user_id:10},self_id:2,message_id:++seq,time:Math.floor(Date.now()/1000)+1,
-    ...(group?{group_id:10}:{}),message:group?[{type:'at',data:{qq:2}},{type:'text',data:{text}}]:text})
+    ...(group?{group_id:group===true?10:group}:{}),message:group?[{type:'at',data:{qq:2}},{type:'text',data:{text}}]:text})
   const post=async(e,auth=token)=>{
     const response=await fetch(base+'/onebot/event',{method:'POST',headers:{'x-adapter-token':auth},body:JSON.stringify(e),signal:AbortSignal.timeout(6000)})
     return response.json()
@@ -361,7 +361,7 @@ try {
       assert.equal((await toggle('group',false)).status,200)
       changed=true
     }
-    assert(!(await send('你在吗','在呀',true)).delivered)
+    assert(!(await send('你在吗','在呀',11)).delivered)
     assert(changed)
     assert.equal(sends.length,beforeGroup)
     assert.equal((await toggle('group',true)).status,200)
@@ -370,7 +370,7 @@ try {
     assert.equal(prompts.length,beforePause)
     assert((await send('聊点别的','嗯嗯')).delivered)
     assert.equal((await toggle('group',false)).status,200)
-    assert((await send('你好呀','你好',true)).delivered)
+    assert((await send('你好呀','你好',12)).delivered)
     assert.equal((await toggle('stickers',true)).status,200)
     assert((await send('发张假笑表情包','先文字聊吧[贴图]')).delivered)
     assert.equal(typeof sends.at(-1).message,'string')

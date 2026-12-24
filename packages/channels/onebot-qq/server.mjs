@@ -9,7 +9,10 @@ import { openSocial } from './social.mjs'
 import { asksGroupStory } from './social-policy.mjs'
 import { createForward } from './forward.mjs'
 import { postAction, confirmedReceipt } from './delivery.mjs'
-import { admit, createInbox, safePublicText } from '../core-protocol/ingress.mjs'
+import { openPendingTurns } from '../core-protocol/pending-turns.mjs'
+import { openGroupPacing } from './group-pacing.mjs'
+import { allowPublicReply, groupGreeting } from './public-reply.mjs'
+import { admit, createInbox } from '../core-protocol/ingress.mjs'
 import { startReflection } from '../../core-memoryd/owner-reflection.mjs'
 import { openOwnerStore } from '../../core-memoryd/owner-store.mjs'
 import { startInitiative } from '../../initiative/scheduler.mjs'
@@ -69,12 +72,15 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   const getSendUrl=()=> opts.wsUrl || (opts.sendUrl ?? readApiKey(sendUrlEnv) ?? '').replace(/\/+$/, '')
   let social=null, initiative=null, disposed=false, receipt='none', lastAttempt=0, since=0
   const shutdown = new AbortController()
+  const pending=openPendingTurns(), greetings=new Map()
+  const pacing=openGroupPacing(journal ? appCfg.paths.dataDir : null)
   const forward = opts.wsUrl ? createForward({
     url:opts.wsUrl, token:opts.token, selfId:client.selfId, onEvent:dispatch,
     invalidate() {
       // Old work still owns its invalid ticket. Do not let it hold a fresh
       // connection's queue while the old model or voice service winds down.
       social?.reset()
+      pending.reset()
       tails.clear()
       orchestrator.pending?.clear()
       initiative?.cancel()
@@ -99,6 +105,8 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   function dispose() {
     if (disposed) return
     disposed=true
+    pending.reset()
+    pacing.close()
     shutdown.abort()
     forward?.stop()
     social?.close()
@@ -111,7 +119,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   }
   try {
     if (!opts.orchestrator && journal) {
-      social=openSocial(appCfg,{paused})
+      social=openSocial(appCfg,{paused:{has:key=>paused.has(key) || (key==='group' && !pacing.healthy())}})
       orchestrator.social=social
     }
     if (!opts.orchestrator) initiative=startInitiative(orchestrator,{url:getSendUrl,send,social,
@@ -125,7 +133,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   }
   const connected=()=>online() && ownedStore?.authorized?.()!==false && (!reflection || reflection.active())
   const count = entries => Array.isArray(entries) ? new Set(entries.map(String)).size : 0
-  const receive = createInbox({journal,onRecall:key=>{social?.recall(key); initiative?.recall(key); orchestrator.ownerContext?.recall(key); reflection?.recall(key); expression?.recall(key)}})
+  const receive = createInbox({journal,onRecall:key=>{pending.recall(key); social?.recall(key); initiative?.recall(key); orchestrator.ownerContext?.recall(key); reflection?.recall(key); expression?.recall(key)}})
   // Sequence generation, gating and receipt together, never queue recall notices.
   const tails = new Map()
   async function ordered(key, task) {
@@ -137,11 +145,13 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   }
 
   async function dispatch(ev, live, boundary) {
+    let turn
     const skip = skipped => ({ ok: true, skipped, delivered: false })
     try {
       if (!live()) return skip('expired')
       if (social?.leave(ev)) return skip('group_decrease')
-      const turn = receive(ev, () => appCfg.channels?.onebot, live, boundary)
+      const controller=new AbortController()
+      turn = receive(ev, () => appCfg.channels?.onebot, live, boundary, controller.signal)
       if (turn.skipped) {
         // Even in the ambiguous startup second, an authorized STOP is safe.
         // Do not run the model, replay a reply, or persist a chat turn.
@@ -164,7 +174,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
         return skip(turn.skipped)
       }
       const groupAt=groupEpoch, followAt=initiativeEpoch, followEnabled=!paused.has('initiative')
-      const available=()=>connected() && (!turn.event.isGroup || (!paused.has('group') && groupAt===groupEpoch))
+      const available=()=>connected() && (!turn.event.isGroup || (pacing.healthy() && !paused.has('group') && groupAt===groupEpoch))
       const group=turn.event.isGroup
       const control=group && social?.prepare(turn)
       if (turn.event.isGroup && paused.has('group'))return skip('group_paused')
@@ -178,10 +188,14 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
         return skip('stopped')
       }
       if (!available()) return skip('writer_unavailable')
+      if (control==='unavailable') return skip('unavailable')
+      const reserve=()=>pacing.reserve(turn,client.quickFollow===true && social?.quick(turn))
+      if (!pending.start(turn,controller,reserve)) return skip(group?'group_limited':'cancelled')
       const asking=!group && !turn.correctionRef && asksGroupStory(turn.event.text)
       const approved=asking && !opts.orchestrator ? social?.story(false,turn.event.text) : null
       if (!group && !asking) expression?.observe(turn)
       return await ordered(turn.event.channelId, async () => {
+        await pending.settle(turn)
         if (!available() || !turn.valid() || !live()) return skip('expired')
         if (asking && !opts.orchestrator) {
           // The question, reviewed text and fallback never enter private
@@ -193,32 +207,34 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
           const message=story?.text ?? '这会儿没有适合转述的群聊趣事。'
           if (journal && !journal.attempt(turn.key,Date.now())) return skip('unavailable')
           if (!valid() || (story && !story.claim())) return skip('withdrawn')
+          pending.submit(turn)
           const receipt=await send('send_private_msg',{user_id:Number(turn.target),message,auto_escape:true},url)
           const delivered=confirmedReceipt(receipt)
           if (journal && !disposed) journal.finish(turn.key,delivered)
           return {ok:true,mode:'local',delivered}
         }
-        if (control==='unavailable') return skip('unavailable')
         const out = control ? {ok:true,mode:'local',reply:control==='forgotten'?
           '已清除这个群里你的前文、兴趣和待分享来源，并停用这份授权。':'这份群聊印象没有启用。'} :
           await orchestrator.handle(turn.event, turn)
         if (!available() || !turn.valid() || !out.ok || !['llm', 'local'].includes(out.mode) || typeof out.reply !== 'string' ||
             !out.reply.trim() || /\[CQ:/i.test(out.reply)) return skip('suppressed')
-        if (group && (!safePublicText(out.reply, 160) || /[@＠<>【】\[\]`]|(?:^|\s)主人|[a-z0-9-]+\.(?:com|cn|org|net)\b/iu.test(out.reply))) return skip('suppressed')
-        if (group && /\[(?:语音|贴图|鱼图)\]/.test(out.reply)) return skip("suppressed")
+        const reply=group && turn.bare ? groupGreeting(greetings.get(turn.event.channelId)) : out.reply
+        if (group && !allowPublicReply(reply,turn.event.text)) return skip('suppressed')
         if (!live()) return skip("expired")
         const prepared = !group && expression ? await expression.render(turn,out.reply) : null
         if (!available() || !live() || !await orchestrator.permitDelivery(turn) || !available() || !turn.valid() || !live() ||
             appCfg.channels.onebot.deliveryEnabled !== true) return skip('gate_closed')
         const action = group ? 'send_group_msg' : 'send_private_msg'
-        const result = prepared ? expression.finish(turn,prepared) : {message:out.reply,history:out.reply}
+        const result = prepared ? expression.finish(turn,prepared) : {message:reply,history:reply}
         if (!result?.message || !result.history?.trim()) return skip('suppressed')
         const payload = { [group ? 'group_id' : 'user_id']: Number(turn.target), message: result.message, auto_escape: true }
         if (journal && !journal.attempt(turn.key, Date.now())) return skip('unavailable')
         if (!available() || !live() || !turn.valid() || (group && social?.valid(turn)===false)) return skip('expired')
+        pending.submit(turn)
         const receipt = await send(action,payload,url)
         const delivered = confirmedReceipt(receipt)
         if (journal && !disposed) journal.finish(turn.key,delivered)
+        if (group && turn.bare && delivered && !disposed) greetings.set(turn.event.channelId,reply)
         if (group && !disposed && delivered && available() && out.mode==='llm')
           social?.confirm(turn,result.history,receipt.data.message_id)
         else if (group) social?.abandon(turn)
@@ -236,7 +252,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
       })
     } catch {
       return skip('unavailable')
-    }
+    } finally { if (turn) pending.finish(turn) }
   }
 
   const server = createServer(async (req, res) => {
@@ -279,9 +295,10 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   const transport = () => ({
     kind: forward ? 'ws' : 'http',
     link: forward ? forward.link() : server.listening ? 'listening' : 'inactive',
+    pacing:pacing.healthy()?'ready':'failed',
     receipt, journal: !journal ? 'inactive' : journal.healthy() ? 'ready' : 'failed',
   })
-  return { server, forward, listening, transport, social, orchestrator, cfg: appCfg, reflection, initiative, dispose, invalidateModule }
+  return { server, forward, listening, transport, groupReady:pacing.healthy, social, orchestrator, cfg: appCfg, reflection, initiative, dispose, invalidateModule }
 }
 
 const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href

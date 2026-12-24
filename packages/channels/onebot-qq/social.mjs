@@ -206,6 +206,19 @@ export function openSocial(cfg, { now=Date.now, paused=new Set() }={}) {
     if (!plan) return true
     return guarded(()=>plan.valid() && (!plan.depends || plan.depends()),false)
   }
+  // The short interval exception needs a confirmed, still readable source.
+  // Pin the exact rows until begin() can take over validation at model time.
+  function quick(t) {
+    const plan=leases.get(t)
+    if (!plan?.member.context || plan.corrected || !follow.test(t.event.text) || !match(t,c) || !valid(t)) return false
+    const {who,grant}=plan.member, rows=history.get(who)
+    if (!rows?.length || !rows.every(r=>r.grant===grant && r.until>now() && r.at<=t.event.at)) return false
+    const last=rows.at(-1)
+    if (t.event.at<Math.floor(last.created/1000)*1000) return false
+    plan.required=rows
+    plan.depends=()=>history.get(who)===rows && rows.every(r=>now()<r.until)
+    return last.refs[0] // exact confirmed input, never a later unconfirmed attempt
+  }
   function begin(t) {
     const plan=leases.get(t)
     if (!plan) return null
@@ -215,6 +228,7 @@ export function openSocial(cfg, { now=Date.now, paused=new Set() }={}) {
     const rows=history.get(who)??[]
     const prior=member.context && !corrected && follow.test(text) &&
       rows.every(r=>r.grant===grant && r.until>time && r.at<=t.event.at) ? rows : []
+    if (plan.required && plan.required!==prior) throw Error("expired follow-up")
     const pick=member.impression && !corrected && !update ?
       guarded(()=>store.interests(time,who,grant).find(r=>r.at<=t.event.at && relevant(text,r.topic))) : null
     if (rows.some(r=>r.at>t.event.at)) throw Error('older group turn')
@@ -298,7 +312,7 @@ export function openSocial(cfg, { now=Date.now, paused=new Set() }={}) {
     })
   }
   return {
-    prepare,begin,valid,confirm,abandon,recall,leave,reset,status,story,
+    prepare,quick,begin,valid,confirm,abandon,recall,leave,reset,status,story,
     close(){if(!closed){closed=true;reset();store?.close()}},
   }
 }

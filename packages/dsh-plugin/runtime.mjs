@@ -101,7 +101,7 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
         reflection:writing,persona:ready && !!c.ownerProfilePath,expression:ready && c.expression.enabled===true,
         stickers:ready && c.expression.enabled===true && !!c.expression.packDir,voice:!!speech,
         initiative:ready && active.adapter.initiative?.active() ? c.initiative.mode : 'off',
-        group:ready && c.allowedGroups.length>0}}
+        group:ready && c.allowedGroups.length>0 && active.adapter.groupReady()}}
   }
   function invalidate(r) {
     if (!r || r.aborted)return
