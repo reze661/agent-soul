@@ -65,6 +65,7 @@
       "ownerId": "",
       "allowOwnerContext": false,
       "ownerProfilePath": "",
+      "expression": { "enabled": false, "packDir": "", "voice": "never" },
       "sessionId": "",
       "readOwnerStore": false,
       "allowReflection": false,

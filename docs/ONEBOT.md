@@ -12,12 +12,12 @@
 
 旧发送方停用并完成交接验证后才可考虑开启 deliveryEnabled 和发送地址。关闭或缺少地址时 HTTP 入口只判断接收权限，不请求模型、不投递。仅绑定本机，发送目标需为可信的 OneBot HTTP 实现。
 
-模型前后检查急停，未知或失败时静默。发送前复核许可、撤回、35 秒时限和外发预算。回复按纯文字投递，要求 HTTP 成功、status 为 ok、retcode 为 0 且包含有效消息编号。结果未知不自动重试。响应仅返回状态。
+模型前后检查急停，未知或失败时静默。发送前复核许可、撤回、35 秒时限和外发预算。默认按纯文字投递。主人私聊可单独启用[表情、语音与纠错](EXPRESSION.md)。所有投递均要求 HTTP 成功、status 为 ok、retcode 为 0 且包含有效消息编号。结果未知不自动重试。响应仅返回状态。
 
 ## 复验
 
 运行 `npm run check`。可选用 `node scripts/compare_gate.mjs HOST_LIB_DIR` 将合成群消息与可信本机旧版 group-policy123.mjs 对照。只导入独立判断模块。测试集不能证明生产行为完全相同。
 
-此阶段尚未接管真实渠道、跨进程防重、长期记忆写入、自动反思和群聊上下文。
+当前未接管真实渠道、跨进程防重和群聊上下文。长期记忆写入和反思须单独完成[写入交接](OWNER_WRITER.md)。
 
 参考 [OneBot 11 消息事件](https://github.com/botuniverse/onebot-11/blob/master/event/message.md) 和 [NoneBot OneBot 适配器](https://github.com/nonebot/adapter-onebot/blob/master/nonebot/adapters/onebot/v11/bot.py)。未引入外部运行依赖。

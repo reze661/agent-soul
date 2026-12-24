@@ -8,6 +8,7 @@ import { ensureDataDirs, loadConfig, readApiKey } from '../../shared/config.mjs'
 import { createInbox, safePublicText, validReceipt } from '../core-protocol/ingress.mjs'
 import { startReflection } from '../../core-memoryd/owner-reflection.mjs'
 import { openOwnerStore } from '../../core-memoryd/owner-store.mjs'
+import { OwnerExpression } from '../../expression/owner.mjs'
 import { SoulOrchestrator } from '../core-protocol/index.mjs'
 
 function sendJson(res, code, obj) {
@@ -49,14 +50,15 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
     ownedStore = openOwnerStore({ path:appCfg.paths.memorydDb, format:'native', selfId:client.selfId,
       ownerId:client.ownerId, character:appCfg.persona?.characterId || 'default', ownerRef:appCfg.persona?.ownerId || 'user:owner' })
   }
-  const orchestrator = opts.orchestrator ?? new SoulOrchestrator(appCfg, { ...opts, ownerStore:opts.ownerStore ?? ownedStore })
+  const expression = opts.orchestrator ? null : new OwnerExpression(appCfg,opts.voice)
+  const orchestrator = opts.orchestrator ?? new SoulOrchestrator(appCfg, { ...opts, expression, ownerStore:opts.ownerStore ?? ownedStore })
   if (requested && (opts.orchestrator || opts.ownerStore)) throw Error('external owner components require host-managed handoff')
   const reflection = requested ? startReflection(orchestrator) : null
   if (requested && !reflection) throw Error('owner writer handoff incomplete')
   const tokenEnv = appCfg.channels?.onebot?.tokenEnv || 'ONEBOT_ADAPTER_TOKEN'
   const sendUrlEnv = appCfg.channels?.onebot?.sendUrlEnv || 'ONEBOT_SEND_URL'
   const count = entries => Array.isArray(entries) ? new Set(entries.map(String)).size : 0
-  const receive = createInbox({onRecall:key=>{orchestrator.ownerContext?.recall(key); reflection?.recall(key)}})
+  const receive = createInbox({onRecall:key=>{orchestrator.ownerContext?.recall(key); reflection?.recall(key); expression?.recall(key)}})
   // Sequence generation, gating and receipt together, never queue recall notices.
   const tails = new Map()
   async function ordered(key, task) {
@@ -95,8 +97,10 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
       try {
         const turn = receive(ev, () => appCfg.channels?.onebot)
         if (turn.skipped) return skip(turn.skipped)
+        if (turn.correctionRef && !expression?.acceptsReference(turn)) return skip('not_direct')
         const url = (opts.sendUrl ?? readApiKey(sendUrlEnv) ?? '').replace(/\/+$/, '')
         if (appCfg.channels.onebot.deliveryEnabled !== true || !url) return skip('preview_only')
+        if (!turn.event.isGroup) expression?.observe(turn)
         return await ordered(turn.event.channelId, async () => {
           if (!turn.valid() || res.destroyed) return skip('expired')
           const out = await orchestrator.handle(turn.event, turn)
@@ -104,17 +108,28 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
               !out.reply.trim() || /\[CQ:/i.test(out.reply)) return skip('suppressed')
           const group = turn.event.isGroup
           if (group && (!safePublicText(out.reply, 160) || /[@＠<>【】\[\]`]|(?:^|\s)主人|[a-z0-9-]+\.(?:com|cn|org|net)\b/iu.test(out.reply))) return skip('suppressed')
+          if (group && /\[(?:语音|贴图|鱼图)\]/.test(out.reply)) return skip("suppressed")
+          if (res.destroyed) return skip("expired")
+          const prepared = !group && expression ? await expression.render(turn,out.reply) : null
           if (res.destroyed || !await orchestrator.permitDelivery(turn) || !turn.valid() || res.destroyed ||
               appCfg.channels.onebot.deliveryEnabled !== true) return skip('gate_closed')
           const endpoint = group ? '/send_group_msg' : '/send_private_msg'
-          const payload = { [group ? 'group_id' : 'user_id']: Number(turn.target), message: out.reply, auto_escape: true }
+          const result = prepared ? expression.finish(turn,prepared) : {message:out.reply,history:out.reply}
+          if (!result?.message || !result.history?.trim()) return skip('suppressed')
+          const payload = { [group ? 'group_id' : 'user_id']: Number(turn.target), message: result.message, auto_escape: true }
           const response = await fetch(url + endpoint, {
             method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
             body: JSON.stringify(payload), signal: AbortSignal.timeout(5000),
           }).catch(() => null)
           const receipt = response?.ok ? await response.json().catch(() => null) : null
           const delivered = receipt?.status === 'ok' && receipt.retcode === 0 && validReceipt(receipt.data?.message_id)
-          if (delivered && !group && orchestrator.ownerContext?.confirm(turn, out.reply, receipt.data.message_id, turn.wasRecalled)) reflection?.schedule()
+          if (!group) {
+            if (delivered && orchestrator.ownerContext?.confirm(turn,result.history,receipt.data.message_id,turn.wasRecalled)) {
+              const saved=expression?.confirmed(turn,result,receipt.data.message_id)
+              if (saved===false) return sendJson(res,200,{ok:true,mode:out.mode,delivered,correctionSaved:false})
+              if (out.mode!=='local') reflection?.schedule()
+            } else expression?.failed(turn)
+          }
           return sendJson(res, 200, { ok: true, mode: out.mode, delivered })
         })
       } catch {

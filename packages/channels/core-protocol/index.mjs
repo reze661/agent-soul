@@ -41,11 +41,11 @@ function clip(s, n) {
 const silent = (mode = 'stopped') => ({ ok: false, reply: '', mode, context: {}, latencyMs: 0 })
 
 export class SoulOrchestrator {
-  constructor(cfg = null, { archive = null, ownerStore = null, memorydUrl = null, guardUrl = null } = {}) {
+  constructor(cfg = null, { archive = null, expression = null, ownerStore = null, memorydUrl = null, guardUrl = null } = {}) {
     this.cfg = cfg ?? loadConfig()
     this.memorydUrl = String(memorydUrl || process.env.SOUL_MEMORYD_URL || `http://127.0.0.1:${this.cfg.ports.memoryd}`).replace(/\/+$/, '')
     this.guardUrl = String(guardUrl || process.env.SOUL_GUARD_URL || `http://127.0.0.1:${this.cfg.ports.guardProxy}`).replace(/\/+$/, '')
-    this.ownerContext = new OwnerContext(this.cfg, ownerStore)
+    this.ownerContext = new OwnerContext(this.cfg, ownerStore, Date.now, expression)
     this._archive = archive
     this.pending = new Map()
     this.ownsArchive = archive === null
@@ -182,6 +182,8 @@ export class SoulOrchestrator {
     const ctx = await this.assembleContext(ticket ? ev : { ...ev, channelId, channel, userId, isGroup, text }, ticket)
     prepared = true
     if (!valid() || !await this.running() || !valid()) return silent()
+    const local=ticket && !isGroup && this.ownerContext.local(ticket)
+    if (local) return {ok:true,reply:local,mode:'local',context:ctx.summary,details:{},latencyMs:Date.now()-t0}
     const messages = [
       { role: 'system', content: ctx.systemPrompt },
       ...(ctx.history || []),

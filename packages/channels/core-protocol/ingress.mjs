@@ -42,8 +42,11 @@ export function admit(e, cfg, now = Date.now()) {
       at > now + 5000 || now - at > 90000) return deny('stale')
   const parts = !group && typeof e.message === 'string' ? [{ type: 'text', data: { text: e.message } }] : e.message
   if (!Array.isArray(parts) || !parts.length || parts.length > 12) return deny('segments')
-  let mentions = 0, text = ''
+  let mentions = 0, text = '', correctionRef = ''
   for (const part of parts) {
+    if (!group && cfg.expression?.enabled===true && cfg.expression.packDir && !correctionRef &&
+        part===parts[0] && part?.type==='reply' && mid(part.data?.id) &&
+        Object.keys(part.data).every(k=>k==='id')) { correctionRef=mid(part.data.id); continue }
     if (group && part?.type === 'at' && id(part.data?.qq) === self) { mentions++; continue }
     if (part?.type !== 'text' || typeof part.data?.text !== 'string') return deny('unsupported')
     text += part.data.text
@@ -54,9 +57,10 @@ export function admit(e, cfg, now = Date.now()) {
   if (bare && (!group || !/^[ \t\r\n\u00a0\u3000]*$/u.test(text))) return deny('empty')
   if (group && !bare && !safePublicText(text.trim())) return deny('sensitive')
   if (!group && cfg.allowOwnerContext !== true) return deny('no_consent')
+  if (correctionRef && (text.length>84 || !cfg.sessionId?.trim())) return deny('not_direct')
   const kind = e.message_type
   return Object.freeze({
-    key: key(self, kind, target, mid(e.message_id)), target, revision: cfg.revision, bare,
+    key: key(self, kind, target, mid(e.message_id)), target, revision: cfg.revision, bare, ...(correctionRef?{correctionRef}:{}),
     event: Object.freeze({ channel: 'onebot', channelId: ['onebot', self, kind, target].join(':'),
       userId: ['onebot', self, kind, target, uid].join(':'), isGroup: group, text: text.trim(), at }),
   })
@@ -84,7 +88,7 @@ export function createInbox({ now = Date.now, capacity = 2048, onRecall = () => 
   return function receive(e, readConfig) {
     const start = now(), cfg = readConfig(), recall = recallKey(e, cfg)
     const delivery = cfg?.deliveryEnabled
-    const pin = c => JSON.stringify([c?.sessionId,c?.ownerProfilePath,c?.readOwnerStore,c?.allowReflection,c?.ownerWriter,c?.legacyWriterStopped])
+    const pin = c => JSON.stringify([c?.sessionId,c?.expression,c?.ownerProfilePath,c?.readOwnerStore,c?.allowReflection,c?.ownerWriter,c?.legacyWriterStopped])
     const session = pin(cfg)
     if (recall) { reserve(recall, start, true); onRecall(recall); return deny('recall') }
     const turn = admit(e, cfg, start)
@@ -95,7 +99,7 @@ export function createInbox({ now = Date.now, capacity = 2048, onRecall = () => 
     const matches = config => {
       if (delivery !== config?.deliveryEnabled || (!turn.event.isGroup && pin(config) !== session)) return false
       const current = admit(e, config, now())
-      return current.key === turn.key && current.revision === turn.revision && current.event.userId === turn.event.userId && current.event.text === turn.event.text
+      return current.key === turn.key && current.correctionRef === turn.correctionRef && current.revision === turn.revision && current.event.userId === turn.event.userId && current.event.text === turn.event.text
     }
     const valid = () => {
       const t = now()
