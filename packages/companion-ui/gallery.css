@@ -1,0 +1,34 @@
+dialog.soul-gallery, .as148 dialog.soul-gallery {
+  box-sizing:border-box;width:min(680px,calc(100vw - 32px));max-width:calc(100vw - 32px);
+  max-height:90vh;max-height:90dvh;padding:25px 26px 22px;margin:auto;
+  background:#fffdfb;color:#302b40;border:1px solid #fffb;border-radius:23px;
+  font:14px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;text-align:left;
+  box-shadow:0 24px 90px #2e233637;overflow:auto;color-scheme:light;
+}
+dialog.soul-gallery::backdrop{background:#241e3c70;backdrop-filter:blur(4px)}
+dialog.soul-gallery *{box-sizing:border-box}
+dialog.soul-gallery button{font:inherit;line-height:1.45;cursor:pointer;border:0;border-radius:10px;padding:0;background:none;color:inherit}
+dialog.soul-gallery button:focus-visible{outline:3px solid #ac92e6;outline-offset:3px}
+.soul-gallery .sg-header,.soul-gallery .sg-footer,.soul-gallery .sg-caption{display:flex;align-items:center;justify-content:space-between;gap:10px}
+dialog.soul-gallery h2{font-size:21px;font-weight:650;line-height:1.4;color:#302b40;margin:0}
+.soul-gallery .sg-header>div{display:flex;align-items:baseline;gap:13px}
+.soul-gallery .sg-sub{font-size:13px;color:#897669}
+dialog.soul-gallery .sg-close{background:#f5f2f6;width:34px;height:34px;min-height:34px;font-size:22px;line-height:1;color:#72687b;display:grid;place-items:center;border-radius:50%}
+.soul-gallery .sg-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:19px 0 17px}
+dialog.soul-gallery [data-bg-id]{display:block;min-width:0;width:100%;padding:4px;text-align:left;overflow:hidden;border:2px solid #ece7e6;border-radius:17px;background:white;transition:border-color .14s,box-shadow .14s}
+dialog.soul-gallery [data-bg-id]:hover{border-color:#c2afe9;box-shadow:0 4px 14px #4d348513}
+dialog.soul-gallery [data-bg-id][aria-pressed=true]{border-color:#7654b9;background:#f8f4ff}
+.soul-gallery .sg-art{display:block;width:100%;aspect-ratio:1.65;background:#fff0dd 85% 50%/cover no-repeat;border-radius:11px}
+.soul-gallery .sg-caption{padding:12px 10px 8px;min-height:42px;font-size:15px;font-weight:600}
+.soul-gallery .sg-flag{background:#ece4fb;color:#67449f;border-radius:30px;font-size:12px;font-weight:550;padding:3px 10px}
+.soul-gallery .sg-flag:empty{display:none}
+.soul-gallery .sg-hint{font-size:12px;color:#70697a;line-height:1.7}
+dialog.soul-gallery [data-bg-upload]{background:#f3effb;font-size:13px;color:#65449a;padding:8px 14px;white-space:nowrap;flex-shrink:0;font-weight:550}
+dialog.soul-gallery [data-bg-upload]:hover,dialog.soul-gallery .sg-close:hover{background:#ede6fb}
+@media(max-width:550px){
+  dialog.soul-gallery,.as148 dialog.soul-gallery{padding:17px;border-radius:19px}
+  .soul-gallery .sg-list{grid-template-columns:minmax(0,1fr);gap:12px;margin:14px 0}
+  .soul-gallery .sg-art{aspect-ratio:2.12;background-position:91% 50%}
+  .soul-gallery .sg-caption{padding:7px 9px 4px;min-height:35px;font-size:14px}
+  .soul-gallery .sg-footer{flex-wrap:wrap}
+}

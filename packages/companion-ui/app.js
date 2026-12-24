@@ -65,7 +65,7 @@ function shell(){
  $('#side').innerHTML=`<div class="brand"><span class="sign">${ic('star',21)}<i></i></span>Agent Soul</div>
  <button class="profile" data-do="tab:character:1"><span class="avatar"></span><span><strong>肥鱼</strong><small>查看角色</small></span>${ic('arrow',15)}</button>
  <nav aria-label="主要栏目">${Object.entries(nav).map(([key,[title]])=>btn('nav:'+key,ic(key)+'<span>'+title+'</span>',page===key?'current':'')).join('')}</nav>
- <footer>${btn('about',ic('star',16)+' 离线原型 · 149','footlink')}<small>示例资料，不连接真实账号</small></footer>`
+ <footer>${btn('about',ic('star',16)+' 离线原型 · 150','footlink')}<small>示例资料，不连接真实账号</small></footer>`
  $('#bar').innerHTML=btn('menu',ic('menu'),'mobile','打开菜单')+`<strong>${nav[page][0]}</strong><span class="crumb">${page==='home'?'':ic('arrow',14)+nav[page][subs[page]]}</span><div class="space"></div>`+btn('search',ic('search',17)+'<span>搜索记忆、人物和日记</span><kbd>Ctrl K</kbd>','quick','搜索全部')+btn('about','<i></i> 离线演示','demo')
 }
 function timeline(){
@@ -74,7 +74,7 @@ function timeline(){
 }
 function home(){
  const today=state.diary[24]
- return `<div class="cover"><div class="daymark">${ic('sun',18)} 12 月 24 日　星期四 </div><h1>肥鱼的一天 <em>✦</em></h1><p>${esc(father)}，快看窗外！<br>今天的晚霞好像橘子汽水啊。</p><div class="coverActions">${btn('date:24',ic('memory',17)+' 读今天的日记','primary')}${btn('mood',ic('heart',16)+esc(state.mood),'mood')}</div>${btn('portrait',ic('photo',16),'coverEdit','更换概念配图')}</div>
+ return `<div class="cover"><div class="daymark">${ic('sun',18)} 12 月 24 日　星期四 </div><h1>肥鱼的一天 <em>✦</em></h1><p>${esc(father)}，快看窗外！<br>今天的晚霞好像橘子汽水啊。</p><div class="coverActions">${btn('date:24',ic('memory',17)+' 读今天的日记','primary')}${btn('mood',ic('heart',16)+esc(state.mood),'mood')}</div><button type="button" class="coverEdit" data-bg-open data-do="portrait" aria-haspopup="dialog" aria-label="选择背景">${ic('photo',16)}<span>换背景</span></button></div>
  <div class="duo">${panel('今天的足迹',timeline(),go('tab:daily:2','全部动态'))}
  <section class="paper"><div class="line"><h2>${ic('pen',18)} 日记一角</h2><span>12 / 24</span></div><div class="papertext">${esc(today[1].split('\n')[0])}</div>${go('date:24','翻开这一天')}</section></div>
  <section class="recent"><div class="line"><h2>记在心里的事</h2>${go('tab:memory:1','查看记忆')}</div>
@@ -112,7 +112,7 @@ const buttons=(...b)=>'<div class="buttons">'+b.join('')+'</div>'
 function cardtext(key,label){return panel(label,pre(state[key]),btn('edit:'+key,ic('pen',15)+'编辑','plain'))}
 function character(){
  switch(subs.character){
- case 1:return `<div class="profileHead"><span class="avatar"></span><div class="copy"><h2>肥鱼</h2><small>人物插画为暂定概念图，可在这次预览里更换。</small></div>${btn('portrait',ic('photo',16)+'更换形象','plain')}</div>`+cardtext('profile','她的性格')+cardtext('bond','私下的相处方式')+note('群聊只使用公开角色描述，不会带入私人关系卡。')
+ case 1:return `<div class="profileHead"><span class="avatar"></span><div class="copy"><h2>肥鱼</h2><small>在 Q 版和拟人版之间切换，头像会一起更新。</small></div>${btn('portrait',ic('photo',16)+'选择背景','plain')}</div>`+cardtext('profile','她的性格')+cardtext('bond','私下的相处方式')+note('群聊只使用公开角色描述，不会带入私人关系卡。')
  case 2:return panel('成长记录',pre('这些是等待你确认的观察，采纳后才加入演示里的说话习惯。')+['有人在认真倾诉时，先听他说完。','看到好玩的东西可以先收着，不用每次都立刻分享。'].map((x,i)=>row(x,'来自示例日记 · 12 月 '+(24-i)+' 日',state.growth[i]==='待看看'?'grow:'+i:'',tag(state.growth[i],'green'),'leaf')).join(''))+go('tab:character:3','查看现在的说话习惯')
  case 3:return cardtext('habits','说话习惯')+panel('两种相处方式',row('熟悉的人','允许接梗、停顿，也可以只回一个表情。')+row('刚刚认识的人','从当前话题聊起，不假设对方的经历。'))
  case 4:return cardtext('lore','世界书')+note('这里只记录创作背景，不当作现实里发生过的事。')
@@ -160,8 +160,8 @@ function model(){
 function system(){
  switch(subs.system){
  case 1:return '<div id="runtime"></div>'
- case 2:return panel('界面',row('首页配图','概念图可更换，所选图片只在本页显示。','portrait','','photo')+row('恢复演示','清除本次页面中的更改，恢复内置样例。','reset','','restore'))
- case 3:return panel('关于这次预览',pre('Agent Soul 149 · 离线交互原型')+pre('主页面、人物、日记、聊天证据与用量都是示例。没有读取在线资料或现有记忆。平台页按旧版源码盘点，不能说明账号正在运行。')+pre('刷新或关闭页面后改动会消失。可以从记忆页导出演示副本，之后再导入。角色配图不包含在副本内。')+go('tab:memory:5','打开存档与备份'))
+ case 2:return panel('界面',row('首页背景','内置 Q 版和拟人版，也可临时预览本机图片。','portrait','','photo')+row('恢复演示','恢复内置样例，保留已选的内置背景。','reset','','restore'))
+ case 3:return panel('关于这次预览',pre('Agent Soul 150 · 离线交互原型')+pre('主页面、人物、日记、聊天证据与用量都是示例。没有读取在线资料或现有记忆。平台页按旧版源码盘点，不能说明账号正在运行。')+pre('刷新或关闭页面后只保留内置背景选择。可以从记忆页导出演示副本，之后再导入。角色配图不包含在副本内。')+go('tab:memory:5','打开存档与备份'))
  }
 }
 function draw(top=false){
@@ -232,7 +232,7 @@ function chooseImage(){
 }
 function backup(){
  const blob=new Blob([JSON.stringify({format:'soul-demo-149',state},null,2)],{type:'application/json'})
- const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='Agent-Soul-149-demo.json';a.click()
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='Agent-Soul-150-demo.json';a.click()
  setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 
@@ -295,9 +295,7 @@ function act(action){
  case 'date':day=n;navTo('daily',1);break
  case 'mood':modal('今天的心情',pre('为这一天的示例日记挑一个心情。')+buttons(...['开心','好奇','平静','困困','有点烦'].map(s=>btn('setMood:'+s,s,state.mood===s?'primary':'plain'))));break
  case 'setMood':state.mood=state.diary[24][2]=x;done('今天的心情已更新。');break
- case 'portrait':modal('肥鱼的形象',`<div class="picture"></div>`+pre('这张插画是暂定形象。你可以选择本机图片试试看，仅本页使用，刷新就会恢复。')+buttons(btn('pick','选择本机图片','primary'),btn('defaultPic','恢复概念图','plain')));break
- case 'pick':chooseImage();break
- case 'defaultPic':setImage();done();break
+ case 'portrait':gallery.open();break
  case 'who':{
   const p=people().find(p=>p.name===x)
   if(p)modal(p.name,pre(p.role+' · '+p.scope)+live().filter(m=>m.who===x).map(mrow).join('')+go('filterWho:'+p.name,'在记忆里查看'))
@@ -353,6 +351,7 @@ document.addEventListener('input',e=>{if(e.target.id==='filter'){query=e.target.
 document.addEventListener('submit',e=>{if(e.target.id==='recall'){e.preventDefault();lastSearch=$('#recallQuery').value.trim()||lastSearch;draw()}})
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape')document.body.classList.remove('open')
- if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!dialog.open&&!document.querySelector('#runtime dialog[open]')){e.preventDefault();search()}
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!document.querySelector('dialog[open]')){e.preventDefault();search()}
 })
+const gallery=hostPanel.backgrounds(document.body,{pick:chooseImage,clear:()=>setImage(),notify:toast})
 draw(true)

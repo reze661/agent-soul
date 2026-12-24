@@ -1,10 +1,10 @@
 // Package the identical client for file:// preview. This page has no network access.
-import {readFileSync,writeFileSync} from 'node:fs'
-import {fileURLToPath} from 'node:url'
-const client=readFileSync(fileURLToPath(new URL('../packages/dsh-plugin/client.js',import.meta.url)),'utf8')
+import {writeFileSync} from 'node:fs'
+import {buildClient} from './build_client.mjs'
+const client=buildClient()
 if(!process.argv[2] || /<\/script/i.test(client))throw Error('preview target required')
 const html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <title>Agent Soul · 模块管理演示</title><style>body{margin:0;background:#f6f8f6}#preview{min-height:100vh}@media(prefers-color-scheme:dark){body{background:#10201e}}</style></head>
 <body><main id="preview"></main><script>
 let panel

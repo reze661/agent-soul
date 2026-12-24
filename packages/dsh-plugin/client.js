@@ -33,27 +33,14 @@ window.__ModuleLoader__.load({
       ['guard','预算与急停',3,'控制模型用量，保留紧急暂停能力。','启用投递后，绑定账号可以私聊发送“急停”。重载不会清除急停标记。','请在本机确认暂停原因。管理页无法清除急停或扩大投递权限。']
     ]
     const issues={authorization:'宿主尚未授权。请从已登录的宿主内打开管理台。',unavailable:'宿主服务暂未就绪，请稍后刷新。',version:'管理页和插件版本不匹配，请重新加载同一版插件。',model_url:'请核对模型地址。',send_url:'请使用本机回环发送地址。',listener:'请核对 QQ 启用状态、监听地址和回填开关。',port:'请检查 QQ 监听端口。',config_file:'请检查配置文件。',guard:'请核对预算和急停设置。',writer:'请核对专库写入权限。',already_running:'数据目录正被另一个实例使用。',port_busy:'QQ 入口端口已被占用。',handoff:'请核对旧发送方的交接状态。',group_consent:'群聊授权不完整。',owner_binding:'请核对私聊账号绑定。',profile:'请核对私人关系卡。',pack:'请核对表情图库。',writer_lost:'记忆写入权已失效。',model:'模型配置不完整。',adapter_token:'请检查入口令牌。',missing_store:'缺少已交接的记忆库。',store_inactive:'记忆库未激活或已回退。',not_enabled:'本地配置尚未启用。',stop_file:'急停标记写入失败，投递已暂停。'}
-    const pond=`<svg class="as-pond" viewBox="0 0 420 200" fill="none" aria-hidden="true">
-      <g stroke="#77b8af" opacity=".36"><ellipse cx="274" cy="104" rx="138" ry="75" transform="rotate(-16 274 104)"/><ellipse cx="274" cy="104" rx="154" ry="86" transform="rotate(-16 274 104)"/><ellipse cx="85" cy="137" rx="33" ry="11"/><ellipse cx="85" cy="137" rx="22" ry="7"/></g>
-      <g fill="#9ccfc0"><path d="M370 30a50 50 0 1 1 18 20l20-16Z"/><path opacity=".65" d="M144 188a29 29 0 1 1 9-16l-19 7Z"/><path opacity=".8" d="M334 8a21 21 0 1 1 2 12l12-5Z"/></g>
-      <g transform="translate(124 39) rotate(-13 100 65)">
-        <path d="M80 68Q42 103 24 92Q41 80 48 63Q25 50 25 28Q63 41 80 68" fill="#ef9665"/>
-        <path d="M137 42Q115 13 91 22Q98 44 124 55M148 86Q128 114 97 108Q108 87 133 76" fill="#f4ad79"/>
-        <path d="M58 63C104 61 122 17 181 31C205 37 222 57 216 68C202 97 149 101 120 87Q81 70 58 70Z" fill="#fffdf5"/>
-        <path d="M71 62C100 56 114 39 140 33Q134 46 146 50Q132 76 101 62L88 71 66 68Z M168 30Q210 33 217 61Q200 49 179 66Q161 67 164 53Q177 44 168 30M119 86Q138 69 157 72Q176 75 168 95Q145 97 119 86" fill="#ec794f"/>
-        <path d="M164 73Q144 90 126 85Q130 73 164 73" fill="#dc623f"/><circle cx="198" cy="52" r="4" fill="#253e3e"/><circle cx="199" cy="51" r="1.3" fill="white"/>
-      </g>
-      <g fill="#478f87" transform="translate(374 150) scale(.71) rotate(172)"><path opacity=".75" d="M71 10Q57-26 38-21L54 12Q34 35 33 49Q66 35 71 10M137-1Q120-26 100-21L116 5M148 22Q137 47 110 41L122 20"/><path d="M56 12Q91 10 111-5C146-27 193-6 190 12Q177 43 114 27Z"/><path d="M115-7Q144-17 152-10Q129-3 132 13L105 12Z" fill="#fdfaf1"/><circle cx="176" cy="5" r="3.5" fill="#fdfaf1"/></g>
-      <g fill="#fff" stroke="#7dbdb5"><circle cx="366" cy="77" r="4"/><circle cx="378" cy="66" r="2"/><circle cx="218" cy="173" r="3"/></g>
-      <g fill="#efa86c"><path d="M95 48q0-5 6-5 3 8-6 5m259 117q4-12 11-8-2 10-11 8"/><circle cx="76" cy="123" r="3"/></g>
-    </svg>`
+    const backgrounds=/* EMBED_GALLERY */ null
     const css=`
     .as148{--ink:#203832;--sub:#63746f;--muted:#73857f;--line:#e1e8e4;--teal:#146d62;--mint:#e4f3ed;--card:#fff;--bg:#f6f8f6;--wash:#edf2ef;--gold:#925a20;--sand:#fff0dd;container:agent / inline-size;display:block;color:var(--ink);background:var(--bg);font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;letter-spacing:0;text-align:left;color-scheme:light;min-height:100%;isolation:isolate}
     .as148 *{box-sizing:border-box}.as148 svg{display:block;flex-shrink:0}.as148 button,.as148 input{font:inherit;color:inherit;border:0;margin:0}.as148 button{display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;background:none;border-radius:9px;padding:7px 11px;min-height:36px;line-height:1.45;transition:background .15s}.as148 button:hover{background:var(--wash)}.as148 :focus-visible{outline:3px solid #55aba2;outline-offset:2px}.as148 button:disabled{opacity:.55;cursor:wait}
     .as148 .wrap{margin:auto;max-width:1112px;padding:26px 36px 40px}.as148 .bar,.as148 .brand,.as148 .actions,.as148 .line,.as148 .metrics,.as148 .title,.as148 .tag,.as148 .foot{display:flex;align-items:center;gap:10px}.as148 .bar,.as148 .line,.as148 .title,.as148 .foot{justify-content:space-between}
     .as148 .brand{font-size:21px;font-weight:700;letter-spacing:-.6px}.as148 .brand small{font-size:11px;letter-spacing:.4px;color:var(--sub);font-weight:500}.as148 .logo{background:#16675e;border-radius:12px;display:grid;place-items:center;width:37px;height:37px}
     .as148 .actions{gap:8px;font-size:13px}.as148 .refresh{border:1px solid var(--line);background:var(--card)}.as148 .demo{color:var(--gold);background:var(--sand);padding:4px 10px;border-radius:20px;font-size:12px}
-    .as148 .hero{margin:24px 0 26px;position:relative;background:linear-gradient(110deg,#e1f2e9,#d9f0ee);border-radius:20px;overflow:hidden;color:#194c44;padding:24px 30px;min-height:172px;display:flex;align-items:center}.as148 .as-pond{position:absolute;width:43%;min-width:300px;right:0;top:50%;transform:translateY(-50%)}.as148 .heroCopy{position:relative;max-width:61%}.as148 .kicker{font-size:12px;display:flex;align-items:center;gap:8px;color:#356a60}.as148 .dot{width:8px;height:8px;background:#22967d;border-radius:50%;box-shadow:0 0 0 4px #21856f17}.as148 .dot.warn{background:#c28437}
+    .as148 .hero{margin:24px 0 26px;position:relative;background:linear-gradient(110deg,#e1f2e9,#d9f0ee);border-radius:20px;overflow:hidden;color:#194c44;padding:24px 30px;min-height:172px;display:flex;align-items:center}.as148 .heroCopy{position:relative;max-width:61%}.as148 .kicker{font-size:12px;display:flex;align-items:center;gap:8px;color:#356a60}.as148 .dot{width:8px;height:8px;background:#22967d;border-radius:50%;box-shadow:0 0 0 4px #21856f17}.as148 .dot.warn{background:#c28437}
     .as148 h1,.as148 h2,.as148 h3,.as148 p{color:inherit;margin:0;padding:0;line-height:1.45}.as148 h1{font-size:28px;letter-spacing:-.8px;font-weight:650;margin:5px 0 14px}.as148 .metrics{font-size:13px;gap:0;flex-wrap:wrap}.as148 .metrics span+span{border-left:1px solid #94bfb5;padding-left:16px;margin-left:16px}.as148 .metrics b{font-size:17px;font-weight:600;margin-right:4px}
     .as148 h2{font-size:19px;font-weight:650}.as148 h3{font-size:20px;font-weight:650}.as148 .title small,.as148 .foot{font-size:12px;color:var(--sub)}
     .as148 .tabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:13px 0 17px}.as148 .tabs button{font-size:13px;color:var(--sub);font-weight:500;padding:6px 14px}.as148 .tabs button[aria-pressed=true]{background:var(--ink);color:var(--card)}
@@ -68,13 +55,36 @@ window.__ModuleLoader__.load({
     .as148 .foot{margin-top:20px;gap:14px;flex-wrap:wrap}.as148 .flash{font-size:13px;color:var(--teal);margin-top:14px}.as148 .flash:empty{margin:0}
     .as148 dialog{background:var(--card);color:var(--ink);width:min(380px,90vw);margin:auto;border:1px solid var(--line);padding:24px;border-radius:18px;box-shadow:0 20px 70px #132c3040}.as148 dialog::backdrop{background:#122a3266}.as148 dialog p{color:var(--sub);font-size:14px;line-height:1.7;margin:14px 0}.as148 dialog label{font-size:13px}.as148 dialog input{width:100%;background:var(--bg);border:1px solid var(--line);padding:9px;border-radius:8px;margin:6px 0 10px}.as148 dialog .actions{justify-content:flex-end;margin-top:20px}
     .as148 .inline{display:none}.as148 .as-scroll{overflow:auto;height:100%}
-    @container agent (max-width:720px){.as148 .wrap{padding:18px 15px 26px}.as148 .columns{display:block}.as148 .side{display:none}.as148 .inline{display:block}.as148 .detail{padding:15px;border:0;position:static}.as148 .detail .line{display:none}.as148 .detail h3{display:none}.as148 .hero{padding:20px;min-height:145px}.as148 h1{font-size:23px}.as148 .as-pond{min-width:230px;right:-28px}.as148 .heroCopy{max-width:70%}.as148 .metrics span+span{margin-left:10px;padding-left:10px}.as148 .tabs button{padding:5px 10px}.as148 .hero{margin:18px 0}.as148 .brand small{display:none}.as148 .kicker{font-size:11px}}
-    @container agent (max-width:490px){.as148 .brand{font-size:17px;gap:7px}.as148 .logo{height:31px;width:31px}.as148 .refresh span,.as148 .title small{display:none}.as148 .heroCopy{max-width:100%}.as148 .hero{align-items:flex-end;padding:18px 15px;min-height:158px}.as148 .as-pond{width:183px;min-width:0;top:28px;right:-15px;transform:none}.as148 h1{font-size:20px;max-width:59%;margin:10px 0 22px}.as148 .metrics{font-size:12px}.as148 .metrics b{font-size:15px}.as148 .tabs{gap:1px}.as148 .tabs button{font-size:12px;padding:4px 8px}.as148 .row{gap:9px;padding:9px;min-height:58px}.as148 .row .label{font-size:13px}.as148 .kicker{max-width:60%}}
+    @container agent (max-width:720px){.as148 .wrap{padding:18px 15px 26px}.as148 .columns{display:block}.as148 .side{display:none}.as148 .inline{display:block}.as148 .detail{padding:15px;border:0;position:static}.as148 .detail .line{display:none}.as148 .detail h3{display:none}.as148 .hero{padding:20px;min-height:145px}.as148 h1{font-size:23px}.as148 .heroCopy{max-width:70%}.as148 .metrics span+span{margin-left:10px;padding-left:10px}.as148 .tabs button{padding:5px 10px}.as148 .hero{margin:18px 0}.as148 .brand small{display:none}.as148 .kicker{font-size:11px}}
+    @container agent (max-width:490px){.as148 .brand{font-size:17px;gap:7px}.as148 .logo{height:31px;width:31px}.as148 .refresh span,.as148 .title small{display:none}.as148 .heroCopy{max-width:100%}.as148 .hero{align-items:flex-end;padding:18px 15px;min-height:158px}.as148 h1{font-size:20px;max-width:59%;margin:10px 0 22px}.as148 .metrics{font-size:12px}.as148 .metrics b{font-size:15px}.as148 .tabs{gap:1px}.as148 .tabs button{font-size:12px;padding:4px 8px}.as148 .row{gap:9px;padding:9px;min-height:58px}.as148 .row .label{font-size:13px}.as148 .kicker{max-width:60%}}
     .as148 .checklist{border:1px solid var(--line);border-radius:14px;margin:0 0 22px;background:var(--card);overflow:hidden}
     .as148 .checktop{width:100%;padding:14px 17px;gap:10px;color:var(--teal)}.as148 .checktop b{color:var(--ink);font-size:15px}.as148 .chip{background:var(--mint);padding:3px 9px;font-size:12px;border-radius:16px}.as148 .amber{background:var(--sand);color:var(--gold)}.as148 .more{margin-left:auto;font-size:13px}
     .as148 .checktop[aria-expanded=true] svg:last-child{transform:rotate(90deg)}.as148 .checks{display:grid;gap:1px;grid-template-columns:1fr 1fr;background:var(--line);border-top:1px solid var(--line)}.as148 .checkline{display:block;padding:14px 18px;text-align:left;background:var(--card);border-radius:0;height:100%}.as148 .checkline:focus-visible,.as148 .checktop:focus-visible{outline-offset:-3px}.as148 .checkhead{display:flex;align-items:center;gap:12px;justify-content:space-between}.as148 .desc,.as148 .checknote{display:block;color:var(--sub);font-size:12px;line-height:1.7;margin-top:6px}.as148 .checknote{margin:0;padding:10px 18px;background:var(--wash)}
     @container agent (max-width:620px){.as148 .checks{grid-template-columns:1fr}.as148 .checktop{padding:12px;gap:7px}.as148 .checkline{padding:12px 14px}}
     @media(prefers-color-scheme:dark){.as148{--ink:#e4ede9;--sub:#a8bab5;--muted:#9aada8;--line:#324542;--teal:#85d7c3;--mint:#213f39;--card:#192b29;--bg:#10201e;--wash:#253936;--gold:#f4c18b;--sand:#453829;color-scheme:dark}.as148 .hero{background:linear-gradient(110deg,#234841,#285953);color:#e2f7ee}.as148 .kicker{color:#c7e3db}.as148 .g2{color:#c1abf4}.as148 .g3{color:#a4bcde}}
+    .as148[data-bg-current] .logo{border-radius:50%;background-size:auto 147%;background-position:78% 22%;box-shadow:0 0 0 1px #d4c4bc}
+    .as148[data-bg-current] .hero{background-color:#fff2dd;background-position:66% 43%;background-repeat:no-repeat;background-size:cover;min-height:205px;aspect-ratio:3/1;width:100%;isolation:isolate;color:#372d3a}
+    .as148[data-bg-current] .hero:before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#fff2dfed 0%,#fff2dfc7 25%,#fff2df00 56%)}
+    .as148[data-bg-current] .kicker{color:#604e44}
+    .as148[data-bg-current] .metrics span+span{border-color:#9c827b70}
+    .as148[data-bg-current] .heroCopy{max-width:55%}
+    .as148 button.as-art-open,.as148 button.as-art-open:hover{position:absolute;right:14px;top:13px;min-height:33px;border:1px solid #ffffffbf;border-radius:11px;padding:6px 11px;box-shadow:0 2px 9px #583b2621;color:#563e32;background:#fffaf0eb;font-size:13px;font-weight:550}
+    .as148 button.as-art-open:hover{background:#fff}
+    @container agent (max-width:760px){
+      .as148[data-bg-current] .hero{background-position:67% center;padding:22px}
+      .as148[data-bg-current] .hero:before{background:linear-gradient(90deg,#fff2df 0%,#fff2dfde 32%,transparent 70%)}
+      .as148[data-bg-current] .metrics{flex-wrap:wrap;gap:4px 0}
+    }
+    @container agent (max-width:560px){
+      .as148[data-bg-current] .hero{display:flex;aspect-ratio:auto;align-items:flex-end;padding:17px;min-height:clamp(225px,60cqw,270px);background-size:auto 79%;background-position:74% 0}
+      .as148[data-bg-current] .hero:before{background:linear-gradient(0deg,#fff2dd 0%,#fff2dd 22%,transparent 49%),linear-gradient(90deg,#fff2dfe8 0%,#fff2dfa6 36%,transparent 66%)}
+      .as148[data-bg-current] .heroCopy{max-width:100%;width:100%}
+      .as148[data-bg-current] .kicker{max-width:53%;font-size:11px}
+      .as148[data-bg-current] h1{max-width:59%;margin:8px 0 26px;font-size:21px}
+      .as148 button.as-art-open,.as148 button.as-art-open:hover{bottom:auto;top:11px;right:10px;font-size:12px;min-height:30px;padding:5px 9px}
+      .as148[data-bg-current] .metrics{font-size:12px}
+      .as148[data-bg-current] .metrics span+span{padding-left:8px;margin-left:8px}
+    }
     `
     function mount(root,demo=null) {
       const local=['127.0.0.1','localhost','[::1]'].includes(window.location.hostname)
@@ -113,10 +123,12 @@ window.__ModuleLoader__.load({
           (can(k)?'<button class="primary wide" data-act="change">'+icon(paused(k)?'play':'pause',16)+(paused(k)?'恢复':'暂停')+label+'</button>':'')+
           (tip?'<div class="hint">'+icon('info',16)+'<span>'+tip+'</span></div>':'')+'<div class="flash" role="status"></div></section>'
       }
-      const logo='<span class="logo"><svg viewBox="0 0 32 32" width="27" height="27" aria-hidden="true"><path fill="#dcf5e8" d="M3 7q8 0 11 5Q23 6 30 15Q25 26 13 20Q10 25 3 24L8 16Z"/><path fill="#f6a47c" d="M14 12Q21 9 22 11L19 21L13 20Q17 16 14 12"/><circle cx="25" cy="15" r="1.6" fill="#12443c"/></svg></span>'
+      const logo='<span class="logo" aria-hidden="true"></span>'
       root.classList.add('as148')
-      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v148</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
+      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v150</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
       const body=root.querySelector('.body'), dialog=root.querySelector('dialog')
+      const gallery=demo?.embedded?null:backgrounds?.(root)
+      const picker=gallery?'<button type="button" class="as-art-open" data-bg-open aria-haspopup="dialog"><svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 6-5 3 2 4-5 4 5"/></svg>换背景</button>':''
       function diagnostics(){
         const c=data.checks||{}
         const list=[
@@ -150,7 +162,7 @@ window.__ModuleLoader__.load({
         const warning=data.phase==='unknown'?(Object.hasOwn(issues,data.issue)?issues[data.issue]:'无法读取插件状态，请检查宿主后重试。'):data.phase==='stopped'?'急停标记仍在。请先在本机确认原因，所有投递已暂停。':data.issue?(Object.hasOwn(issues,data.issue)?issues[data.issue]:'请核对本地配置和交接状态。'):data.phase==='off'?'请在宿主中指定本地运行配置后重新加载插件。':''
         const show=rows.filter(r=>!tab || r[2]===tab)
         const details=detail(selectedRow)
-        body.innerHTML='<div class="hero">'+pond+'<div class="heroCopy"><div class="kicker"><i class="dot '+(running?'':'warn')+'"></i>'+(demo?'模拟状态':'本机插件')+' · '+hint+'</div><h1>'+headline+'</h1><div class="metrics"><span><b>'+rows.length+'</b> 个模块</span><span><b>'+(loaded()?count:'—')+'</b> 已接入</span><span><b>'+(loaded()?data.paused.length:'—')+'</b> 已暂停</span></div></div></div>'+
+        body.innerHTML='<div class="hero">'+picker+'<div class="heroCopy"><div class="kicker"><i class="dot '+(running?'':'warn')+'"></i>'+(demo?'模拟状态':'本机插件')+' · '+hint+'</div><h1>'+headline+'</h1><div class="metrics"><span><b>'+rows.length+'</b> 个模块</span><span><b>'+(loaded()?count:'—')+'</b> 已接入</span><span><b>'+(loaded()?data.paused.length:'—')+'</b> 已暂停</span></div></div></div>'+
           (warning?'<div class="notice" role="alert">'+warning+'</div>':'')+
           diagnostics()+'<div class="title"><h2>模块管理</h2><small>'+(demo?'示例数据 · 不连接 QQ':data.control && local?'临时控制已开放':'只读状态')+'</small></div><nav class="tabs" aria-label="筛选模块">'+tabs.map((t,i)=>'<button data-act="tab'+i+'" aria-pressed="'+(tab===i)+'">'+t+'</button>').join('')+'</nav>'+
           '<div class="columns"><div class="list">'+show.map(r=>'<button class="row" data-act="'+r[0]+'" aria-pressed="'+(selected===r[0])+'">'+glyph(r)+'<span class="label">'+r[1]+'</span>'+tag(r[0])+icon('arrow',15)+'</button>'+(selected===r[0]?'<div class="inline">'+details+'</div>':'')).join('')+'</div><div class="side">'+details+'</div></div>'+
@@ -217,6 +229,7 @@ window.__ModuleLoader__.load({
         dialog.showModal()
       }
       function click(e){
+        if(e.target.closest('[data-bg-open]')){gallery?.open();return}
         const act=e.target.closest('button')?.dataset.act
         if(!act || busy)return
         if(act==='refresh'){refresh(true);return}
@@ -246,7 +259,7 @@ window.__ModuleLoader__.load({
       root.addEventListener('click',click)
       refresh()
       if(!demo)timer=setInterval(()=>refresh(),10000)
-      return ()=>{disposed=true;ctrl.abort();clearInterval(timer);root.removeEventListener('click',click);dialog.close();root.replaceChildren();root.classList.remove('as148')}
+      return ()=>{disposed=true;gallery?.dispose();ctrl.abort();clearInterval(timer);root.removeEventListener('click',click);dialog.close();root.replaceChildren();root.classList.remove('as148')}
     }
     function Panel(){
       const ref=React.useRef(null)
@@ -255,8 +268,8 @@ window.__ModuleLoader__.load({
     }
     function Page(){return h('div',{style:{height:'100%',overflow:'auto'}},h(Panel))}
     function Mark({size=16}={}){
-      return h('svg',{width:size,height:size,viewBox:'0 0 32 32',fill:'currentColor','aria-hidden':true},
-        h('path',{fillRule:'evenodd',d:'M3 7q8 0 11 5Q23 6 30 15Q25 26 13 20Q10 25 3 24L8 16ZM23 15a2 2 0 1 0 4 0 2 2 0 1 0-4 0'}))
+      return h('svg',{width:size,height:size,viewBox:'0 0 24 24',fill:'currentColor','aria-hidden':true},
+        h('path',{d:'M10 2 12.9 9.1 20 12l-7.1 2.9L10 22l-2.9-7.1L0 12l7.1-2.9ZM19 0l1.45 3.55L24 5l-3.55 1.45L19 10l-1.45-3.55L14 5l3.55-1.45Z'}))
     }
     function apply(ctx){
       const settings=()=>ctx.slots.inject('settings.section',()=>ctx.slots.register({name:'settings.section',id:'agent-soul-runtime',order:46,label:()=>'Agent Soul'},Panel))
@@ -268,6 +281,6 @@ window.__ModuleLoader__.load({
         yield ()=>{const layout=ctx.get?.('layout');if(layout?.panelInfo?.getSnapshot()?.activePanelId===id)layout.selectPanel(null)}
       }),'Agent Soul page')
     }
-    return {name:id,inject:['slots'],apply,mount}
+    return {name:id,inject:['slots'],apply,mount,backgrounds}
   }
 })

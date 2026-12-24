@@ -1,0 +1,21 @@
+// DSH serves a single JS entry. Keep the exact same pictures and picker in the offline previews.
+import {readFileSync,lstatSync} from 'node:fs'
+import {createGallery} from '../packages/companion-ui/backgrounds.mjs'
+function read(name,encoding) {
+  const url=new URL('../packages/'+name,import.meta.url)
+  if(!lstatSync(url).isFile())throw Error('expected ordinary UI source file')
+  return readFileSync(url,encoding)
+}
+export function buildClient(){
+  const src=read('dsh-plugin/client.js','utf8')
+  const marker='/* EMBED_GALLERY */ null'
+  if(src.split(marker).length!==2)throw Error('check gallery insertion point')
+  const images={}
+  for(const id of ['chibi','portrait']){
+    const png=read('companion-ui/'+id+'.png')
+    if(png.length>5000000||png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')throw Error('invalid background PNG')
+    images[id]='data:image/png;base64,'+png.toString('base64')
+  }
+  const css=read('companion-ui/gallery.css','utf8')
+  return src.replace(marker,()=> '('+createGallery.toString()+')('+JSON.stringify(images)+','+JSON.stringify(css)+')')
+}

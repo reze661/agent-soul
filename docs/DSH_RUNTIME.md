@@ -8,7 +8,7 @@
 
 ```sh
 npm run build:dsh -- <新目录>
-node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.148.tgz
+node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.150.tgz
 ```
 
 构建器按文件清单导出 `package/` 和压缩包，在旁边生成 `SHA256SUMS` 与逐文件摘要 `contents.json`。宿主应加载完整的构建包。源码里的 `packages/dsh-plugin` 依赖同级模块，单独复制会缺文件。测试会解压本地构建包，使用模拟宿主、本机回环服务、虚构账号和临时 SQLite 库，不需要真实 QQ 或模型凭证。只把可信的本地构建产物传给测试脚本。
@@ -36,6 +36,8 @@ node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.
 启用投递后，绑定账号私聊发送“急停”会在数据目录留下 STOP 标记。重载不会清除该标记。查明原因后由本机维护者处理。卸载会取消等待中的生成、清理定时器、关闭监听并释放锁。已经提交给外部服务的内容无法通过卸载撤回。出现端口冲突或重复启动时先核对旧实例，避免强行释放占用。回退前先停止新入口，核对记忆差异，再按迁移说明恢复旧入口。
 
 ## 管理面板
+
+150 的主面板与设置页提供[两张内置背景](COMPANION_PREVIEW.md)。请用构建脚本生成安装包，构建时将选择器与两张 PNG 原样嵌入单个客户端文件。仅在本地浏览器记录背景编号，切换不需要管理密钥，不触发暂停或恢复操作。运行状态接口继续使用 148 版协议。
 
 面板展示互动、记忆与人格、接入与保护三组模块。没有主面板插槽的宿主仍可使用设置页。需要生成独立离线演示时运行 `node scripts/preview_dsh.mjs <新文件.html>`。演示只使用内置样例，页面禁止网络请求，刷新会重置样例。
 

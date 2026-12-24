@@ -3,6 +3,7 @@ import { readFileSync,writeFileSync,mkdirSync,lstatSync,realpathSync,existsSync,
 import { resolve,dirname,relative,join,isAbsolute,sep } from 'node:path'
 import { fileURLToPath,pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { buildClient } from './build_client.mjs'
 import { createHash } from 'node:crypto'
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..')
 const files=[
@@ -40,7 +41,8 @@ export function buildDsh(destination) {
     manifest[name]=digest(readFileSync(target))
   }
   for (const name of files)put(name,name)
-  for (const name of ['package.json','client.js','cordis.patch.yml','dsh.runtime.example.json'])put(name,'packages/dsh-plugin/'+name)
+  for (const name of ['package.json','cordis.patch.yml','dsh.runtime.example.json'])put(name,'packages/dsh-plugin/'+name)
+  put('client.js',null,buildClient())
   put('index.mjs',null,"export { name,inject,apply } from './packages/dsh-plugin/index.mjs'\n")
   const meta=JSON.parse(readFileSync(join(dir,'package.json'),'utf8'))
   const archive=meta.name+'-'+meta.version+'.tgz'

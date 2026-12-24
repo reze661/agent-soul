@@ -13,9 +13,9 @@
 
 ### 角色与日常管理原型
 
-[149 离线交互说明](docs/COMPANION_PREVIEW.md) · [31 个旧版子页对照](docs/FEATURE_COVERAGE.md) · [五个平台与公开见闻适配](docs/PLATFORM_ADAPTERS.md)
+[150 背景选择与离线交互说明](docs/COMPANION_PREVIEW.md) · [31 个旧版子页对照](docs/FEATURE_COVERAGE.md) · [五个平台与公开见闻适配](docs/PLATFORM_ADAPTERS.md)
 
-用 `node scripts/preview_companion.mjs <新文件的绝对路径.html>` 生成单文件演示。页面使用独立样例，重载后复原。运行插件仍按 148 版构建，预览不会接管真实记忆、账号和投递。
+用 `node scripts/preview_companion.mjs <新文件的绝对路径.html>` 生成单文件演示。日记演示继续使用独立样例。150 版安装包和预览均内置两张背景。浏览器只保存内置背景编号，预览不会接管真实记忆、账号或投递。
 
 ## 架构概览
 

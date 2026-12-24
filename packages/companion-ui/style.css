@@ -32,3 +32,16 @@ main{margin-left:var(--rail)}#bar,#page{max-width:1300px;margin:auto;padding:0 v
 @media(max-width:358px){:root{--edge:11px}.cover{padding:17px 12px}.coverEdit{bottom:16px;right:8px}.mood{font-size:11px}.mood svg{display:none}.cover h1{font-size:22px}.box,.paper{padding:14px}.stickers{grid-template-columns:1fr}.pills button{padding:5px 8px}.calendar h2{font-size:15px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .bubble{padding:16px 18px;background:#eee9fb;border-radius:5px 17px 17px 17px;color:#493373;margin:16px 0;font-size:15px;line-height:1.8}#dialog .pills{gap:7px}#dialog .pills button{font-size:12px}
+
+.soul-diary .avatar{background-position:78% 22%}
+@media(min-width:691px){.soul-diary:not(.custom) .cover{aspect-ratio:3/1;width:100%}}
+@media(min-width:481px){.soul-diary .coverEdit{top:15px;bottom:auto;right:15px}}
+@media(max-width:480px){
+  .soul-diary:not(.custom) .cover p{width:49%;text-wrap:pretty}
+  .soul-diary:not(.custom) .cover:before{background:linear-gradient(0deg,#fff0db 0%,#fff0db 18%,#fff0db00 47%),linear-gradient(90deg,#fff3dff5,#fff3dfcd 35%,transparent 68%)}
+}
+.soul-diary[data-bg-current=portrait] .avatar{background-position:79% 21%;background-size:auto 163%}
+.soul-diary .coverEdit{font-size:13px;gap:6px;padding:7px 12px;border-radius:11px;box-shadow:0 2px 9px #583b2621}
+body.soul-diary.custom[data-bg-current] :is(.cover,.avatar){background-image:var(--portrait)}
+body.soul-diary.custom[data-bg-current] .avatar{background-size:cover;background-position:center}
+@media(max-width:480px){.soul-diary .coverEdit{font-size:12px;min-height:33px;padding:6px 10px}.soul-diary .coverEdit span{display:none}}
