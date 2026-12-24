@@ -104,6 +104,24 @@ async function check(browser,name,file,denied){
         await page.locator('[data-act=checks]').click()
       }
       await shot('chibi-mobile')
+      if(name==='panel'){
+        await page.locator('[data-act=group]').click()
+        const social=page.locator('.inline .social')
+        assert.match(await social.innerText(),/示例 · 可选授权（只读）/)
+        assert.deepEqual(await social.locator('dd').allTextContents(),Array(4).fill('未启用'))
+        assert.equal(await social.locator('button,input,a,[data-act],[role=switch]').count(),0)
+        for(const width of [320,390]){
+          await page.setViewportSize({width,height:844})
+          assert(await social.evaluate(el=>[el,...el.querySelectorAll('*')].every(node=>node.scrollWidth<=node.clientWidth+1)),'mobile group permissions overflow at '+width)
+        }
+        await social.evaluate(el=>el.scrollIntoView({block:'center'}))
+        await shot('group-mobile')
+        await page.locator('.inline [data-act=change]').click()
+        await page.locator('dialog[open] [type=submit]').click()
+        assert.equal(await social.locator('.attention').innerText(),'已暂停')
+        await page.locator('[data-act=refresh]').click()
+        assert.equal(await social.locator('.attention').count(),0)
+      }
       await page.evaluate(()=>localStorage.setItem('agent-soul.cover.v1','invalid:value'))
       await page.reload()
       await current('chibi')

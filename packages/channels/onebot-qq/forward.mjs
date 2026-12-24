@@ -51,7 +51,7 @@ export function createForward({ url, token, selfId, onEvent, invalidate, Socket 
       conn.ready = true
       failures = 0
       state = 'ready'
-      // While authenticating, retain only recall identifiers, never messages.
+      // While authenticating, retain only withdrawal identifiers, never messages.
       for (const notice of conn.recalls) void onEvent(notice, conn.live, conn.since)
       conn.recalls.length = 0
     }
@@ -84,7 +84,7 @@ export function createForward({ url, token, selfId, onEvent, invalidate, Socket 
         const id = account(event.self_id)
         if (event.post_type && id && id !== selfId) return lost(conn, 'mismatch')
         if (!conn.ready) {
-          if (id === selfId && event.post_type === 'notice' && ['friend_recall','group_recall'].includes(event.notice_type)) {
+          if (id === selfId && event.post_type === 'notice' && ['friend_recall','group_recall','group_decrease'].includes(event.notice_type)) {
             if (conn.recalls.length >= 256) return lost(conn)
             const { post_type, notice_type, self_id, group_id, user_id, message_id } = event
             conn.recalls.push({ post_type, notice_type, self_id, group_id, user_id, message_id })

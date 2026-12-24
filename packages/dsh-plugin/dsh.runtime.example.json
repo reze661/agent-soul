@@ -48,6 +48,7 @@
         "follow": true,
         "discoveryDir": ""
       },
+      "socialPolicyPath": "",
       "allowedGroups": [],
       "participantsInformed": false,
       "allowModelProcessing": false

@@ -5,6 +5,8 @@ import { createServer } from 'node:http'
 import { timingSafeEqual } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { ensureDataDirs, loadConfig, readApiKey } from '../../shared/config.mjs'
+import { openSocial } from './social.mjs'
+import { asksGroupStory } from './social-policy.mjs'
 import { createForward } from './forward.mjs'
 import { postAction, confirmedReceipt } from './delivery.mjs'
 import { admit, createInbox, safePublicText } from '../core-protocol/ingress.mjs'
@@ -65,13 +67,14 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   const tokenEnv = appCfg.channels?.onebot?.tokenEnv || 'ONEBOT_ADAPTER_TOKEN'
   const sendUrlEnv = appCfg.channels?.onebot?.sendUrlEnv || 'ONEBOT_SEND_URL'
   const getSendUrl=()=> opts.wsUrl || (opts.sendUrl ?? readApiKey(sendUrlEnv) ?? '').replace(/\/+$/, '')
-  let initiative=null, disposed=false, receipt='none', lastAttempt=0, since=0
+  let social=null, initiative=null, disposed=false, receipt='none', lastAttempt=0, since=0
   const shutdown = new AbortController()
   const forward = opts.wsUrl ? createForward({
     url:opts.wsUrl, token:opts.token, selfId:client.selfId, onEvent:dispatch,
     invalidate() {
       // Old work still owns its invalid ticket. Do not let it hold a fresh
       // connection's queue while the old model or voice service winds down.
+      social?.reset()
       tails.clear()
       orchestrator.pending?.clear()
       initiative?.cancel()
@@ -98,6 +101,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
     disposed=true
     shutdown.abort()
     forward?.stop()
+    social?.close()
     try { initiative?.stop() } finally {
       try { reflection?.stop() } finally {
         if (!opts.orchestrator) orchestrator.close()
@@ -106,17 +110,22 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
     }
   }
   try {
-    if (!opts.orchestrator) initiative=startInitiative(orchestrator,{url:getSendUrl,send,available:online,
+    if (!opts.orchestrator && journal) {
+      social=openSocial(appCfg,{paused})
+      orchestrator.social=social
+    }
+    if (!opts.orchestrator) initiative=startInitiative(orchestrator,{url:getSendUrl,send,social,
+      available:()=>connected() && !paused.has('initiative'),
       automatic:opts.initiativeAutomatic!==false,now:opts.initiativeClock??Date.now,reflection})
   } catch(error) { dispose(); throw error }
   function invalidateModule(name) {
-    if (name==='group')groupEpoch++
+    if (name==='group') {groupEpoch++;social?.reset()}
     if (name==='initiative') {initiativeEpoch++;initiative?.cancel()}
     if (name==='stickers' || name==='voice')expression?.invalidateMedia(name)
   }
   const connected=()=>online() && ownedStore?.authorized?.()!==false && (!reflection || reflection.active())
   const count = entries => Array.isArray(entries) ? new Set(entries.map(String)).size : 0
-  const receive = createInbox({journal,onRecall:key=>{initiative?.recall(key); orchestrator.ownerContext?.recall(key); reflection?.recall(key); expression?.recall(key)}})
+  const receive = createInbox({journal,onRecall:key=>{social?.recall(key); initiative?.recall(key); orchestrator.ownerContext?.recall(key); reflection?.recall(key); expression?.recall(key)}})
   // Sequence generation, gating and receipt together, never queue recall notices.
   const tails = new Map()
   async function ordered(key, task) {
@@ -131,6 +140,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
     const skip = skipped => ({ ok: true, skipped, delivered: false })
     try {
       if (!live()) return skip('expired')
+      if (social?.leave(ev)) return skip('group_decrease')
       const turn = receive(ev, () => appCfg.channels?.onebot, live, boundary)
       if (turn.skipped) {
         // Even in the ambiguous startup second, an authorized STOP is safe.
@@ -155,6 +165,8 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
       }
       const groupAt=groupEpoch, followAt=initiativeEpoch, followEnabled=!paused.has('initiative')
       const available=()=>connected() && (!turn.event.isGroup || (!paused.has('group') && groupAt===groupEpoch))
+      const group=turn.event.isGroup
+      const control=group && social?.prepare(turn)
       if (turn.event.isGroup && paused.has('group'))return skip('group_paused')
       if (!turn.event.isGroup) initiative?.incoming(turn)
       if (turn.correctionRef && !expression?.acceptsReference(turn)) return skip('not_direct')
@@ -166,13 +178,32 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
         return skip('stopped')
       }
       if (!available()) return skip('writer_unavailable')
-      if (!turn.event.isGroup) expression?.observe(turn)
+      const asking=!group && !turn.correctionRef && asksGroupStory(turn.event.text)
+      const approved=asking && !opts.orchestrator ? social?.story(false,turn.event.text) : null
+      if (!group && !asking) expression?.observe(turn)
       return await ordered(turn.event.channelId, async () => {
         if (!available() || !turn.valid() || !live()) return skip('expired')
-        const out = await orchestrator.handle(turn.event, turn)
+        if (asking && !opts.orchestrator) {
+          // The question, reviewed text and fallback never enter private
+          // history. Re-read all approvals at the last possible moment.
+          const story=approved
+          const valid=()=>available() && live() && turn.valid() && groupAt===groupEpoch &&
+            (!story || (!paused.has('group') && story.valid()))
+          if (!valid() || !await orchestrator.permitStory(turn,valid) || !valid()) return skip('gate_closed')
+          const message=story?.text ?? '这会儿没有适合转述的群聊趣事。'
+          if (journal && !journal.attempt(turn.key,Date.now())) return skip('unavailable')
+          if (!valid() || (story && !story.claim())) return skip('withdrawn')
+          const receipt=await send('send_private_msg',{user_id:Number(turn.target),message,auto_escape:true},url)
+          const delivered=confirmedReceipt(receipt)
+          if (journal && !disposed) journal.finish(turn.key,delivered)
+          return {ok:true,mode:'local',delivered}
+        }
+        if (control==='unavailable') return skip('unavailable')
+        const out = control ? {ok:true,mode:'local',reply:control==='forgotten'?
+          '已清除这个群里你的前文、兴趣和待分享来源，并停用这份授权。':'这份群聊印象没有启用。'} :
+          await orchestrator.handle(turn.event, turn)
         if (!available() || !turn.valid() || !out.ok || !['llm', 'local'].includes(out.mode) || typeof out.reply !== 'string' ||
             !out.reply.trim() || /\[CQ:/i.test(out.reply)) return skip('suppressed')
-        const group = turn.event.isGroup
         if (group && (!safePublicText(out.reply, 160) || /[@＠<>【】\[\]`]|(?:^|\s)主人|[a-z0-9-]+\.(?:com|cn|org|net)\b/iu.test(out.reply))) return skip('suppressed')
         if (group && /\[(?:语音|贴图|鱼图)\]/.test(out.reply)) return skip("suppressed")
         if (!live()) return skip("expired")
@@ -184,9 +215,13 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
         if (!result?.message || !result.history?.trim()) return skip('suppressed')
         const payload = { [group ? 'group_id' : 'user_id']: Number(turn.target), message: result.message, auto_escape: true }
         if (journal && !journal.attempt(turn.key, Date.now())) return skip('unavailable')
+        if (!available() || !live() || !turn.valid() || (group && social?.valid(turn)===false)) return skip('expired')
         const receipt = await send(action,payload,url)
         const delivered = confirmedReceipt(receipt)
         if (journal && !disposed) journal.finish(turn.key,delivered)
+        if (group && !disposed && delivered && available() && out.mode==='llm')
+          social?.confirm(turn,result.history,receipt.data.message_id)
+        else if (group) social?.abandon(turn)
         if (!group && !disposed) {
           if (delivered && available() && turn.valid() && orchestrator.ownerContext?.confirm(turn,result.history,receipt.data.message_id,turn.wasRecalled)) {
             const saved=expression?.confirmed(turn,result,receipt.data.message_id)
@@ -246,7 +281,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
     link: forward ? forward.link() : server.listening ? 'listening' : 'inactive',
     receipt, journal: !journal ? 'inactive' : journal.healthy() ? 'ready' : 'failed',
   })
-  return { server, forward, listening, transport, orchestrator, cfg: appCfg, reflection, initiative, dispose, invalidateModule }
+  return { server, forward, listening, transport, social, orchestrator, cfg: appCfg, reflection, initiative, dispose, invalidateModule }
 }
 
 const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href

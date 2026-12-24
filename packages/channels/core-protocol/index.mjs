@@ -48,6 +48,7 @@ export class SoulOrchestrator {
     this.ownerContext = new OwnerContext(this.cfg, ownerStore, Date.now, expression)
     this._archive = archive
     this.pending = new Map()
+    this.social = null
     this.ownsArchive = archive === null
   }
 
@@ -58,14 +59,17 @@ export class SoulOrchestrator {
   #bound(ev, ticket) {
     if (!isTicket(ticket, ev) || !ticket.valid()) return false
     const cfg = this.cfg.channels?.onebot
-    return ticket.matches(cfg)
+    return ticket.matches(cfg) && (!ev.isGroup || this.social?.valid(ticket)!==false)
   }
 
   async assembleContext(ev, ticket = null) {
     if (ev.channel === 'onebot' && !this.#bound(ev, ticket)) throw Error('unbound input')
     if (ev.isGroup === true) {
+      const group=ticket && this.social?.begin(ticket)
+      const scope=group?.note ?? '只回应眼前这条文字。'
       return {
-        systemPrompt: publicPersona(this.cfg) + '你正在群里接一句话。只回应眼前这条文字，简短自然，不猜身份，不提私聊，不调用工具。只写纯文字，最多 150 字。',
+        systemPrompt: publicPersona(this.cfg) + '你正在群里接一句话。'+scope+'简短自然，不猜身份，不提私聊，不调用工具。只写纯文字，最多 150 字。',
+        history:group?.history ?? [],
         summary: { scope: 'public-turn', coreBlocks: 0, hasState: false, hasMind: false, memoryHits: 0, p2Active: false, p2Skipped: 'public', p2Chars: 0 },
         details: {},
       }
@@ -139,7 +143,16 @@ export class SoulOrchestrator {
   }
 
   async permitDelivery(turn) {
-    const valid = () => this.#bound(turn.event, turn) && (turn.event.isGroup || this.ownerContext.valid(turn))
+    return this.#gate(turn, () => turn.event.isGroup || this.ownerContext.valid(turn))
+  }
+
+  // Reviewed cards are delivered outside owner history, expression and reflection.
+  async permitStory(turn, valid) {
+    return !turn.event.isGroup && this.#gate(turn,valid)
+  }
+
+  async #gate(turn, allowed) {
+    const valid = () => this.#bound(turn.event, turn) && allowed()
     if (!valid() || !await this.running() || !valid()) return false
     const gate = await fetchJson(this.guardUrl + '/v1/brain/outbound-gate', {
       method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },

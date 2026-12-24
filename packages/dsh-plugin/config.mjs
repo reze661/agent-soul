@@ -1,5 +1,5 @@
 import { readFileSync,lstatSync,realpathSync,existsSync } from 'node:fs'
-import { isAbsolute,join,relative,resolve,sep } from 'node:path'
+import { basename,dirname,isAbsolute,join,relative,resolve,sep } from 'node:path'
 import { deepMerge,REPO_ROOT } from '../shared/config.mjs'
 import { ownerLocation,writerIdentity } from '../core-memoryd/owner-writer.mjs'
 import { readProfile } from '../persona/profile.mjs'
@@ -81,6 +81,16 @@ export function readRuntime(path,env=process.env) {
   need(typeof c.readOwnerStore==='boolean' && typeof c.handoffId==='string','handoff')
   if (c.readOwnerStore && existsSync(location.path))need(lstatSync(location.path).isFile(),'missing_store')
   if (c.readOwnerStore && (!writer || c.handoffId))need(existsSync(cfg.paths.memorydDb),'missing_store')
+  need(typeof c.socialPolicyPath==='string','group_consent')
+  if (c.socialPolicyPath) {
+    const path=c.socialPolicyPath
+    need(isAbsolute(path) && !/^[/\\]{2}/.test(path) && /\.json$/i.test(path),'group_consent')
+    const parent=outside(dirname(path))
+    need(lstatSync(parent).isDirectory() && resolve(parent,basename(path))===resolve(path),'group_consent')
+    const rel=relative(dataDir,resolve(path))
+    need((isAbsolute(rel) || rel.startsWith('..'+sep)) && resolve(path)!==file,'group_consent')
+    if (existsSync(path)) need(lstatSync(path).isFile(),'group_consent')
+  }
   if (c.ownerProfilePath) {
     try {readProfile(c)} catch {throw new ConfigError('profile')}
   }

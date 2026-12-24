@@ -22,7 +22,7 @@ window.__ModuleLoader__.load({
     const tabs=['全部','互动','记忆与人格','接入与保护']
     const rows=[
       ['initiative','主动联系',1,'在合适的时候，接着之前的话题聊。','仅限已绑定的私聊。会考虑安静时段、消息间隔和你最近说过的话。','暂停会取消正在等候的跟进。恢复后，从下一轮私聊重新判断。'],
-      ['group','群聊回应',1,'在已授权的群里，回应明确的 @。','只处理允许范围内的消息。群聊无法读取私聊记忆和私人关系卡。','暂停会拦下还没发送的群回复，私聊照常。恢复后只处理新消息。'],
+      ['group','群聊回应',1,'在已授权的群里，只回应明确的 @。','群聊无法读取私聊记忆和私人关系卡。','暂停会拦下还没发送的群回复，私聊照常。恢复后只处理新消息。'],
       ['stickers','表情包',1,'根据语境，从已复核的图库里挑选。','仅用于绑定的私聊。不会把图片、文件路径或标注内容带到管理页。','暂停后继续用文字回复，保留已有表情和标注。'],
       ['voice','语音回复',1,'合适时用声音回应，也可以只打字。','语音依赖宿主提供的合成服务。服务不可用时，仍然可以发文字。','暂停后不再合成新语音，未发出的语音会退回文字。'],
       ['expression','表达习惯',1,'让措辞和语气贴合当下的对话。','私聊中的语气和表达偏好不参与群聊。','由本地配置管理。暂停图片和语音不会关掉文字表达。'],
@@ -51,6 +51,9 @@ window.__ModuleLoader__.load({
     .as148 .g2{color:#76669d;background:#8874bf15}.as148 .g3{color:#536e93;background:#517cb811}.as148 .row>svg{color:var(--muted)}
     .as148 .tag{font-size:12px;gap:6px;color:var(--teal);font-weight:500;white-space:nowrap}.as148 .tag:before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}.as148 .attention{color:var(--gold)}.as148 .muted{color:var(--muted)}
     .as148 .detail{padding:23px;position:sticky;top:12px}.as148 .detail .glyph{width:46px;height:46px;border-radius:14px;background:var(--mint)}.as148 .detail h3{margin:16px 0 5px}.as148 .detail p{font-size:13px;color:var(--sub);line-height:1.8}.as148 .section{border-top:1px solid var(--line);margin-top:19px;padding-top:17px}.as148 .section strong{display:block;font-weight:600;font-size:13px;margin-bottom:5px}
+    .as148 .social-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap}
+    .as148 .social dl{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px 10px;font-size:13px;margin:6px 0 10px}
+    .as148 .social dt,.as148 .social dd{margin:0}.as148 .social .muted{color:var(--sub)}.as148 .social p{font-size:12px;line-height:1.7}
     .as148 .primary{background:var(--teal);color:var(--card);font-weight:550;padding:11px 12px}.as148 .primary:hover{background:var(--ink)}.as148 .wide{width:100%;margin-top:22px}.as148 .hint{background:var(--wash);font-size:12px;line-height:1.7;color:var(--sub);padding:12px;border-radius:10px;margin-top:15px;display:flex;gap:8px;align-items:flex-start}.as148 .hint svg{margin-top:2px}.as148 .notice{color:var(--gold);background:var(--sand);padding:12px 16px;margin-bottom:18px;border-radius:11px;font-size:13px}
     .as148 .foot{margin-top:20px;gap:14px;flex-wrap:wrap}.as148 .flash{font-size:13px;color:var(--teal);margin-top:14px}.as148 .flash:empty{margin:0}
     .as148 dialog{background:var(--card);color:var(--ink);width:min(380px,90vw);margin:auto;border:1px solid var(--line);padding:24px;border-radius:18px;box-shadow:0 20px 70px #132c3040}.as148 dialog::backdrop{background:#122a3266}.as148 dialog p{color:var(--sub);font-size:14px;line-height:1.7;margin:14px 0}.as148 dialog label{font-size:13px}.as148 dialog input{width:100%;background:var(--bg);border:1px solid var(--line);padding:9px;border-radius:8px;margin:6px 0 10px}.as148 dialog .actions{justify-content:flex-end;margin-top:20px}
@@ -110,6 +113,24 @@ window.__ModuleLoader__.load({
       const glyph=(row,n=20)=>'<span class="glyph g'+row[2]+'">'+icon(row[0],n)+'</span>'
       const controllable=k=>['group','initiative','voice','stickers'].includes(k) && (usable(k)||paused(k))
       const can=k=>controllable(k) && data.control && (demo||local) && data.phase==='running'
+      function socialScope(){
+        const s=data.social
+        const hold=paused('group') || s?.state==='paused'?'已暂停':
+          data.phase==='stopped'?'急停中':s?.state==='unavailable' || data.phase==='blocked'?'暂不可用':''
+        const ready=!hold && loaded() && usable('group') && s?.state==='ready'
+        const permissions=[
+          ['context','同群同一人近 60 秒的前文'],
+          ['impression','仅记发言者本人的兴趣类别'],
+          ['share','主人问起时分享'],
+          ['proactive','主动向主人转述']
+        ].map(([key,label])=>{
+          const enabled=ready && s[key]===true
+          return '<dt>'+label+'</dt><dd class="tag '+(enabled?'':'muted')+'">'+(enabled?'已授权':'未启用')+'</dd>'
+        }).join('')
+        return '<section class="section social" aria-label="群聊可选授权"><div class="social-head"><strong>'+(demo?'示例 · ':'')+'可选授权（只读）</strong>'+
+          (hold?'<span class="tag attention">'+hold+'</span>':'')+'</div><dl>'+permissions+'</dl>'+
+          '<p>默认关闭，仅在本机按群和成员授权。分享和转述须逐条审核，已授权也可能没有可发内容。</p></section>'
+      }
       function detail(row){
         const [k,label,,brief,scope,effect]=row
         let tip=''
@@ -119,13 +140,15 @@ window.__ModuleLoader__.load({
         else if(k==='initiative' && data.modules[k]==='shadow')tip='当前只观察适合联系的时机，不会主动发消息。'
         else if(controllable(k) && !can(k))tip='当前为只读模式。临时控制需要本机面板和单独的管理密钥。'
         else if(can(k))tip=demo?'演示操作只在本页生效，关闭页面即恢复。':'临时调整只在本次运行期间生效，重载后恢复本地配置。'
-        return '<section class="detail" aria-label="模块详情"><div class="line">'+glyph(row,25)+tag(k)+'</div><h3>'+label+'</h3><p>'+brief+'</p><div class="section"><strong>生效范围</strong><p>'+scope+'</p></div><div class="section"><strong>管理说明</strong><p>'+effect+'</p></div>'+
+        const summary=k==='group'?'<p>'+brief+scope+'</p>'+socialScope():
+          '<p>'+brief+'</p><div class="section"><strong>生效范围</strong><p>'+scope+'</p></div>'
+        return '<section class="detail" aria-label="模块详情"><div class="line">'+glyph(row,25)+tag(k)+'</div><h3>'+label+'</h3>'+summary+'<div class="section"><strong>管理说明</strong><p>'+effect+'</p></div>'+
           (can(k)?'<button class="primary wide" data-act="change">'+icon(paused(k)?'play':'pause',16)+(paused(k)?'恢复':'暂停')+label+'</button>':'')+
           (tip?'<div class="hint">'+icon('info',16)+'<span>'+tip+'</span></div>':'')+'<div class="flash" role="status"></div></section>'
       }
       const logo='<span class="logo" aria-hidden="true"></span>'
       root.classList.add('as148')
-      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v151</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
+      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v152</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
       const body=root.querySelector('.body'), dialog=root.querySelector('dialog')
       const gallery=demo?.embedded?null:backgrounds?.(root)
       const picker=gallery?'<button type="button" class="as-art-open" data-bg-open aria-haspopup="dialog"><svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 6-5 3 2 4-5 4 5"/></svg>换背景</button>':''

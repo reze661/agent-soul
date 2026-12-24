@@ -78,6 +78,8 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
     const reason=senderLost?'sender_busy':journalFailed?'journal':invalid?'store_inactive':stale?'writer_lost':issue
     return {version:148,
       ...(ready ? {transport:{...active.adapter.transport(),model:active.modelResult()}} : {}),
+      social:ready && active.adapter.social ? active.adapter.social.status() :
+        {state:'off',context:false,impression:false,share:false,proactive:false},
       checks:{
         configuration:ready?'loaded':phase==='off'?'off':phase==='blocked'?'invalid':'pending',
         ingress:listening?'listening':ready?'unavailable':'unchecked',

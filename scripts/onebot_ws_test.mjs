@@ -17,7 +17,7 @@ const token = 'SYNTHETIC-ONEBOT-WS-TOKEN', key = 'SYNTHETIC-WS-MODEL-KEY'
 const home = mkdtempSync(join(tmpdir(), 'soul-ws-'))
 const configPath = join(home, 'runtime.json'), dataDir = join(home, 'data')
 const prompts = [], sends = [], sessions = []
-let rt, fixtureError, login = 0, held, delayReceipt = false, receiptId = 500
+let rt, fixtureError, login = 0, held, delayReceipt = false, receiptId = 500, withdrawAtLogin = false
 const barriers = new Map()
 const listen = (server, port = 0) => new Promise((done, fail) => {
   server.once('error', fail)
@@ -97,6 +97,8 @@ wss.on('connection', (ws, req) => {
     // Even a syntactically valid event must wait for the two identity checks.
     post(dm(900 + sessions.length, '验证前的消息'), session)
     post(recall(9000), session)
+    if (withdrawAtLogin) post({ post_type:'notice', notice_type:'group_decrease', sub_type:'leave',
+      self_id:2, group_id:10, user_id:3, time:seconds() }, session)
   } catch (error) { fixtureError ??= error; ws.terminate(); return }
   ws.on('message', raw => {
     try {
@@ -156,6 +158,14 @@ try {
       allowReflection: false, initiative: { mode: 'off' }
     } }
   }
+  const scope = { context:true, impression:true, share:false, proactive:false }
+  config.channels.onebot.socialPolicyPath = join(home,'social.json')
+  writeFileSync(config.channels.onebot.socialPolicyPath,JSON.stringify({
+    schema:1, enabled:true, revision:'policy-01', policyRevision:'fixture', selfId:'2', ownerId:'10', sessionId:'demo',
+    groups:[{id:'10', version:'group-01', ownerIsMember:false, ...scope, cards:[], members:[
+      {id:'3', version:'member-01', ...scope, from:Date.now()-60000, until:Date.now()+3600000, approved:[]}
+    ]}]
+  }))
   writeFileSync(configPath, JSON.stringify(config))
   const env = { TEST_ADAPTER: token, TEST_KEY: key, TEST_WS: 'ws://' + loop + ':' + wsPort + '/' }
   rt = createRuntime({ configPath, env })
@@ -275,11 +285,30 @@ try {
   await ready(switched)
   assert.equal(sends.length,8)
   console.log('PASS account changes during generation stop the connection without forwarding the old reply')
+  post(group(20,[at,text('我喜欢猫')]))
+  await confirmed(9,'send_group_msg','回答我喜欢猫')
+  const pending = holdModel('你还记得我喜欢什么吗')
+  post(group(21,[at,text('你还记得我喜欢什么吗')]))
+  await until(() => pending.entered,'interest lookup')
+  assert.match(JSON.stringify(prompts.at(-1)),/猫猫/)
+  post({post_type:'notice',notice_type:'group_recall',self_id:2,group_id:10,user_id:3,message_id:20,time:seconds()})
+  post(dm(22,'私聊不受影响'))
+  await confirmed(10,'send_private_msg','回答私聊不受影响')
+  pending.release()
+  post(group(23,[at,text('我喜欢摄影')]))
+  await confirmed(11,'send_group_msg','回答我喜欢摄影')
+  assert.equal(rt.status().social.impression,true)
+  withdrawAtLogin=true
   const beforeHeartbeat = current()
   post({post_type:'meta_event',meta_event_type:'heartbeat',self_id:2,status:{online:false,good:false}})
   await until(() => status().link === 'offline', 'offline heartbeat')
   assert(!rt.status().delivery)
   await ready(beforeHeartbeat)
+  assert.equal(rt.status().social.impression,false)
+  post(group(24,[at,text('你还记得我喜欢什么吗')]))
+  await confirmed(12,'send_group_msg','回答你还记得我喜欢什么吗')
+  assert.doesNotMatch(JSON.stringify(prompts.at(-1)),/摄影|猫猫/)
+  console.log('PASS WS group recall cancels in-flight use, member departure during login removes the old scope')
   const count = sessions.length
   await rt.stop()
   await until(() => wss.clients.size === 0, 'unload closes all sockets')

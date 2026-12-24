@@ -13,6 +13,7 @@ ${client}
 const sample={version:148,phase:'running',issue:'',control:true,delivery:true,paused:[],revision:'demo',voiceRequested:true,
 checks:{configuration:'loaded',ingress:'listening',model:'configured',memory:'writer',voice:'missing',budget:'available',delivery:'permitted'},
 transport:{kind:'ws',link:'ready',model:'responded',receipt:'confirmed',journal:'ready'},
+social:{state:'off',context:false,impression:false,share:false,proactive:false},
 modules:{listener:true,guard:true,ownerMemory:true,reflection:true,persona:true,expression:true,stickers:true,voice:false,initiative:'deliver',group:true}}
 let current=structuredClone(sample)
 panel.mount(document.querySelector('#preview'),{

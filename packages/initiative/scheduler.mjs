@@ -32,7 +32,7 @@ async function permit(app,channel,signal) {
   return r.ok && (await r.json())?.allowed===true
 }
 
-export function startInitiative(app,{url,send=null,available=()=>true,now=Date.now,automatic=true,reflection=null}={}) {
+export function startInitiative(app,{url,send=null,social=null,available=()=>true,now=Date.now,automatic=true,reflection=null}={}) {
   const cfg=app.cfg, c=cfg.channels.onebot
   if (!['shadow','deliver'].includes(c?.initiative?.mode)) return null
   const initial=binding(cfg)
@@ -123,6 +123,16 @@ export function startInitiative(app,{url,send=null,available=()=>true,now=Date.n
         anchor:a.ref,id:hash(['plan',row.id,row.due]),subject:row.subject,evidence:{原先提过:row.text},live:current,retained:current}
     }
     if (a.sleep || quiet(time,offset,true) || time-a.at>12*hour)return null
+    // Hand-reviewed anecdotes have their own source claim and never pass
+    // through the private model, memory writer or follow-up history.
+    if (social && !ledger.muted()) {
+      const story=social.story(true)
+      if (story) {
+        const p={kind:'share',anchor:a.ref,id:hash(['group-story',story.key]),story,
+          live:()=>!ledger.muted() && story.valid()}
+        if (ledger.allowed(p,time)) return p
+      }
+    }
     for (const note of picks(c,time,blocked())) {
       const current=()=>picks(c,now(),blocked()).some(x=>x.fingerprint===note.fingerprint)
       const p={kind:'share',anchor:a.ref,id:hash(['share',note.key]),note,
@@ -143,7 +153,7 @@ export function startInitiative(app,{url,send=null,available=()=>true,now=Date.n
     if (time-a.at>72*hour || !a.source.valid()) {cancel();return 'stale'}
     if (a.follow && time>a.follow.expires) a.follow=null
     if (!a.follow) {a.q='';a.source.reply=''}
-    if (!a.follow && c.initiative.plans!==true && !c.initiative.discoveryDir) {cancel();return 'idle'}
+    if (!a.follow && c.initiative.plans!==true && !c.initiative.discoveryDir && !social) {cancel();return 'idle'}
     if (time<pauseUntil || quiet(time,offset))return 'quiet'
     let claimed=false,sent=false,p,attempted=false
     busy=true
@@ -159,17 +169,18 @@ export function startInitiative(app,{url,send=null,available=()=>true,now=Date.n
       if (c.initiative.mode==='shadow') {anchor=null;return 'shadow-'+p.kind}
       if (!ledger.claim(p,time))return 'limited'
       claimed=true
-      const text=await draft(app,p,a.source.role,signal)
-      if (!acceptable(p,text) || !valid() || signal.aborted)return 'withheld'
+      const text=p.story ? p.story.text : await draft(app,p,a.source.role,signal)
+      if ((!p.story && !acceptable(p,text)) || !valid() || signal.aborted)return 'withheld'
       if (!await app.running() || !valid() || !await permit(app,channel,signal) || !valid() ||
           !await app.running() || !valid() || signal.aborted)return 'blocked'
+      if (p.story && !p.story.claim())return 'withheld'
       attempted=true
       const params={user_id:Number(c.ownerId),message:text,auto_escape:true}
       const receipt=await (send ? send('send_private_msg',params) : postAction(endpoint,'send_private_msg',params))
       if (!confirmedReceipt(receipt))return 'uncertain'
       const id=receipt.data.message_id
       sent=true
-      if (valid())a.source.remember(text,id,p.retained)
+      if (!p.story && valid())a.source.remember(text,id,p.retained)
       return 'sent'
     } catch { return attempted?'uncertain':'withheld' }
     finally {

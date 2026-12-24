@@ -10,7 +10,7 @@ const files=[
   'LICENSE','soul.config.example.json',
   ...['index.mjs','runtime.mjs','config.mjs'].map(n=>'packages/dsh-plugin/'+n),
   'packages/shared/config.mjs','packages/channels/archive/index.mjs',
-  ...['server','delivery','forward','journal'].map(n=>'packages/channels/onebot-qq/'+n+'.mjs'),
+  ...['server','delivery','forward','journal','social','social-store','social-policy'].map(n=>'packages/channels/onebot-qq/'+n+'.mjs'),
   ...['index','ingress','owner-context'].map(n=>'packages/channels/core-protocol/'+n+'.mjs'),
   ...['core.js','mind.mjs','owner-migration.mjs','owner-reflection.mjs','owner-store.mjs','owner-writer.mjs',
       'p2_style.mjs','schema.mjs','segment.js','state_hint.js','state_tick.mjs'].map(n=>'packages/core-memoryd/'+n),
@@ -18,7 +18,7 @@ const files=[
   ...['growth','interests','profile','review','stage','tone'].map(n=>'packages/persona/'+n+'.mjs'),
   ...['ledger','discoveries','note','policy','rhythm','scheduler'].map(n=>'packages/initiative/'+n+'.mjs'),
   ...['budget','stop','server'].map(n=>'packages/guard-proxy/'+n+'.mjs'),
-  ...['DSH_RUNTIME','INITIATIVE','EXPRESSION','PERSONA','OWNER_MIGRATION','OWNER_CONTEXT','OWNER_WRITER','ONEBOT'].map(n=>'docs/'+n+'.md'),
+  ...['DSH_RUNTIME','INITIATIVE','EXPRESSION','PERSONA','OWNER_MIGRATION','OWNER_CONTEXT','OWNER_WRITER','ONEBOT','GROUP_SOCIAL'].map(n=>'docs/'+n+'.md'),
 ]
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
 export function buildDsh(destination) {

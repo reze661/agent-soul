@@ -80,6 +80,7 @@
       "paused": false,
       "revision": "",
       "allowedPrivateUsers": [],
+      "socialPolicyPath": "",
       "allowedGroups": [],
       "transport": "http",
       "wsUrlEnv": "ONEBOT_WS_URL",

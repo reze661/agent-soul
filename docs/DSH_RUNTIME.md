@@ -8,7 +8,7 @@
 
 ```sh
 npm run build:dsh -- <新目录>
-node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.151.tgz
+node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.152.tgz
 ```
 
 构建器按文件清单导出 `package/` 和压缩包，在旁边生成 `SHA256SUMS` 与逐文件摘要 `contents.json`。宿主应加载完整的构建包。源码里的 `packages/dsh-plugin` 依赖同级模块，单独复制会缺文件。测试会解压本地构建包，使用模拟宿主、本机回环服务、虚构账号和临时 SQLite 库，不需要真实 QQ 或模型凭证。只把可信的本地构建产物传给测试脚本。
@@ -32,6 +32,7 @@ node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.
 - [关系卡](PERSONA.md) 通过 `ownerProfilePath` 指定。[表达](EXPRESSION.md) 由 `expression.enabled`、`packDir` 和 `voice` 控制。资源需在本机另行绑定。语音依赖宿主注入可用的 `voiceService`，缺少时退回文字。包内不提供私人内容或语音引擎。
 - [主动联系](INITIATIVE.md) 默认 off。shadow 只观察主动联系机会，deliver 才允许主动发出。普通回复与主动消息均受预算和急停约束，主动消息另受冷却限制。
 - [群聊](ONEBOT.md) 默认关闭。只有明确授权的群可以加入 `allowedGroups`，并须同时确认 `participantsInformed` 和 `allowModelProcessing`。群聊使用公开提示，无法调用私聊关系卡和私聊记忆。
+- 152 的[群聊前文、兴趣与转述](GROUP_SOCIAL.md)默认关闭。`socialPolicyPath` 为空时不授予任何额外能力。临时暂停群聊也会阻止转述。
 
 ## 暂停与故障
 
@@ -41,7 +42,7 @@ node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.
 
 ## 管理面板
 
-151 的主面板与设置页沿用[两张内置背景](COMPANION_PREVIEW.md)。请用构建脚本生成安装包，构建时将选择器与两张 PNG 原样嵌入单个客户端文件。仅在本地浏览器记录背景编号，切换不需要管理密钥，不触发暂停或恢复操作。运行状态接口继续使用 148 版协议，兼容新增的 `transport` 字段。
+152 的主面板与设置页沿用[两张内置背景](COMPANION_PREVIEW.md)。请用构建脚本生成安装包，构建时将选择器与两张 PNG 原样嵌入单个客户端文件。仅在本地浏览器记录背景编号，切换不需要管理密钥，不触发暂停或恢复操作。运行状态接口继续使用 148 版协议，兼容 `transport` 和 `social` 字段。群聊详情只汇总四项可选授权。
 
 面板展示互动、记忆与人格、接入与保护三组模块。没有主面板插槽的宿主仍可使用设置页。需要生成独立离线演示时运行 `node scripts/preview_dsh.mjs <新文件.html>`。演示只使用内置样例，页面禁止网络请求，刷新会重置样例。
 
