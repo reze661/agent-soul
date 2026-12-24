@@ -104,6 +104,7 @@ export function startReflection(app,{now=Date.now,generate=guardedReflection,aut
   }
   return {
     tick,schedule,stop,
+    active(){try {return enabled() && !!writer.timing()}catch{return false}},
     get path(){return writer.path},
     recall(key){
       if(closed)return false

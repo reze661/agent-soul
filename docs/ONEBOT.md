@@ -14,6 +14,8 @@
 
 模型前后检查急停，未知或失败时静默。发送前复核许可、撤回、35 秒时限和外发预算。默认按纯文字投递。主人私聊可单独启用[表情、语音与纠错](EXPRESSION.md)。所有投递均要求 HTTP 成功、status 为 ok、retcode 为 0 且包含有效消息编号。结果未知不自动重试。响应仅返回状态。
 
+主动联系默认关闭。主人私聊的续聊、到期约定和见闻分享见[主动联系说明](INITIATIVE.md)。
+
 ## 复验
 
 运行 `npm run check`。可选用 `node scripts/compare_gate.mjs HOST_LIB_DIR` 将合成群消息与可信本机旧版 group-policy123.mjs 对照。只导入独立判断模块。测试集不能证明生产行为完全相同。

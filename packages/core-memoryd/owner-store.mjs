@@ -81,6 +81,19 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
       'ORDER BY at DESC,p.id LIMIT 80',
     ].join(' '))
     return Object.freeze({
+      // Autonomy requires an exact quoted span, an explicit time and an open, owner-scoped row.
+      due(binding, now) {
+        if (!native || binding.selfId!==selfId || binding.ownerId!==ownerId || !Number.isSafeInteger(now))return []
+        const params={ $owner:ownerRef, $source:source, $channel:channel, $character:character, $now:now }
+        const evidence=db.prepare([
+          'SELECT 1 FROM open_loops p JOIN raw_messages r ON r.id=p.source_message_id',
+          "WHERE p.id=? AND p.source_channel_id=? AND p.source='reflect' AND p.kind='followup'",
+          "AND r.channel_id=p.source_channel_id AND r.channel='onebot' AND r.is_self=0",
+          'AND p.title=p.quote AND r.content=p.quote AND r.at<=p.due_at AND p.created_at<=p.due_at',
+        ].join(' '))
+        return topics.all(params).filter(r=>Number.isSafeInteger(r.due) && r.due<=now && now-r.due<=12*3600000 &&
+          Number.isSafeInteger(r.at) && r.at<=now && typeof r.text==='string' && !unsafe.test(r.text) && evidence.get(r.id,channel))
+      },
       read(binding, query, now) {
         if (binding.selfId !== selfId || binding.ownerId !== ownerId || !Number.isSafeInteger(now)) throw Error('binding mismatch')
         const params = { $owner:ownerRef, $source:source, $channel:channel, $character:character, $now:now }

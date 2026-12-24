@@ -8,6 +8,7 @@ import { ensureDataDirs, loadConfig, readApiKey } from '../../shared/config.mjs'
 import { createInbox, safePublicText, validReceipt } from '../core-protocol/ingress.mjs'
 import { startReflection } from '../../core-memoryd/owner-reflection.mjs'
 import { openOwnerStore } from '../../core-memoryd/owner-store.mjs'
+import { startInitiative } from '../../initiative/scheduler.mjs'
 import { OwnerExpression } from '../../expression/owner.mjs'
 import { SoulOrchestrator } from '../core-protocol/index.mjs'
 
@@ -57,8 +58,11 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   if (requested && !reflection) throw Error('owner writer handoff incomplete')
   const tokenEnv = appCfg.channels?.onebot?.tokenEnv || 'ONEBOT_ADAPTER_TOKEN'
   const sendUrlEnv = appCfg.channels?.onebot?.sendUrlEnv || 'ONEBOT_SEND_URL'
+  const getSendUrl=()=> (opts.sendUrl ?? readApiKey(sendUrlEnv) ?? '').replace(/\/+$/, '')
+  const initiative=opts.orchestrator ? null : startInitiative(orchestrator,{url:getSendUrl,
+    automatic:opts.initiativeAutomatic!==false,now:opts.initiativeClock??Date.now,reflection})
   const count = entries => Array.isArray(entries) ? new Set(entries.map(String)).size : 0
-  const receive = createInbox({onRecall:key=>{orchestrator.ownerContext?.recall(key); reflection?.recall(key); expression?.recall(key)}})
+  const receive = createInbox({onRecall:key=>{initiative?.recall(key); orchestrator.ownerContext?.recall(key); reflection?.recall(key); expression?.recall(key)}})
   // Sequence generation, gating and receipt together, never queue recall notices.
   const tails = new Map()
   async function ordered(key, task) {
@@ -96,9 +100,19 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
       const skip = skipped => sendJson(res, 200, { ok: true, skipped, delivered: false })
       try {
         const turn = receive(ev, () => appCfg.channels?.onebot)
-        if (turn.skipped) return skip(turn.skipped)
+        if (turn.skipped) {
+          // Authenticated direct owner activity can cancel an old wait even
+          // when an attachment is not accepted as input. Never open the attachment.
+          if (initiative && ev?.post_type==='message' && ev.message_type==='private' &&
+              ev.sub_type==='friend' && ev.group_id==null && String(ev.user_id)===client.ownerId &&
+              String(ev.sender?.user_id)===client.ownerId && String(ev.self_id)===client.selfId &&
+              ['unsupported','segments','not_direct','length','indirect'].includes(turn.skipped) &&
+              Number.isSafeInteger(ev.time) && Math.abs(Date.now()-ev.time*1000)<90000) initiative.cancel()
+          return skip(turn.skipped)
+        }
+        if (!turn.event.isGroup) initiative?.incoming(turn)
         if (turn.correctionRef && !expression?.acceptsReference(turn)) return skip('not_direct')
-        const url = (opts.sendUrl ?? readApiKey(sendUrlEnv) ?? '').replace(/\/+$/, '')
+        const url = getSendUrl()
         if (appCfg.channels.onebot.deliveryEnabled !== true || !url) return skip('preview_only')
         if (!turn.event.isGroup) expression?.observe(turn)
         return await ordered(turn.event.channelId, async () => {
@@ -127,7 +141,10 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
             if (delivered && orchestrator.ownerContext?.confirm(turn,result.history,receipt.data.message_id,turn.wasRecalled)) {
               const saved=expression?.confirmed(turn,result,receipt.data.message_id)
               if (saved===false) return sendJson(res,200,{ok:true,mode:out.mode,delivered,correctionSaved:false})
-              if (out.mode!=='local') reflection?.schedule()
+              if (out.mode!=='local') {
+                try { initiative?.confirmed(turn) } catch { initiative?.stop() }
+                reflection?.schedule()
+              }
             } else expression?.failed(turn)
           }
           return sendJson(res, 200, { ok: true, mode: out.mode, delivered })
@@ -141,11 +158,12 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   })
 
   server.once('close', () => {
+    initiative?.stop()
     reflection?.stop()
     if (!opts.orchestrator) orchestrator.close()
     ownedStore?.close()
   })
-  return { server, orchestrator, cfg: appCfg, reflection }
+  return { server, orchestrator, cfg: appCfg, reflection, initiative }
 }
 
 const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href

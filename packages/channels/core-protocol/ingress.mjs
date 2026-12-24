@@ -88,7 +88,7 @@ export function createInbox({ now = Date.now, capacity = 2048, onRecall = () => 
   return function receive(e, readConfig) {
     const start = now(), cfg = readConfig(), recall = recallKey(e, cfg)
     const delivery = cfg?.deliveryEnabled
-    const pin = c => JSON.stringify([c?.sessionId,c?.expression,c?.ownerProfilePath,c?.readOwnerStore,c?.allowReflection,c?.ownerWriter,c?.legacyWriterStopped])
+    const pin = c => JSON.stringify([c?.sessionId,c?.initiative,c?.expression,c?.ownerProfilePath,c?.readOwnerStore,c?.allowReflection,c?.ownerWriter,c?.legacyWriterStopped])
     const session = pin(cfg)
     if (recall) { reserve(recall, start, true); onRecall(recall); return deny('recall') }
     const turn = admit(e, cfg, start)
