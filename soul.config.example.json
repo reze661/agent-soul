@@ -66,6 +66,8 @@
       "sessionId": "",
       "readOwnerStore": false,
       "allowReflection": false,
+      "ownerWriter": "disabled",
+      "legacyWriterStopped": false,
       "participantsInformed": false,
       "allowModelProcessing": false,
       "deliveryEnabled": false,

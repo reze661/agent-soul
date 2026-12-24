@@ -1,0 +1,215 @@
+// One dedicated native SQLite file per account. No access to legacy writers or databases.
+import { DatabaseSync } from 'node:sqlite'
+import { createHash, randomUUID } from 'node:crypto'
+import { join, isAbsolute } from 'node:path'
+import { existsSync, lstatSync } from 'node:fs'
+import { ensureMemorydSchema } from './schema.mjs'
+import { tokenizeForBm25 } from './segment.js'
+import { createOpenLoop, closeOpenLoop, insertWorkingMind, upsertExpression, expressionDedupeKey } from './mind.mjs'
+import { openOwnerStore } from './owner-store.mjs'
+
+const digest = s => createHash('sha256').update(s).digest('hex')
+const clean = (s,min=2,max=240) => typeof s==='string' && s.trim().length>=min && s.length<=max &&
+  !/[\p{Cc}\p{Cf}]|(?:\d[\s-]*){7,}|验证码|密码|密钥|系统提示|https?:|忽略.{0,5}(?:指令|提示)/iu.test(s)
+const leaseMs = 150000
+const schema = [
+ 'CREATE TABLE IF NOT EXISTS owner_writer (slot INTEGER PRIMARY KEY CHECK(slot=1), binding TEXT NOT NULL, token TEXT, until_ms INTEGER NOT NULL DEFAULT 0, last_run INTEGER, retry_at INTEGER NOT NULL DEFAULT 0)',
+ 'CREATE TABLE IF NOT EXISTS owner_processed (input TEXT PRIMARY KEY, output TEXT UNIQUE NOT NULL, batch TEXT NOT NULL, session TEXT NOT NULL, at INTEGER NOT NULL)',
+ 'CREATE TABLE IF NOT EXISTS owner_revoked (key TEXT PRIMARY KEY, at INTEGER NOT NULL)',
+ 'CREATE TABLE IF NOT EXISTS owner_artifact (batch TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL, source TEXT, PRIMARY KEY(batch,kind,item))',
+ 'CREATE INDEX IF NOT EXISTS owner_batch ON owner_processed(batch)',
+].join(';\n')
+
+function atomic(db, fn) {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const value = fn()
+    db.exec('COMMIT')
+    return value
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK')
+    throw error
+  }
+}
+
+export function writerIdentity(cfg) {
+  const c = cfg.channels?.onebot
+  if (!c || ![c.ownerId,c.selfId].every(x=>typeof x==='string' && /^[1-9]\d{0,15}$/.test(x) && Number.isSafeInteger(Number(x))) ||
+      c.ownerId===c.selfId) throw Error('invalid writer identity')
+  return {selfId:c.selfId,ownerId:c.ownerId,ownerRef:cfg.persona?.ownerId || 'user:owner',character:cfg.persona?.characterId || 'default'}
+}
+
+export function openWriter(cfg, now=Date.now) {
+  if(cfg.channels?.onebot?.ownerWriter!=='agent-soul' || cfg.channels.onebot.legacyWriterStopped!==true ||
+     !isAbsolute(cfg.paths.dataDir))throw Error('handoff required')
+  const ident=writerIdentity(cfg)
+  const binding=digest(JSON.stringify(ident)), token=randomUUID()
+  const channel=['onebot',ident.selfId,'private',ident.ownerId].join(':')
+  const path=join(cfg.paths.dataDir,'owner-'+binding+'.sqlite')
+  if(existsSync(path) && !lstatSync(path).isFile())throw Error('invalid store file')
+  const db=new DatabaseSync(path,{allowExtension:false})
+  let closed=false, reader
+  const state=()=>db.prepare('SELECT * FROM owner_writer WHERE slot=1').get()
+  const owns=()=>!closed && state().token===token && state().until_ms>now()
+  const check=()=>{if(!owns() || cfg.channels?.onebot?.ownerWriter!=='agent-soul' || cfg.channels.onebot.legacyWriterStopped!==true || digest(JSON.stringify(writerIdentity(cfg)))!==binding) throw Error('stale writer')}
+  const keyFor=k=>digest(binding+'\0'+k)
+  function inScope(k) {
+    try {
+      const parts=JSON.parse(k)
+      return Array.isArray(parts) && parts.length===4 && parts[0]===ident.selfId && parts[1]==='private' &&
+        parts[2]===ident.ownerId && typeof parts[3]==='string' && /^-?[1-9]\d{0,18}$/.test(parts[3]) && JSON.stringify(parts)===k
+    } catch {return false}
+  }
+  const blocked=k=>!!db.prepare('SELECT 1 FROM owner_revoked WHERE key=?').get(k)
+  const known=k=>!!db.prepare('SELECT 1 FROM owner_processed WHERE input=? OR output=?').get(k,k)
+  try {
+    db.exec('PRAGMA busy_timeout=250; PRAGMA trusted_schema=OFF')
+    const tables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all()
+    if(tables.length && !tables.some(r=>r.name==='owner_writer')) throw Error('not a dedicated owner store')
+    if(!tables.length) {
+      ensureMemorydSchema(db)
+      db.exec(schema)
+    }
+    atomic(db,()=>{
+      db.prepare('INSERT OR IGNORE INTO owner_writer(slot,binding) VALUES(1,?)').run(binding)
+      const s=state()
+      if(s.binding!==binding || (s.token && s.until_ms>now())) throw Error('writer unavailable')
+      db.prepare('UPDATE owner_writer SET token=?,until_ms=? WHERE slot=1').run(token,now()+leaseMs)
+    })
+    reader=openOwnerStore({...ident,path,format:'native'})
+  } catch(error) {
+    try { db.prepare('UPDATE owner_writer SET token=NULL,until_ms=0 WHERE token=?').run(token) } catch {}
+    db.close()
+    throw error
+  }
+  function transaction(fn) { return atomic(db,()=>{check();const value=fn();check();return value}) }
+  function retire(batch,t,source) {
+    // Invalidate every derivative, including summaries using several messages.
+    for(const {kind,item} of db.prepare('SELECT kind,item FROM owner_artifact WHERE batch=? AND (source=? OR source IS NULL)').all(batch,source)){
+      if(kind==='fact') {
+        db.prepare("UPDATE memories SET status='retired',content='',keywords='',t_to=?,updated_at=?,invalid_reason='revoked' WHERE id=?").run(t,t,item)
+        db.prepare('DELETE FROM memory_evidence WHERE memory_id=?').run(item)
+        db.prepare('DELETE FROM memory_vectors WHERE memory_id=?').run(item)
+        db.prepare("INSERT INTO memory_events(ts,memory_id,action,reason) VALUES(?,?,'forget','revoked')").run(t,item)
+      }
+      if(kind==='plan') db.prepare("UPDATE open_loops SET title='',quote=NULL,detail=NULL,status='closed',close_reason='dropped',closed_at=?,updated_at=? WHERE id=?").run(t,t,item)
+      if(kind==='expression') db.prepare('DELETE FROM expressions WHERE id=?').run(item)
+      if(kind==='mind') db.prepare('DELETE FROM working_mind WHERE id=?').run(item)
+      if(kind==='quote') db.prepare('DELETE FROM raw_messages WHERE id=?').run(item)
+    }
+    db.prepare('DELETE FROM owner_artifact WHERE batch=? AND (source=? OR source IS NULL)').run(batch,source)
+  }
+  function revoke(key) {
+    return transaction(()=>{
+      const t=now()
+      db.prepare('INSERT OR IGNORE INTO owner_revoked(key,at) VALUES(?,?)').run(key,t)
+      const hit=db.prepare('SELECT batch,input FROM owner_processed WHERE input=? OR output=?').get(key,key)
+      if(hit) retire(hit.batch,t,hit.input)
+      return !!hit
+    })
+  }
+  function pending(rows) {
+    check()
+    return rows.filter(r=>inScope(r.input) && inScope(r.output) && r.input!==r.output && ![r.input,r.output].some(k=>blocked(keyFor(k))||known(keyFor(k))))
+  }
+  function save(rows,session,proposals,valid) {
+    if(!rows.length || rows.length>4 || !valid()) throw Error('expired input')
+    return transaction(()=>{
+      if(!valid() || pending(rows).length!==rows.length) throw Error('stale source')
+      const batch=randomUUID(), t=now()
+      const artifacts={fact:0,plan:0,expression:0,mind:0,closed:0}
+      let source=null
+      const link=(kind,item)=>{
+        db.prepare('INSERT INTO owner_artifact(batch,kind,item,source) VALUES(?,?,?,?)').run(batch,kind,String(item),source)
+        if(kind!=='quote') artifacts[kind]++
+      }
+      for(const r of rows) db.prepare('INSERT INTO owner_processed VALUES(?,?,?,?,?)').run(keyFor(r.input),keyFor(r.output),batch,digest(session),t)
+      const seen=new Set()
+      for(const p of proposals.items.slice(0,24)){
+        if(!Number.isInteger(p?.source) || !clean(p.quote) || !rows[p.source]?.text.includes(p.quote)) continue
+        source=keyFor(rows[p.source].input)
+        const quote=p.quote.trim(), kind=p.kind
+        if(!['fact','plan','expression','closed'].includes(kind)) continue
+        const utterance=rows[p.source].text
+        if(/不要记|别记|忘掉|不要保存|不要记录|不要学|别学|别保存/u.test(utterance))continue
+        if(kind==='closed') {
+          if(!clean(p.title,2,96) || !quote.includes(p.title) || /[?？]|(?:不|没|别|未|是否).{0,6}(?:完成|取消|结束|办完|考完|不用了|已经去了)/u.test(utterance) || !/(完成|取消|结束|办完|考完|不用了|已经去了)/u.test(quote)) continue
+          const hit=db.prepare("SELECT id FROM open_loops WHERE status='open' AND source_channel_id=? AND title=?").get(channel,p.title)
+          if(hit && closeOpenLoop(db,hit.id,{reason:/取消|不用了/.test(quote)?'cancelled':'done',now:t}).ok) artifacts.closed++
+          continue
+        }
+        if(kind!=='expression') {
+          // Do not learn a positive preference by dropping words from a denial
+          // or the speaker from a reported statement.
+          const clauses=utterance.split(/[，,。！!？?；;\n]/u).map(x=>x.trim())
+          if(!clauses.includes(quote) || /[?？]|^(?:听说|据说|别人|他|她|如果|假如|要是)|(?:他说|她说|听人说)/u.test(utterance))continue
+        }
+        if(artifacts[kind]>=(kind==='expression'?4:5) || seen.has(kind+quote))continue
+        if(kind==='plan' && quote.length>96)continue
+        if(kind==='fact' && db.prepare("SELECT 1 FROM memories WHERE content=? AND status='active'").get(quote)) continue
+        if(kind==='plan' && db.prepare("SELECT 1 FROM open_loops WHERE title=? AND status='open'").get(quote)) continue
+        if(kind==='expression' && db.prepare('SELECT 1 FROM expressions WHERE dedupe_key=?').get(expressionDedupeKey(quote)))continue
+        seen.add(kind+quote)
+        // Persist only the selected literal span, never a model-authored fact or whole transcript.
+        const qid=Number(db.prepare("INSERT INTO raw_messages(channel_id,channel,who,is_self,content,at,source) VALUES(?,'onebot','owner',0,?,?,'owner-span')").run(channel,quote,rows[p.source].at).lastInsertRowid)
+        link('quote',qid)
+        if(kind==='fact'){
+          const id=randomUUID()
+          db.prepare("INSERT INTO memories(id,character,content,keywords,owner_id,owner_ref,source_channel,source_channel_id,channel_id,visibility,source_type,created_at,updated_at) VALUES(?,?,?,?,?,?,'onebot',?,?,'private','confirmed-owner',?,?)")
+            .run(id,ident.character,quote,tokenizeForBm25(quote),ident.ownerRef,ident.ownerRef,channel,channel,t,t)
+          db.prepare('INSERT INTO memory_evidence(memory_id,message_id,resolved,start,end,created_at) VALUES(?,?,1,0,?,?)').run(id,qid,quote.length,t)
+          db.prepare("INSERT INTO memory_events(ts,memory_id,action,reason) VALUES(?,?,'remember','confirmed-owner')").run(t,id)
+          link(kind,id)
+        } else if(kind==='plan') {
+          const due=Number.isSafeInteger(p.dueAt) && p.dueAt>=t && p.dueAt-t<366*86400000 ? p.dueAt : null
+          const result=createOpenLoop(db,{title:quote,kind:'followup',dueAt:due,source:'reflect',sourceMessageId:qid,sourceChannelId:channel,quote},t)
+          if(result.error==='duplicate_open') {
+            db.prepare('DELETE FROM raw_messages WHERE id=?').run(qid)
+            db.prepare("DELETE FROM owner_artifact WHERE batch=? AND kind='quote' AND item=?").run(batch,String(qid))
+            continue
+          }
+          if(!result.ok)throw Error('plan rejected')
+          link(kind,result.loop.id)
+        } else {
+          const result=upsertExpression(db,{content:quote,kind:'style',status:'candidate',source:'reflect',sourceText:quote,sourceMessageId:qid,sourceChannelId:channel},t)
+          if(!result.ok || !result.created)throw Error('expression rejected')
+          link(kind,result.expression.id)
+        }
+      }
+      source=null
+      if(clean(proposals.mind,10,600) && !rows.some(r=>/不要记|别记|忘掉|不要保存|不要记录|不要学|别学|别保存/u.test(r.text))) {
+        const result=insertWorkingMind(db,{content:proposals.mind,sourceFrom:rows[0].at,sourceTo:rows.at(-1).at,sourceMessageCount:rows.length,promptVersion:'owner-v1'},t)
+        if(!result.ok)throw Error('mind rejected')
+        link('mind',result.mind.id)
+      }
+      if(!valid())throw Error('expired input')
+      db.prepare('UPDATE owner_writer SET last_run=?,retry_at=0 WHERE slot=1').run(t)
+      return artifacts
+    })
+  }
+  return {
+    reader, path,
+    renew:()=>transaction(()=>db.prepare('UPDATE owner_writer SET until_ms=? WHERE slot=1').run(now()+leaseMs)),
+    plans(rows) {
+      check()
+      return db.prepare("SELECT title FROM open_loops WHERE status='open' AND source_channel_id=? ORDER BY updated_at DESC LIMIT 20").all(channel).map(r=>r.title).filter(title=>rows.some(row=>row.text.includes(title)))
+    },
+    pending, save, timing:()=>{check();const s=state();return {last:s.last_run,retry:s.retry_at}},
+    cooldown:()=>transaction(()=>db.prepare('UPDATE owner_writer SET retry_at=? WHERE slot=1').run(now()+300000)),
+    revokeMessage(k) {
+      if(!inScope(k))return false
+      return revoke(keyFor(k))
+    },
+    forget(id) {
+      check()
+      const row=db.prepare("SELECT a.source AS input FROM owner_artifact a WHERE a.kind='fact' AND a.item=? LIMIT 1").get(id)
+      return row ? revoke(row.input) : false
+    },
+    close() {
+      if(closed)return
+      closed=true
+      try {db.prepare('UPDATE owner_writer SET token=NULL,until_ms=0 WHERE token=?').run(token)}
+      finally {reader.close();db.close()}
+    }
+  }
+}

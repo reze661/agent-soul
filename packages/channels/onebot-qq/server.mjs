@@ -6,6 +6,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { ensureDataDirs, loadConfig, readApiKey } from '../../shared/config.mjs'
 import { createInbox, safePublicText, validReceipt } from '../core-protocol/ingress.mjs'
+import { startReflection } from '../../core-memoryd/owner-reflection.mjs'
 import { openOwnerStore } from '../../core-memoryd/owner-store.mjs'
 import { SoulOrchestrator } from '../core-protocol/index.mjs'
 
@@ -42,16 +43,20 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   // Never open the legacy store from a channel or a message. The standalone
   // adapter can only read its own configured DB. Legacy binding is host-injected.
   let ownedStore = null
-  if (!opts.orchestrator && !opts.ownerStore && client?.enabled === true && client.allowOwnerContext === true &&
+  const requested = client?.ownerWriter === 'agent-soul'
+  if (!requested && !opts.orchestrator && !opts.ownerStore && client?.enabled === true && client.allowOwnerContext === true &&
       client.readOwnerStore === true && client.sessionId?.trim()) {
     ownedStore = openOwnerStore({ path:appCfg.paths.memorydDb, format:'native', selfId:client.selfId,
       ownerId:client.ownerId, character:appCfg.persona?.characterId || 'default', ownerRef:appCfg.persona?.ownerId || 'user:owner' })
   }
   const orchestrator = opts.orchestrator ?? new SoulOrchestrator(appCfg, { ...opts, ownerStore:opts.ownerStore ?? ownedStore })
+  if (requested && (opts.orchestrator || opts.ownerStore)) throw Error('external owner components require host-managed handoff')
+  const reflection = requested ? startReflection(orchestrator) : null
+  if (requested && !reflection) throw Error('owner writer handoff incomplete')
   const tokenEnv = appCfg.channels?.onebot?.tokenEnv || 'ONEBOT_ADAPTER_TOKEN'
   const sendUrlEnv = appCfg.channels?.onebot?.sendUrlEnv || 'ONEBOT_SEND_URL'
   const count = entries => Array.isArray(entries) ? new Set(entries.map(String)).size : 0
-  const receive = createInbox({onRecall:key=>orchestrator.ownerContext?.recall(key)})
+  const receive = createInbox({onRecall:key=>{orchestrator.ownerContext?.recall(key); reflection?.recall(key)}})
   // Sequence generation, gating and receipt together, never queue recall notices.
   const tails = new Map()
   async function ordered(key, task) {
@@ -109,7 +114,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
           }).catch(() => null)
           const receipt = response?.ok ? await response.json().catch(() => null) : null
           const delivered = receipt?.status === 'ok' && receipt.retcode === 0 && validReceipt(receipt.data?.message_id)
-          if (delivered && !group) orchestrator.ownerContext?.confirm(turn, out.reply, receipt.data.message_id, turn.wasRecalled)
+          if (delivered && !group && orchestrator.ownerContext?.confirm(turn, out.reply, receipt.data.message_id, turn.wasRecalled)) reflection?.schedule()
           return sendJson(res, 200, { ok: true, mode: out.mode, delivered })
         })
       } catch {
@@ -121,10 +126,11 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   })
 
   server.once('close', () => {
+    reflection?.stop()
     if (!opts.orchestrator) orchestrator.close()
     ownedStore?.close()
   })
-  return { server, orchestrator, cfg: appCfg }
+  return { server, orchestrator, cfg: appCfg, reflection }
 }
 
 const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href

@@ -93,7 +93,7 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
             const matches = rank(facts.all(params), query, false, now)
             const pending = rank(topics.all(params), query, true, now)
             const fingerprint = createHash('sha256').update(JSON.stringify([matches,pending])).digest('hex')
-            return { revision, fingerprint, memories:matches.map(r=>r.text), plans:pending.map(r=>r.text) }
+            return { revision, fingerprint, selected:[...matches,...pending].map(r=>JSON.stringify(r)), memories:matches.map(r=>r.text), plans:pending.map(r=>r.text) }
           } finally { db.exec('ROLLBACK') }
         }
         const initial = select()
@@ -111,7 +111,23 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
           expired = true
           return false
         }
-        return { memories:initial.memories, plans:initial.plans, valid }
+        // After delivery, acquiring an additional fact need not erase history.
+        // Losing or replacing a cited row must still invalidate it.
+        let retainedVersion=initial.revision, lost=false
+        const retained=()=>{
+          if(lost)return false
+          try {
+            if(stable()===retainedVersion)return true
+            const next=select()
+            if(next.revision===stable() && initial.selected.every(x=>next.selected.includes(x))){
+              retainedVersion=next.revision
+              return true
+            }
+          } catch { /* fail closed */ }
+          lost=true
+          return false
+        }
+        return { memories:initial.memories, plans:initial.plans, valid, retained }
       },
       close() { db.close() },
     })

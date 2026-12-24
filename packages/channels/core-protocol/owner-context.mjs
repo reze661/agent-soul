@@ -9,7 +9,7 @@ function scope(cfg) {
       !c.allowedPrivateUsers.map(String).includes(String(c.ownerId)) ||
       ![c.sessionId,c.revision,c.ownerId,c.selfId].every(s=>typeof s==='string' && s.trim())) return ''
   return JSON.stringify([c.selfId,c.ownerId,c.sessionId,c.revision,c.deliveryEnabled,c.allowReflection === true,
-    cfg.persona?.ownerId,cfg.persona?.characterId,c.readOwnerStore === true])
+    cfg.persona?.ownerId,cfg.persona?.characterId,c.readOwnerStore === true,c.ownerWriter,c.legacyWriterStopped])
 }
 
 export class OwnerContext {
@@ -57,7 +57,7 @@ export class OwnerContext {
     const valid = () => this.#refresh() === key && generation === this.#generation &&
       ticket.valid() && ticket.matches(this.config.channels?.onebot) && data.valid()
     if (!valid()) throw Error('stale turn')
-    this.#leases.set(ticket,{valid,sourceValid:data.valid})
+    this.#leases.set(ticket,{valid,sourceValid:data.retained ?? data.valid})
     const history = this.#rows.flatMap(r=>[{role:'user',content:r.user},{role:'assistant',content:r.assistant}])
     const sections = [this.config.persona?.rolePrompt || 'Reply naturally and respect privacy.']
     if (data.memories.length || data.plans.length) {
@@ -90,6 +90,7 @@ export class OwnerContext {
     const key = this.#refresh(), generation = this.#generation
     if (!key || this.config.channels.onebot.allowReflection !== true || !this.#rows.length) return null
     const valid = () => this.#refresh() === key && generation === this.#generation
-    return { valid, read:()=>valid() ? this.#rows.map(r=>({text:r.user,at:r.at})) : [] }
+    return { valid, read:()=>valid() ? this.#rows.map(r=>({text:r.user,at:r.at})) : [],
+      sources:()=>valid() ? this.#rows.map(r=>({text:r.user,at:r.at,input:r.input,output:r.output})) : [] }
   }
 }
