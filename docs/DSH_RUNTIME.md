@@ -8,7 +8,7 @@
 
 ```sh
 npm run build:dsh -- <新目录>
-node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.150.tgz
+node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.151.tgz
 ```
 
 构建器按文件清单导出 `package/` 和压缩包，在旁边生成 `SHA256SUMS` 与逐文件摘要 `contents.json`。宿主应加载完整的构建包。源码里的 `packages/dsh-plugin` 依赖同级模块，单独复制会缺文件。测试会解压本地构建包，使用模拟宿主、本机回环服务、虚构账号和临时 SQLite 库，不需要真实 QQ 或模型凭证。只把可信的本地构建产物传给测试脚本。
@@ -20,10 +20,14 @@ node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.
 3. 从受信的宿主进程注入 `ONEBOT_ADAPTER_TOKEN`，使用至少 16 个字符的随机令牌。通过环境变量 `AGENT_SOUL_DSH_CONFIG` 或注入参数 `configPath` 指向私有配置。未给路径时插件保持关闭。配置变更在卸载并重新加载后生效。
 4. 保留 `deliveryEnabled=false`、`readOwnerStore=false`、空群列表及其他默认开关。此时可以在设置页核对模块，使用带令牌的模拟事件验证 `POST /onebot/event`。入口只监听 127.0.0.1，端口由 `ports.onebot` 指定。预览会创建本地运行锁和预算配置，不向模型或 QQ 发请求。不要把生产回调切到预览端口。
 
+### 151 的可选正向 WebSocket
+
+默认使用 HTTP。若使用正向 WebSocket，在隔离配置把 `channels.onebot.transport` 设为 `ws`，通过 `ONEBOT_WS_URL` 指向本机模拟服务的根路径。令牌从 `ONEBOT_ADAPTER_TOKEN` 读取，收发共用连接。此时无需 `ONEBOT_SEND_URL`，也不会启动 HTTP 上报监听。预览仍会向配置的服务查询登录号与在线状态。配置和测试细节见 [OneBot 说明](ONEBOT.md)。
+
 ## 交接顺序
 
 - 先核对私聊身份、角色、独立备份和回退办法，再按 [迁移说明](OWNER_MIGRATION.md) 操作。插件不会自行搜索原库、停止旧进程或导入历史。迁移库必须已激活且 `handoffId` 一致。只读接入也核验账号绑定与交接状态。未迁移的新库保留空交接编号。
-- 确认旧发送方和写入器确已停用后才可设置 `legacyWriterStopped=true`。这个声明由运维人员核实。只允许一个真实回调目标。设置 `llm.baseURL`、`llm.model`，从宿主注入 `LLM_API_KEY` 和 `ONEBOT_SEND_URL`。模型使用 HTTPS 或本机回环，发送服务仅限回环。真实投递需要显式设置 `deliveryEnabled=true`。
+- 确认旧发送方和写入器确已停用后才可设置 `legacyWriterStopped=true`。这个声明由运维人员核实。只允许一个真实回调目标。设置 `llm.baseURL`、`llm.model`，从宿主注入 `LLM_API_KEY`，HTTP 投递另需 `ONEBOT_SEND_URL`。模型使用 HTTPS 或本机回环，发送服务仅限回环。真实投递需要显式设置 `deliveryEnabled=true`。
 - [私聊记忆](OWNER_CONTEXT.md) 默认关闭。只读接入要求 `readOwnerStore=true` 且账号专库已存在。[自动反思](OWNER_WRITER.md) 另需 `ownerWriter="agent-soul"` 和 `allowReflection=true`，仅在允许真实投递时启用。写入权失效会停止投递。不要与另一个写入器共用该目录。
 - [关系卡](PERSONA.md) 通过 `ownerProfilePath` 指定。[表达](EXPRESSION.md) 由 `expression.enabled`、`packDir` 和 `voice` 控制。资源需在本机另行绑定。语音依赖宿主注入可用的 `voiceService`，缺少时退回文字。包内不提供私人内容或语音引擎。
 - [主动联系](INITIATIVE.md) 默认 off。shadow 只观察主动联系机会，deliver 才允许主动发出。普通回复与主动消息均受预算和急停约束，主动消息另受冷却限制。
@@ -37,7 +41,7 @@ node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.
 
 ## 管理面板
 
-150 的主面板与设置页提供[两张内置背景](COMPANION_PREVIEW.md)。请用构建脚本生成安装包，构建时将选择器与两张 PNG 原样嵌入单个客户端文件。仅在本地浏览器记录背景编号，切换不需要管理密钥，不触发暂停或恢复操作。运行状态接口继续使用 148 版协议。
+151 的主面板与设置页沿用[两张内置背景](COMPANION_PREVIEW.md)。请用构建脚本生成安装包，构建时将选择器与两张 PNG 原样嵌入单个客户端文件。仅在本地浏览器记录背景编号，切换不需要管理密钥，不触发暂停或恢复操作。运行状态接口继续使用 148 版协议，兼容新增的 `transport` 字段。
 
 面板展示互动、记忆与人格、接入与保护三组模块。没有主面板插槽的宿主仍可使用设置页。需要生成独立离线演示时运行 `node scripts/preview_dsh.mjs <新文件.html>`。演示只使用内置样例，页面禁止网络请求，刷新会重置样例。
 
@@ -46,13 +50,16 @@ node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.
 - 只能临时暂停或恢复已接入的群聊回应、主动联系、表情发送和语音回复。状态在页面刷新后保留，插件重新加载后恢复本地配置。无法开启真实投递、添加群、修改记忆、接管写入权、清除急停或把仅观察升级为投递。需要长期关闭某项能力时请修改私有配置。
 - 暂停群聊会作废尚未交给 QQ 的旧回复。暂停主动联系会丢弃等待中的跟进。暂停媒体保留已审核素材和纠正记录，文字可继续发送。已提交外部服务的操作无法撤回。
 
-## 148 接入检查
+## 151 接入检查
 
 展开“接入检查”即可按项查看当前状态，选择项目可跳转至相关模块。检查仅复用本地运行状态和已有预算记录，不读取聊天正文，不调用外部模型，不合成语音，也不发送测试消息。
 
-- 本地配置与消息入口分别表示配置是否已载入、本机监听是否已启动。没有宿主授权、接口不可用或前后端版本不一致时，面板会关闭临时操作并给出提示。
+- 本地配置显示是否已载入。HTTP 入口显示本机监听状态，WebSocket 入口须通过账号与在线核验。没有宿主授权、接口不可用或前后端版本不一致时，面板会关闭临时操作并给出提示。
 - 模型配置与实际投递分开显示。预览时跳过模型凭证检查。允许投递只代表插件侧条件满足，不代表服务在线或对方已经收到。预算达到上限、急停或写入权失效时，不再显示允许投递。
 - 私聊记忆区分未开启、只读、读写、交接失效与写入权失效。语音区分未启用、暂不可用和就绪，临时暂停单独展示。面板权限仅描述本地管理功能。
+
+- 运行时新增四项。连接显示账号核验结果，模型显示最近一次上游调用结果，回执显示最近一次 OneBot 发送请求的结果，去重库显示能否持久保存短期处理记录。回执确认不代表对方已读。加载前没有历史结果，刷新页面不会主动探测模型。
+- 非正常退出后，旧写入租约最多可能还剩 150 秒。等待中不会接收普通消息。若账号或目录已被其它实例占用，先查清来源，再准备重载。禁止删除锁文件抢占。旧宿主、独立 CLI 与另一台电脑的发送方仍须人工核对。
 
 ### 可选的宿主组件联调
 

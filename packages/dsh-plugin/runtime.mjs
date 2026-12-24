@@ -1,9 +1,11 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
+import { createServer } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { lstatSync,existsSync } from 'node:fs'
 import { isStopped,matchStopPhrase,triggerStop } from '../guard-proxy/stop.mjs'
 import { createGuardProxyServer } from '../guard-proxy/server.mjs'
+import { openInboxJournal } from '../channels/onebot-qq/journal.mjs'
 import { createOneBotAdapterServer } from '../channels/onebot-qq/server.mjs'
 import { ConfigError,readRuntime } from './config.mjs'
 
@@ -33,32 +35,54 @@ function lock(dir) {
   } catch {db.close();throw new ConfigError('already_running')}
 }
 
+// One live DSH sender per local account, even across profiles/data directories.
+// This IPC name carries no data. The OS releases it on process exit.
+async function claimSender(selfId) {
+  if (!['win32','linux'].includes(process.platform)) return null
+  const name='agent-soul-onebot-'+createHash('sha256').update(selfId).digest('hex')
+  const path=process.platform==='win32'?'\\\\.\\pipe\\'+name:'\0'+name
+  const guard=createServer({pauseOnConnect:true},socket=>socket.destroy())
+  try {
+    await new Promise((resolve,reject)=>{
+      guard.once('error',reject)
+      guard.listen({path,exclusive:true},resolve)
+    })
+    guard.removeAllListeners('error')
+    guard.on('error',()=>guard.close())
+    return guard
+  } catch { throw new ConfigError('sender_busy') }
+}
+
 // DSH owns a single lifecycle. No detached CLI processes or global agent hooks.
 export function createRuntime({configPath='',env=process.env,voice=null}={}) {
-  let phase='off', issue='', active=null, starting=null, stopping=null, epoch=0
+  let phase='off', issue='', active=null, starting=null, stopping=null, waiting=null, epoch=0
   const status=()=>{
     const c=active?.cfg.channels.onebot, ready=phase==='running' && !!c
     const stopped=ready && isStopped(active.cfg.paths.stopFile)
     const writing=ready && !!active.adapter.reflection?.active()
     const invalid=ready && active.adapter.orchestrator.ownerContext.store?.authorized?.()===false
-    const stale=invalid || (ready && !!active.adapter.reflection && !writing)
+    const senderLost=ready && active.sender?.listening===false
+    const journalFailed=ready && !active.journal.healthy()
+    const writerLost=ready && !!active.adapter.reflection && !writing
+    const stale=senderLost || journalFailed || invalid || writerLost
     let speech=false
     try {speech=ready && c.expression.enabled===true && c.expression.voice!=='never' &&
       voice?.readyFor?.('tts')===true && typeof voice.synthesize==='function' && voice.getConfig?.()?.speak!=='never' && (voice.quotaLeft?.('tts')??1)>0}catch{}
     const voiceRequested=ready && c.expression.enabled===true && c.expression.voice!=='never'
-    const listening=ready && active.adapter.server.listening && active.guard.listening
+    const listening=ready && active.adapter.listening() && active.guard.listening
     let budget='unchecked'
     if (ready) {
       try {budget=active.budgetBlocked()?'exhausted':'available'}catch{budget='unavailable'}
     }
     const delivery=!!(listening && !stopped && !stale && c.deliveryEnabled && budget==='available')
-    const reason=invalid?'store_inactive':stale?'writer_lost':issue
+    const reason=senderLost?'sender_busy':journalFailed?'journal':invalid?'store_inactive':stale?'writer_lost':issue
     return {version:148,
+      ...(ready ? {transport:{...active.adapter.transport(),model:active.modelResult()}} : {}),
       checks:{
         configuration:ready?'loaded':phase==='off'?'off':phase==='blocked'?'invalid':'pending',
         ingress:listening?'listening':ready?'unavailable':'unchecked',
         model:ready?(c.deliveryEnabled?'configured':'skipped'):'unchecked',
-        memory:!ready?'unchecked':invalid?'inactive':stale?'lost':writing?'writer':
+        memory:!ready?'unchecked':invalid?'inactive':writerLost?'lost':writing?'writer':
           active.adapter.orchestrator.ownerContext.store?'reader':'disabled',
         voice:!ready?'unchecked':!voiceRequested?'disabled':speech?'ready':'missing',
         budget,
@@ -70,7 +94,7 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
       paused:ready?[...active.paused]:[],
       voiceRequested,phase:stopped?'stopped':stale?'blocked':phase,
       issue:reason,delivery,
-      modules:{listener:ready && active.adapter.server.listening,
+      modules:{listener:ready && active.adapter.listening(),
         guard:ready && active.guard.listening,ownerMemory:ready && !invalid && !!active.adapter.orchestrator.ownerContext.store,
         reflection:writing,persona:ready && !!c.ownerProfilePath,expression:ready && c.expression.enabled===true,
         stickers:ready && c.expression.enabled===true && !!c.expression.packDir,voice:!!speech,
@@ -89,21 +113,67 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
     if (!r)return
     try {invalidate(r)} finally {
       try {await Promise.all([release(r.adapter?.server),release(r.guard)])}
-      finally {r.lock.close()}
+      finally {
+        try { await release(r.sender) }
+        finally { try { r.journal?.close() } finally { r.lock.close() } }
+      }
     }
+  }
+  async function attach(r,generation) {
+    const {cfg,options}=r
+    try {
+      if (generation!==epoch)throw new ConfigError('cancelled')
+      r.adapter=createOneBotAdapterServer(cfg,options)
+      if (r.adapter.forward) r.adapter.forward.start()
+      else await listen(r.adapter.server,cfg.ports.onebot)
+      if (generation!==epoch)throw new ConfigError('cancelled')
+      active=r
+      phase='running'
+      issue=''
+    } catch (error) {
+      // A previous writer may have crashed before returning its lease. Keep
+      // the directory lock and the same validated settings. Never force it.
+      if (generation===epoch && error.code==='OWNER_LEASE_ACTIVE' && !r.adapter) {
+        issue='writer_busy'
+        waiting=r
+        r.timer=setTimeout(()=>{
+          if (generation!==epoch || waiting!==r) return
+          waiting=null
+          starting=attach(r,generation).finally(()=>{starting=null})
+        },error.retryMs)
+        r.timer.unref()
+        return status()
+      }
+      return failed(r,generation,error)
+    }
+    return status()
+  }
+  async function failed(r,generation,error) {
+    await cleanup(r)
+    if (generation===epoch) {
+      phase='blocked'
+      issue=error instanceof ConfigError ? error.message : error.message==='owner handoff not active' ? 'store_inactive' : error.code==='EADDRINUSE' ? 'port_busy' : 'startup'
+    }
+    return status()
   }
   async function open(generation) {
     let r
     try {
-      const {cfg,token,key,sendUrl,handoff}=readRuntime(configPath,env)
+      const {cfg,token,key,sendUrl,wsUrl,handoff}=readRuntime(configPath,env)
       const controller=new AbortController(),prefix='/'+randomBytes(32).toString('hex')
       const secret=env.AGENT_SOUL_PANEL_KEY
       const canManage=typeof secret==='string' && /^[!-~]{32,128}$/.test(secret) && ![token,key].includes(secret)
       r={cfg,controller,canManage,paused:new Set(),revision:randomBytes(16).toString('hex'),lock:lock(cfg.paths.dataDir)}
       const check=()=>{if(generation!==epoch)throw new ConfigError('cancelled')}
       check()
+      if (cfg.channels.onebot.deliveryEnabled) {
+        r.sender=await claimSender(cfg.channels.onebot.selfId)
+        check()
+      }
+      try { r.journal=openInboxJournal(cfg.paths.dataDir) } catch { throw new ConfigError('journal') }
       const proxy=createGuardProxyServer(cfg,{prefix,key,signal:controller.signal})
       r.guard=proxy.server
+      r.modelResult=proxy.modelResult
       r.budgetBlocked=proxy.budgetBlocked
       const port=await listen(r.guard,0)
       check()
@@ -118,24 +188,17 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
         }
         return true
       }
-      r.adapter=createOneBotAdapterServer(cfg,{token,sendUrl,guardUrl,voice,emergencyStop,handoff,paused:r.paused})
-      await listen(r.adapter.server,cfg.ports.onebot)
-      check()
-      active=r
-      phase='running'
+      r.options={token,sendUrl,wsUrl,guardUrl,voice,emergencyStop,handoff,paused:r.paused,journal:r.journal,
+        ownsAccount:()=>r.sender?.listening!==false}
+      return attach(r,generation)
     } catch(error) {
-      await cleanup(r)
-      if (generation===epoch) {
-        phase='blocked'
-        issue=error instanceof ConfigError ? error.message : error.message==='owner handoff not active' ? 'store_inactive' : error.code==='EADDRINUSE' ? 'port_busy' : 'startup'
-      }
+      return failed(r,generation,error)
     }
-    return status()
   }
   function start() {
     if (stopping)return stopping.then(start)
     if (starting)return starting
-    if (active || !configPath)return Promise.resolve(status())
+    if (active || waiting || !configPath)return Promise.resolve(status())
     phase='starting';issue=''
     starting=open(++epoch).finally(()=>{starting=null})
     return starting
@@ -144,7 +207,9 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
     if (stopping)return stopping
     epoch++
     phase='stopping'
-    const current=active
+    const current=active ?? waiting
+    clearTimeout(waiting?.timer)
+    waiting=null
     active=null
     stopping=Promise.all([starting,cleanup(current)]).then(()=>{
       phase='off';issue='';return status()

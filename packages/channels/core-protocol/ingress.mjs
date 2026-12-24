@@ -68,7 +68,7 @@ export function admit(e, cfg, now = Date.now()) {
 
 // A recalled event may arrive before the original. Keep tombstones longer than
 // the whole accepted input window. On saturation, reject new work until expiry.
-export function createInbox({ now = Date.now, capacity = 2048, onRecall = () => {} } = {}) {
+export function createInbox({ now = Date.now, capacity = 2048, journal = null, onRecall = () => {} } = {}) {
   const seen = new Map()
   let blockedUntil = 0
   function reserve(k, t, recalled) {
@@ -85,17 +85,30 @@ export function createInbox({ now = Date.now, capacity = 2048, onRecall = () => 
     seen.set(k, item)
     return item
   }
-  return function receive(e, readConfig) {
+  return function receive(e, readConfig, live = () => true, since = 0) {
     const start = now(), cfg = readConfig(), recall = recallKey(e, cfg)
     const delivery = cfg?.deliveryEnabled
     const pin = c => JSON.stringify([c?.sessionId,c?.initiative,c?.expression,c?.ownerProfilePath,c?.readOwnerStore,c?.allowReflection,c?.ownerWriter,c?.legacyWriterStopped])
     const session = pin(cfg)
-    if (recall) { reserve(recall, start, true); onRecall(recall); return deny('recall') }
+    if (recall) {
+      if (journal) {
+        const [,kind,target] = JSON.parse(recall)
+        if (kind === 'group' ? !list(cfg.allowedGroups).includes(target) : target !== safe(cfg.ownerId)) return deny('not_allowed')
+      }
+      reserve(recall, start, true)
+      journal?.reserve(recall, start, true)
+      onRecall(recall)
+      return deny('recall')
+    }
     const turn = admit(e, cfg, start)
     if (turn.skipped) return turn
+    // OneBot timestamps have second precision. The connection's first
+    // partial second cannot be distinguished from an offline backlog.
+    if (since && turn.event.at <= since) return deny('before_connection')
+    if (!live() || (journal && !journal.healthy())) return deny('unavailable')
     if (start < blockedUntil) return deny('capacity')
     const item = reserve(turn.key, start, false)
-    if (!item) return deny('duplicate_or_capacity')
+    if (!item || (journal && !journal.reserve(turn.key, start, false))) return deny('duplicate_or_capacity')
     const matches = config => {
       if (delivery !== config?.deliveryEnabled || (!turn.event.isGroup && pin(config) !== session)) return false
       const current = admit(e, config, now())
@@ -103,10 +116,10 @@ export function createInbox({ now = Date.now, capacity = 2048, onRecall = () => 
     }
     const valid = () => {
       const t = now()
-      if (item.revoked || t < start || t - start >= 35000 || seen.get(turn.key) !== item) return false
+      if (!live() || journal?.healthy() === false || item.revoked || t < start || t - start >= 35000 || seen.get(turn.key) !== item) return false
       return matches(readConfig())
     }
-    const ticket = Object.freeze({ ...turn, valid, matches, wasRecalled: k => seen.get(k)?.revoked === true || blockedUntil > now() })
+    const ticket = Object.freeze({ ...turn, valid, matches, wasRecalled: k => seen.get(k)?.revoked === true || blockedUntil > now() || journal?.recalled(k, now()) === true })
     issued.add(ticket)
     return ticket
   }

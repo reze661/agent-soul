@@ -28,11 +28,11 @@ window.__ModuleLoader__.load({
       ['expression','表达习惯',1,'让措辞和语气贴合当下的对话。','私聊中的语气和表达偏好不参与群聊。','由本地配置管理。暂停图片和语音不会关掉文字表达。'],
       ['persona','私人关系卡',2,'保留熟悉的称呼和相处方式。','按账号绑定，仅在相应的私聊生效。管理页不展示关系卡原文。','更新关系卡后，在本机核对角色和绑定账号。'],
       ['ownerMemory','私聊记忆',2,'需要时找回相关的旧事和约定。','只读取已绑定的专库。交接未完成或发生回退时停止读取。','只读接入与自动反思分别管理，避免多个实例同时写入。'],
-      ['reflection','自动反思',2,'从确认送达的私聊中提取记忆。','需要有效的专库写入权。群聊和其他会话不参与这份记忆。','交接写入权前，应先停用原写入方并验证备份。'],
-      ['listener','QQ 消息入口',3,'接收通过本机校验的消息。','监听状态只说明入口已打开，无法确认外部 QQ 服务已连通。','仅在本地配置中管理账号、回调地址和令牌。'],
+      ['reflection','自动反思',2,'从 OneBot 确认发送的私聊中提取记忆。','需要有效的专库写入权。群聊和其他会话不参与这份记忆。','交接写入权前，应先停用原写入方并验证备份。'],
+      ['listener','QQ 消息入口',3,'接收通过本机校验的消息。','HTTP 只显示本机监听状态。WebSocket 连接后还需核对登录账号。','仅在本地配置中管理账号、回调地址和令牌。'],
       ['guard','预算与急停',3,'控制模型用量，保留紧急暂停能力。','启用投递后，绑定账号可以私聊发送“急停”。重载不会清除急停标记。','请在本机确认暂停原因。管理页无法清除急停或扩大投递权限。']
     ]
-    const issues={authorization:'宿主尚未授权。请从已登录的宿主内打开管理台。',unavailable:'宿主服务暂未就绪，请稍后刷新。',version:'管理页和插件版本不匹配，请重新加载同一版插件。',model_url:'请核对模型地址。',send_url:'请使用本机回环发送地址。',listener:'请核对 QQ 启用状态、监听地址和回填开关。',port:'请检查 QQ 监听端口。',config_file:'请检查配置文件。',guard:'请核对预算和急停设置。',writer:'请核对专库写入权限。',already_running:'数据目录正被另一个实例使用。',port_busy:'QQ 入口端口已被占用。',handoff:'请核对旧发送方的交接状态。',group_consent:'群聊授权不完整。',owner_binding:'请核对私聊账号绑定。',profile:'请核对私人关系卡。',pack:'请核对表情图库。',writer_lost:'记忆写入权已失效。',model:'模型配置不完整。',adapter_token:'请检查入口令牌。',missing_store:'缺少已交接的记忆库。',store_inactive:'记忆库未激活或已回退。',not_enabled:'本地配置尚未启用。',stop_file:'急停标记写入失败，投递已暂停。'}
+    const issues={authorization:'宿主尚未授权。请从已登录的宿主内打开管理台。',unavailable:'宿主服务暂未就绪，请稍后刷新。',version:'管理页和插件版本不匹配，请重新加载同一版插件。',model_url:'请核对模型地址。',send_url:'请使用本机回环发送地址。',listener:'请核对 QQ 启用状态、监听地址和回填开关。',transport:'请核对本地配置中的 QQ 接入方式。',ws_url:'请使用本机回环 WebSocket 地址。',journal:'本地去重库不可用，请检查数据目录。',writer_busy:'原实例的写入租约尚未释放，正在自动等待。',port:'请检查 QQ 监听端口。',config_file:'请检查配置文件。',guard:'请核对预算和急停设置。',writer:'请核对专库写入权限。',sender_busy:'无法独占此账号的发送权，请核对是否有其他插件实例运行。',already_running:'数据目录正被另一个实例使用。',port_busy:'QQ 入口端口已被占用。',handoff:'请核对旧发送方的交接状态。',group_consent:'群聊授权不完整。',owner_binding:'请核对私聊账号绑定。',profile:'请核对私人关系卡。',pack:'请核对表情图库。',writer_lost:'记忆写入权已失效。',model:'模型配置不完整。',adapter_token:'请检查入口令牌。',missing_store:'缺少已交接的记忆库。',store_inactive:'记忆库未激活或已回退。',not_enabled:'本地配置尚未启用。',stop_file:'急停标记写入失败，投递已暂停。'}
     const backgrounds=/* EMBED_GALLERY */ null
     const css=`
     .as148{--ink:#203832;--sub:#63746f;--muted:#73857f;--line:#e1e8e4;--teal:#146d62;--mint:#e4f3ed;--card:#fff;--bg:#f6f8f6;--wash:#edf2ef;--gold:#925a20;--sand:#fff0dd;container:agent / inline-size;display:block;color:var(--ink);background:var(--bg);font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;letter-spacing:0;text-align:left;color-scheme:light;min-height:100%;isolation:isolate}
@@ -125,32 +125,68 @@ window.__ModuleLoader__.load({
       }
       const logo='<span class="logo" aria-hidden="true"></span>'
       root.classList.add('as148')
-      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v150</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
+      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v151</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
       const body=root.querySelector('.body'), dialog=root.querySelector('dialog')
       const gallery=demo?.embedded?null:backgrounds?.(root)
       const picker=gallery?'<button type="button" class="as-art-open" data-bg-open aria-haspopup="dialog"><svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 6-5 3 2 4-5 4 5"/></svg>换背景</button>':''
       function diagnostics(){
         const c=data.checks||{}
+        const t=['http','ws'].includes(data.transport?.kind)?data.transport:null
+        const ws=t?.kind==='ws'
+        // The v148 contract also permits older hosts without transport details.
+        const transport=t?[
+          ['link',ws?'WebSocket 账号核验':'账号核验','listener',ws?{
+            connecting:['连接中','连接 OneBot 后将核对登录账号。'],
+            verifying:['核验中','已连接，正在核对 OneBot 登录账号。'],
+            ready:['账号匹配','本次连接的登录账号与本地配置一致。'],
+            offline:['已断开','请检查本机 OneBot 服务与连接配置。',1],
+            mismatch:['账号不符','请核对 OneBot 登录账号和本地绑定。',1],
+            inactive:['未连接','WebSocket 入口尚未启动。']
+          }:{
+            listening:['不适用','HTTP 回调不建立 WebSocket 会话，无法据此判断 QQ 是否在线。'],
+            inactive:['未启用','HTTP 入口尚未启动。']
+          },t.link],
+          ['modelResult','最近模型调用','guard',{
+            untried:['尚未调用','本次运行还没有模型调用结果。'],
+            responded:['已响应','最近一次模型调用收到响应，发送结果见 OneBot 回执。'],
+            failed:['调用失败','请核对模型服务、凭证和可用额度。',1]
+          },t.model],
+          ['receipt','最近 OneBot 回执','listener',{
+            none:['暂无回执','本次运行还没有发送记录。'],
+            pending:['等待回执','发送请求已发出，正在等待 OneBot 返回结果。'],
+            confirmed:['已确认','OneBot 已确认发送请求，无法据此判断对方是否收到或阅读。'],
+            unknown:['结果未知','未能确认发送结果，请先核实，避免重复发送。',1]
+          },t.receipt],
+          ['journal','重启去重','listener',{
+            ready:['已启用','使用同一数据目录重启后，仍可识别近期重复事件和撤回标记。仅保存事件标识的摘要、时间和处理状态。'],
+            failed:['不可用','本地去重库读写失败，请检查数据目录。',1],
+            inactive:['未启用','当前未启用跨重启的事件去重。']
+          },t.journal]
+        ]:[]
         const list=[
           ['configuration','本地配置','persona',{loaded:['已载入','已读取专用配置，页面不会显示账号、目录或密钥。'],off:['未指定','请在宿主设置运行配置路径，再重新加载插件。'],invalid:['需核对','请按上方提示修复启动问题，再重新加载插件。',1]}],
-          ['ingress','消息入口','listener',{listening:['监听中','QQ 入口与模型代理已在本机监听，外部连通性尚未验证。'],unavailable:['未监听','检查端口占用与插件运行状态。',1]}],
-          ['model','模型服务','guard',{configured:['配置齐全','启动时已核对模型与凭证配置，未向服务发送探测请求。'],skipped:['预览跳过','预览模式不会读取模型密钥或向模型发消息。']}],
-          ['memory','私聊记忆','ownerMemory',{writer:['可读写','已取得专库写入权，自动反思仅处理已确认送达的私聊。'],reader:['只读','允许读取专库，自动反思没有写入权。'],lost:['写入权失效','请核对是否有别的实例在写入，确认交接后再恢复。',1],inactive:['交接失效','请核对交接编号、账号绑定与回退状态。',1],disabled:['未启用','尚未接入专库，不影响普通文字对话。']}],
+          ['ingress',ws?'WebSocket 入口':t?'HTTP 入口':'消息入口','listener',ws?{
+            listening:['已就绪','通过 WebSocket 接收 OneBot 事件，未开启 HTTP 回调监听。'],
+            unavailable:['未就绪','连接与账号核验完成后才能接收事件。']
+          }:{listening:['监听中','QQ 入口与模型代理已在本机监听，外部连通性尚未验证。'],unavailable:['未监听','检查端口占用与插件运行状态。',1]}],
+          ['model','模型配置','guard',{configured:['配置齐全','启动时已核对模型与凭证配置，未向服务发送探测请求。'],skipped:['预览跳过','预览模式不会读取模型密钥或向模型发消息。']}],
+          ...transport,
+          ['memory','私聊记忆','ownerMemory',{writer:['可读写','已取得专库写入权，自动反思仅处理 OneBot 确认发送的私聊。'],reader:['只读','允许读取专库，自动反思没有写入权。'],lost:['写入权失效','请核对是否有别的实例在写入，确认交接后再恢复。',1],inactive:['交接失效','请核对交接编号、账号绑定与回退状态。',1],disabled:['未启用','尚未接入专库，不影响普通文字对话。']}],
           ['voice','语音服务','voice',{ready:['服务就绪','语音服务已就绪，本次检查没有生成音频。'],missing:['暂不可用','请检查语音服务、朗读开关和剩余额度。暂时使用文字回复。',1],disabled:['未启用','当前配置不使用语音。']}],
           ['budget','模型预算','guard',{available:['未达上限','按本地用量记录判断，不代表上游账户余额。'],exhausted:['已达上限','已达到当日用量上限，等待下一预算日再检查。',1],unavailable:['无法确认','请在本机核对预算记录。',1]}],
           ['delivery','消息投递','listener',{permitted:['允许投递','本地条件已满足，不代表消息已经送达。'],preview:['仅预览','真实投递保持关闭，本次检查不会发信。'],stopped:['急停中','急停标记仍在，请先确认原因。',1],blocked:['已阻止','请先处理上方提示，检查预算、入口和记忆交接。',1]}],
           ['panel','面板权限','guard',{open:['临时控制','只可暂停或恢复已授权的模块。'],readonly:['只读','临时控制需要本机同源页面、独立管理密钥和可用的运行状态。']}]
         ]
         let attention=0
-        const items=list.map(([key,name,target,states])=>{
-          const state=key==='panel'?(data.control && (local||demo)?'open':'readonly'):c[key]
-          const [label,desc,bad]=Object.hasOwn(states,state)?states[state]:['未检查','运行环境就绪后再检查。']
+        const items=list.map(([key,name,target,states,value=c[key]])=>{
+          const state=key==='panel'?(data.control && (local||demo)?'open':'readonly'):value
+          const [label,desc,bad]=typeof state==='string' && Object.hasOwn(states,state)?states[state]:['未检查','运行环境就绪后再检查。']
           if(bad)attention++
           return '<button class="checkline" data-act="inspect-'+target+'" data-check="'+key+'"><span class="checkhead"><strong>'+name+'</strong><span class="tag '+(bad?'attention':'')+'">'+label+'</span></span><span class="desc">'+desc+'</span></button>'
         }).join('')
         const summary=!loaded()?(data.phase==='blocked'?'启动受阻':'等待载入'):attention?attention+' 项需留意':'已完成'
         return '<section class="checklist"><button class="checktop" data-act="checks" aria-expanded="'+expanded+'">'+icon('guard',19)+'<b>接入检查</b><span class="chip '+(attention?'amber':'')+'">'+summary+'</span><span class="more">'+(expanded?'收起':'展开')+'</span>'+icon('arrow',15)+'</button>'+
-          (expanded?'<div class="checks">'+items+'</div><div class="checknote">仅核对本机状态，不会试发消息。点击检查项可查看相关模块。</div>':'')+'</section>'
+          (expanded?'<div class="checks">'+items+'</div><div class="checknote">仅显示本机记录，刷新不会调用模型或试发消息。点击检查项可查看相关模块。</div>':'')+'</section>'
       }
       function render(focus){
         if(disposed || !data)return

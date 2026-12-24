@@ -35,6 +35,13 @@ function endpoint(s,local) {
     (u.protocol==='https:' || loop && u.protocol==='http:'),local?'send_url':'model_url')
   return u.href.replace(/\/+$/,'')
 }
+function websocket(s) {
+  let u
+  try { u=new URL(s) } catch { throw new ConfigError('ws_url') }
+  need(u.protocol==='ws:' && ['127.0.0.1','[::1]'].includes(u.hostname) &&
+    u.pathname==='/' && !u.username && !u.password && !/[?#]/.test(s) && u.port!=='0','ws_url')
+  return u.href
+}
 const ids=list=>Array.isArray(list) && list.every(x=>typeof x==='string' && /^[1-9]\d{0,15}$/.test(x) && Number.isSafeInteger(Number(x)))
 const str=v=>typeof v==='string' && !!v.trim()
 export function readRuntime(path,env=process.env) {
@@ -46,7 +53,8 @@ export function readRuntime(path,env=process.env) {
   need(lstatSync(dataDir).isDirectory(),'data_dir')
   const c=cfg.channels.onebot
   need(c.enabled===true && c.backfill===false && c.paused===false && c.host==='127.0.0.1','listener')
-  need(Number.isInteger(cfg.ports.onebot) && cfg.ports.onebot>=1024 && cfg.ports.onebot<=65535,'port')
+  need(['http','ws'].includes(c.transport),'transport')
+  if (c.transport==='http') need(Number.isInteger(cfg.ports.onebot) && cfg.ports.onebot>=1024 && cfg.ports.onebot<=65535,'port')
   need(str(c.sessionId) && str(c.revision) && c.allowOwnerContext===true && ids(c.allowedPrivateUsers) &&
     c.allowedPrivateUsers.length===1 && c.allowedPrivateUsers[0]===c.ownerId,'owner_binding')
   try {writerIdentity(cfg)} catch {throw new ConfigError('owner_binding')}
@@ -82,12 +90,14 @@ export function readRuntime(path,env=process.env) {
   if (c.initiative.discoveryDir)need(lstatSync(outside(c.initiative.discoveryDir)).isDirectory(),'discovery')
   const token=envKey(env,c.tokenEnv)
   need(token.length>=16,'adapter_token')
-  const sendUrl=live?endpoint(envKey(env,c.sendUrlEnv),true):''
+  const wsUrl=c.transport==='ws'?websocket(envKey(env,c.wsUrlEnv)):''
+  if (wsUrl) need(/^[!-~]{16,512}$/.test(token),'adapter_token')
+  const sendUrl=live && !wsUrl?endpoint(envKey(env,c.sendUrlEnv),true):''
   const key=live?envKey(env,cfg.llm.apiKeyEnv):''
   if(live) {
     need(key && str(cfg.llm.model) && Number.isInteger(cfg.llm.timeoutMs) &&
       cfg.llm.timeoutMs>0 && cfg.llm.timeoutMs<=120000,'model')
     cfg.llm.baseURL=endpoint(cfg.llm.baseURL,false)
   }
-  return {cfg,token,sendUrl,key,handoff:{binding:location.binding,id:c.handoffId}}
+  return {cfg,token,sendUrl,wsUrl,key,handoff:{binding:location.binding,id:c.handoffId}}
 }

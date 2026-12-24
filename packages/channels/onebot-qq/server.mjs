@@ -5,7 +5,9 @@ import { createServer } from 'node:http'
 import { timingSafeEqual } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { ensureDataDirs, loadConfig, readApiKey } from '../../shared/config.mjs'
-import { createInbox, safePublicText, validReceipt } from '../core-protocol/ingress.mjs'
+import { createForward } from './forward.mjs'
+import { postAction, confirmedReceipt } from './delivery.mjs'
+import { admit, createInbox, safePublicText } from '../core-protocol/ingress.mjs'
 import { startReflection } from '../../core-memoryd/owner-reflection.mjs'
 import { openOwnerStore } from '../../core-memoryd/owner-store.mjs'
 import { startInitiative } from '../../initiative/scheduler.mjs'
@@ -42,6 +44,8 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   const appCfg = cfg ?? loadConfig()
   ensureDataDirs(appCfg)
   const client = appCfg.channels?.onebot
+  const journal = opts.journal
+  if ((client?.transport ?? 'http') !== (opts.wsUrl ? 'ws' : 'http')) throw Error('invalid transport binding')
   // Never open the legacy store from a channel or a message. The standalone
   // adapter can only read its own configured DB. Legacy binding is host-injected.
   let ownedStore = null
@@ -60,11 +64,40 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   if (requested && !reflection) throw Error('owner writer handoff incomplete')
   const tokenEnv = appCfg.channels?.onebot?.tokenEnv || 'ONEBOT_ADAPTER_TOKEN'
   const sendUrlEnv = appCfg.channels?.onebot?.sendUrlEnv || 'ONEBOT_SEND_URL'
-  const getSendUrl=()=> (opts.sendUrl ?? readApiKey(sendUrlEnv) ?? '').replace(/\/+$/, '')
-  let initiative=null, disposed=false
+  const getSendUrl=()=> opts.wsUrl || (opts.sendUrl ?? readApiKey(sendUrlEnv) ?? '').replace(/\/+$/, '')
+  let initiative=null, disposed=false, receipt='none', lastAttempt=0, since=0
+  const shutdown = new AbortController()
+  const forward = opts.wsUrl ? createForward({
+    url:opts.wsUrl, token:opts.token, selfId:client.selfId, onEvent:dispatch,
+    invalidate() {
+      // Old work still owns its invalid ticket. Do not let it hold a fresh
+      // connection's queue while the old model or voice service winds down.
+      tails.clear()
+      orchestrator.pending?.clear()
+      initiative?.cancel()
+      orchestrator.ownerContext?.reset()
+    },
+  }) : null
+  const online = () => !disposed && opts.ownsAccount?.() !== false && journal?.healthy() !== false && (!forward || forward.ready())
+  // Both solicited and proactive sends share exactly one transport. Never
+  // fall back to another endpoint or resubmit on missing acknowledgement.
+  async function send(action, params, url=getSendUrl()) {
+    if (!online() || !url || url !== getSendUrl()) return null
+    const attempt = ++lastAttempt
+    receipt = 'pending'
+    let result = null
+    try {
+      result = forward ? await forward.send(action,params) :
+        await postAction(url,action,params,AbortSignal.any([shutdown.signal,AbortSignal.timeout(5000)]))
+    } catch { /* ambiguous result */ }
+    if (lastAttempt === attempt) receipt = confirmedReceipt(result) ? 'confirmed' : 'unknown'
+    return result
+  }
   function dispose() {
     if (disposed) return
     disposed=true
+    shutdown.abort()
+    forward?.stop()
     try { initiative?.stop() } finally {
       try { reflection?.stop() } finally {
         if (!opts.orchestrator) orchestrator.close()
@@ -73,7 +106,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
     }
   }
   try {
-    if (!opts.orchestrator) initiative=startInitiative(orchestrator,{url:getSendUrl,
+    if (!opts.orchestrator) initiative=startInitiative(orchestrator,{url:getSendUrl,send,available:online,
       automatic:opts.initiativeAutomatic!==false,now:opts.initiativeClock??Date.now,reflection})
   } catch(error) { dispose(); throw error }
   function invalidateModule(name) {
@@ -81,9 +114,9 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
     if (name==='initiative') {initiativeEpoch++;initiative?.cancel()}
     if (name==='stickers' || name==='voice')expression?.invalidateMedia(name)
   }
-  const connected=()=>!disposed && ownedStore?.authorized?.()!==false && (!reflection || reflection.active())
+  const connected=()=>online() && ownedStore?.authorized?.()!==false && (!reflection || reflection.active())
   const count = entries => Array.isArray(entries) ? new Set(entries.map(String)).size : 0
-  const receive = createInbox({onRecall:key=>{initiative?.recall(key); orchestrator.ownerContext?.recall(key); reflection?.recall(key); expression?.recall(key)}})
+  const receive = createInbox({journal,onRecall:key=>{initiative?.recall(key); orchestrator.ownerContext?.recall(key); reflection?.recall(key); expression?.recall(key)}})
   // Sequence generation, gating and receipt together, never queue recall notices.
   const tails = new Map()
   async function ordered(key, task) {
@@ -94,7 +127,85 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
     finally { if (tails.get(key) === tail) tails.delete(key) }
   }
 
+  async function dispatch(ev, live, boundary) {
+    const skip = skipped => ({ ok: true, skipped, delivered: false })
+    try {
+      if (!live()) return skip('expired')
+      const turn = receive(ev, () => appCfg.channels?.onebot, live, boundary)
+      if (turn.skipped) {
+        // Even in the ambiguous startup second, an authorized STOP is safe.
+        // Do not run the model, replay a reply, or persist a chat turn.
+        if (turn.skipped==='before_connection' && ev.time===Math.floor(boundary/1000) &&
+            ev.message_type==='private' && client.deliveryEnabled===true && opts.emergencyStop) {
+          const control=admit(ev,client)
+          if (control.event && opts.emergencyStop(control.event.text)) {
+            initiative?.cancel()
+            orchestrator.ownerContext?.reset()
+            return skip('stopped')
+          }
+        }
+        // Authenticated direct owner activity can cancel an old wait even
+        // when an attachment is not accepted as input. Never open the attachment.
+        if (initiative && ev?.post_type==='message' && ev.message_type==='private' &&
+            ev.sub_type==='friend' && ev.group_id==null && String(ev.user_id)===client.ownerId &&
+            String(ev.sender?.user_id)===client.ownerId && String(ev.self_id)===client.selfId &&
+            ['unsupported','segments','not_direct','length','indirect'].includes(turn.skipped) &&
+            Number.isSafeInteger(ev.time) && Math.abs(Date.now()-ev.time*1000)<90000) initiative.cancel()
+        return skip(turn.skipped)
+      }
+      const groupAt=groupEpoch, followAt=initiativeEpoch, followEnabled=!paused.has('initiative')
+      const available=()=>connected() && (!turn.event.isGroup || (!paused.has('group') && groupAt===groupEpoch))
+      if (turn.event.isGroup && paused.has('group'))return skip('group_paused')
+      if (!turn.event.isGroup) initiative?.incoming(turn)
+      if (turn.correctionRef && !expression?.acceptsReference(turn)) return skip('not_direct')
+      const url = getSendUrl()
+      if (appCfg.channels.onebot.deliveryEnabled !== true || !url) return skip('preview_only')
+      if (!turn.event.isGroup && opts.emergencyStop?.(turn.event.text)) {
+        initiative?.cancel()
+        orchestrator.ownerContext?.reset()
+        return skip('stopped')
+      }
+      if (!available()) return skip('writer_unavailable')
+      if (!turn.event.isGroup) expression?.observe(turn)
+      return await ordered(turn.event.channelId, async () => {
+        if (!available() || !turn.valid() || !live()) return skip('expired')
+        const out = await orchestrator.handle(turn.event, turn)
+        if (!available() || !turn.valid() || !out.ok || !['llm', 'local'].includes(out.mode) || typeof out.reply !== 'string' ||
+            !out.reply.trim() || /\[CQ:/i.test(out.reply)) return skip('suppressed')
+        const group = turn.event.isGroup
+        if (group && (!safePublicText(out.reply, 160) || /[@＠<>【】\[\]`]|(?:^|\s)主人|[a-z0-9-]+\.(?:com|cn|org|net)\b/iu.test(out.reply))) return skip('suppressed')
+        if (group && /\[(?:语音|贴图|鱼图)\]/.test(out.reply)) return skip("suppressed")
+        if (!live()) return skip("expired")
+        const prepared = !group && expression ? await expression.render(turn,out.reply) : null
+        if (!available() || !live() || !await orchestrator.permitDelivery(turn) || !available() || !turn.valid() || !live() ||
+            appCfg.channels.onebot.deliveryEnabled !== true) return skip('gate_closed')
+        const action = group ? 'send_group_msg' : 'send_private_msg'
+        const result = prepared ? expression.finish(turn,prepared) : {message:out.reply,history:out.reply}
+        if (!result?.message || !result.history?.trim()) return skip('suppressed')
+        const payload = { [group ? 'group_id' : 'user_id']: Number(turn.target), message: result.message, auto_escape: true }
+        if (journal && !journal.attempt(turn.key, Date.now())) return skip('unavailable')
+        const receipt = await send(action,payload,url)
+        const delivered = confirmedReceipt(receipt)
+        if (journal && !disposed) journal.finish(turn.key,delivered)
+        if (!group && !disposed) {
+          if (delivered && available() && turn.valid() && orchestrator.ownerContext?.confirm(turn,result.history,receipt.data.message_id,turn.wasRecalled)) {
+            const saved=expression?.confirmed(turn,result,receipt.data.message_id)
+            if (saved===false) return {ok:true,mode:out.mode,delivered,correctionSaved:false}
+            if (out.mode!=='local') {
+              try { if (followEnabled && followAt===initiativeEpoch && !paused.has('initiative'))initiative?.confirmed(turn) } catch { initiative?.stop() }
+              reflection?.schedule()
+            }
+          } else expression?.failed(turn)
+        }
+        return { ok: true, mode: out.mode, delivered }
+      })
+    } catch {
+      return skip('unavailable')
+    }
+  }
+
   const server = createServer(async (req, res) => {
+    if (forward) return sendJson(res, 404, { ok: false })
     if (disposed) return sendJson(res,503,{ok:false})
     let url
     try { url = new URL(req.url || '/', 'http://127.0.0.1') }
@@ -119,77 +230,23 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
       }
 
       const ev = await readBody(req).catch(() => null)
-      const skip = skipped => sendJson(res, 200, { ok: true, skipped, delivered: false })
-      try {
-        const turn = receive(ev, () => appCfg.channels?.onebot)
-        if (turn.skipped) {
-          // Authenticated direct owner activity can cancel an old wait even
-          // when an attachment is not accepted as input. Never open the attachment.
-          if (initiative && ev?.post_type==='message' && ev.message_type==='private' &&
-              ev.sub_type==='friend' && ev.group_id==null && String(ev.user_id)===client.ownerId &&
-              String(ev.sender?.user_id)===client.ownerId && String(ev.self_id)===client.selfId &&
-              ['unsupported','segments','not_direct','length','indirect'].includes(turn.skipped) &&
-              Number.isSafeInteger(ev.time) && Math.abs(Date.now()-ev.time*1000)<90000) initiative.cancel()
-          return skip(turn.skipped)
-        }
-        const groupAt=groupEpoch, followAt=initiativeEpoch, followEnabled=!paused.has('initiative')
-        const available=()=>connected() && (!turn.event.isGroup || (!paused.has('group') && groupAt===groupEpoch))
-        if (turn.event.isGroup && paused.has('group'))return skip('group_paused')
-        if (!turn.event.isGroup) initiative?.incoming(turn)
-        if (turn.correctionRef && !expression?.acceptsReference(turn)) return skip('not_direct')
-        const url = getSendUrl()
-        if (appCfg.channels.onebot.deliveryEnabled !== true || !url) return skip('preview_only')
-        if (!turn.event.isGroup && opts.emergencyStop?.(turn.event.text)) {
-          initiative?.cancel()
-          orchestrator.ownerContext?.reset()
-          return skip('stopped')
-        }
-        if (!available()) return skip('writer_unavailable')
-        if (!turn.event.isGroup) expression?.observe(turn)
-        return await ordered(turn.event.channelId, async () => {
-          if (!available() || !turn.valid() || res.destroyed) return skip('expired')
-          const out = await orchestrator.handle(turn.event, turn)
-          if (!available() || !turn.valid() || !out.ok || !['llm', 'local'].includes(out.mode) || typeof out.reply !== 'string' ||
-              !out.reply.trim() || /\[CQ:/i.test(out.reply)) return skip('suppressed')
-          const group = turn.event.isGroup
-          if (group && (!safePublicText(out.reply, 160) || /[@＠<>【】\[\]`]|(?:^|\s)主人|[a-z0-9-]+\.(?:com|cn|org|net)\b/iu.test(out.reply))) return skip('suppressed')
-          if (group && /\[(?:语音|贴图|鱼图)\]/.test(out.reply)) return skip("suppressed")
-          if (res.destroyed) return skip("expired")
-          const prepared = !group && expression ? await expression.render(turn,out.reply) : null
-          if (!available() || res.destroyed || !await orchestrator.permitDelivery(turn) || !available() || !turn.valid() || res.destroyed ||
-              appCfg.channels.onebot.deliveryEnabled !== true) return skip('gate_closed')
-          const endpoint = group ? '/send_group_msg' : '/send_private_msg'
-          const result = prepared ? expression.finish(turn,prepared) : {message:out.reply,history:out.reply}
-          if (!result?.message || !result.history?.trim()) return skip('suppressed')
-          const payload = { [group ? 'group_id' : 'user_id']: Number(turn.target), message: result.message, auto_escape: true }
-          const response = await fetch(url + endpoint, {
-            method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(payload), signal: AbortSignal.timeout(5000),
-          }).catch(() => null)
-          const receipt = response?.ok ? await response.json().catch(() => null) : null
-          const delivered = receipt?.status === 'ok' && receipt.retcode === 0 && validReceipt(receipt.data?.message_id)
-          if (!group && !disposed) {
-            if (delivered && orchestrator.ownerContext?.confirm(turn,result.history,receipt.data.message_id,turn.wasRecalled)) {
-              const saved=expression?.confirmed(turn,result,receipt.data.message_id)
-              if (saved===false) return sendJson(res,200,{ok:true,mode:out.mode,delivered,correctionSaved:false})
-              if (out.mode!=='local') {
-                try { if (followEnabled && followAt===initiativeEpoch && !paused.has('initiative'))initiative?.confirmed(turn) } catch { initiative?.stop() }
-                reflection?.schedule()
-              }
-            } else expression?.failed(turn)
-          }
-          return sendJson(res, 200, { ok: true, mode: out.mode, delivered })
-        })
-      } catch {
-        return skip('unavailable')
-      }
+      const result = await dispatch(ev, () => !disposed && !res.destroyed, since)
+      if (!res.destroyed) return sendJson(res, 200, result)
+      return
     }
 
     return sendJson(res, 404, { error: 'not_found' })
   })
 
+  if (journal) server.once('listening', () => { since = Date.now() })
   server.once('close', dispose)
-  return { server, orchestrator, cfg: appCfg, reflection, initiative, dispose, invalidateModule }
+  const listening = () => forward ? forward.ready() : server.listening
+  const transport = () => ({
+    kind: forward ? 'ws' : 'http',
+    link: forward ? forward.link() : server.listening ? 'listening' : 'inactive',
+    receipt, journal: !journal ? 'inactive' : journal.healthy() ? 'ready' : 'failed',
+  })
+  return { server, forward, listening, transport, orchestrator, cfg: appCfg, reflection, initiative, dispose, invalidateModule }
 }
 
 const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href

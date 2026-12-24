@@ -1,4 +1,5 @@
-import { isTicket,validReceipt } from '../channels/core-protocol/ingress.mjs'
+import { postAction,confirmedReceipt } from '../channels/onebot-qq/delivery.mjs'
+import { isTicket } from '../channels/core-protocol/ingress.mjs'
 import { writerIdentity } from '../core-memoryd/owner-writer.mjs'
 import { afterReply,quiet,boundaries,acceptable,planSubject,minute,hour } from './policy.mjs'
 import { picks } from './discoveries.mjs'
@@ -31,7 +32,7 @@ async function permit(app,channel,signal) {
   return r.ok && (await r.json())?.allowed===true
 }
 
-export function startInitiative(app,{url,now=Date.now,automatic=true,reflection=null}={}) {
+export function startInitiative(app,{url,send=null,available=()=>true,now=Date.now,automatic=true,reflection=null}={}) {
   const cfg=app.cfg, c=cfg.channels.onebot
   if (!['shadow','deliver'].includes(c?.initiative?.mode)) return null
   const initial=binding(cfg)
@@ -150,7 +151,7 @@ export function startInitiative(app,{url,now=Date.now,automatic=true,reflection=
       p=choose(a,time)
       if (!p)return 'waiting'
       if (!ledger.allowed(p,time))return 'limited'
-      const valid=()=>enabled() && serial===a.serial && anchor===a && now()>=time && now()-time<30000 &&
+      const valid=()=>enabled() && available() && serial===a.serial && anchor===a && now()>=time && now()-time<30000 &&
         !quiet(now(),offset,p.kind==='share') && a.source.valid() && p.live() && !controller.signal.aborted
       controller=new AbortController()
       const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(25000)])
@@ -163,11 +164,10 @@ export function startInitiative(app,{url,now=Date.now,automatic=true,reflection=
       if (!await app.running() || !valid() || !await permit(app,channel,signal) || !valid() ||
           !await app.running() || !valid() || signal.aborted)return 'blocked'
       attempted=true
-      const response=await fetch(endpoint+'/send_private_msg',{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
-        headers:{'content-type':'application/json'},body:JSON.stringify({user_id:Number(c.ownerId),message:text,auto_escape:true})})
-      const receipt=response.ok ? await response.json():null
-      const id=receipt?.data?.message_id
-      if (receipt?.status!=='ok' || receipt.retcode!==0 || !validReceipt(id))return 'uncertain'
+      const params={user_id:Number(c.ownerId),message:text,auto_escape:true}
+      const receipt=await (send ? send('send_private_msg',params) : postAction(endpoint,'send_private_msg',params))
+      if (!confirmedReceipt(receipt))return 'uncertain'
+      const id=receipt.data.message_id
       sent=true
       if (valid())a.source.remember(text,id,p.retained)
       return 'sent'

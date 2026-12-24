@@ -90,7 +90,13 @@ export function openWriter(cfg, now=Date.now) {
       } else if(cfg.channels.onebot.handoffId) throw Error('missing handoff database')
       db.prepare('INSERT OR IGNORE INTO owner_writer(slot,binding) VALUES(1,?)').run(binding)
       const s=state()
-      if(s.binding!==binding || (s.token && s.until_ms>now())) throw Error('writer unavailable')
+      if(s.binding!==binding) throw Error('writer unavailable')
+      if(s.token && s.until_ms>now()) {
+        const error=Error('writer unavailable')
+        error.code='OWNER_LEASE_ACTIVE'
+        error.retryMs=Math.min(leaseMs,Math.max(250,s.until_ms-now()+50))
+        throw error
+      }
       db.prepare('UPDATE owner_writer SET token=?,until_ms=? WHERE slot=1').run(token,now()+leaseMs)
     })
     reader=openOwnerStore({...ident,path,format:'native'})

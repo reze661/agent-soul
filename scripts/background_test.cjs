@@ -94,6 +94,14 @@ async function check(browser,name,file,denied){
         }
         await page.locator('[data-do="nav:home"]').first().click()
         await current('chibi')
+      }else{
+        await page.locator('[data-act=checks]').click()
+        assert.equal(await page.locator('.checkline').count(),12)
+        for(const [key,pattern] of Object.entries({link:/账号匹配/,modelResult:/已响应/,receipt:/OneBot 已确认发送请求/,journal:/同一数据目录/})){
+          assert.match(await page.locator('[data-check="'+key+'"]').innerText(),pattern)
+        }
+        assert(await page.locator('.checks').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'mobile diagnostics overflow')
+        await page.locator('[data-act=checks]').click()
       }
       await shot('chibi-mobile')
       await page.evaluate(()=>localStorage.setItem('agent-soul.cover.v1','invalid:value'))

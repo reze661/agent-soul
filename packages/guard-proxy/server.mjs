@@ -53,7 +53,7 @@ export function createGuardProxyServer(cfg = null, embedded = null) {
   const overLimit = embedded ? 'block' : process.env.GUARD_PROXY_OVER_LIMIT || appCfg.guard?.overLimit || 'degrade'
   const timeout=ms=>embedded ? AbortSignal.any([embedded.signal,AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)
   const budgetOpts = { configPath: budgetCfgPath, statePath, stopFile }
-  let served = 0
+  let served = 0, modelResult = 'untried'
   let last = null
 
   const logRow = (row) => {
@@ -232,6 +232,9 @@ export function createGuardProxyServer(cfg = null, embedded = null) {
         }
         const data = await upRes.json().catch(() => null)
         if (embedded?.signal.aborted) return
+        const message = data?.choices?.[0]?.message
+        modelResult = upRes.ok && message?.role === 'assistant' && typeof message.content === 'string' &&
+          message.content.trim() ? 'responded' : 'failed'
         if (upRes.ok && data?.usage) {
           const after = recordUsage(data.usage, Date.now(), budgetOpts)
           last = { ts: Date.now(), ms: Date.now() - t0, stream: false, usage: data.usage, guardMode, usedTokens: after.used }
@@ -241,6 +244,7 @@ export function createGuardProxyServer(cfg = null, embedded = null) {
         return sendJson(res, upRes.status, data ?? { error: { message: 'empty upstream body' } })
       } catch (err) {
         if (embedded?.signal.aborted) return
+        modelResult = 'failed'
         logRow({ event: 'upstream_error' })
         return sendJson(res, 502, { error: { message: String(err?.message || err), type: 'upstream_error' } })
       }
@@ -249,7 +253,7 @@ export function createGuardProxyServer(cfg = null, embedded = null) {
     return sendJson(res, 404, { error: { message: 'not_found', path: url.pathname } })
   })
 
-  return { server, cfg: appCfg, budgetBlocked:()=>budgetStatus(Date.now(),budgetOpts).degraded }
+  return { server, cfg: appCfg, modelResult:()=>modelResult, budgetBlocked:()=>budgetStatus(Date.now(),budgetOpts).degraded }
 }
 
 const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href

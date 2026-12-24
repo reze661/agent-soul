@@ -6,7 +6,7 @@
 
 | 平台 | 可复用的代码 | Agent Soul 的范围和缺口 |
 | --- | --- | --- |
-| QQ | [Fish Soul](https://github.com/Britneycode/dsh-fish-soul) 的 `lib/channels/snowluma.js` 使用正向 WebSocket。另有 [Aurabot](https://github.com/aureth-labs/dsh-aurabot-qq) 的 `src/onebot/client.js` 和 `outbox.js`。 | 已有 [OneBot HTTP 入口](ONEBOT.md)，支持绑定私聊和已授权群内的明确提及。要核对 HTTP 上报、发送端鉴权、回执、旧发送方交接。未迁入完整群友印象和群内经历分享。 |
+| QQ | [Fish Soul](https://github.com/Britneycode/dsh-fish-soul) 的 `lib/channels/snowluma.js` 使用正向 WebSocket。另有 [Aurabot](https://github.com/aureth-labs/dsh-aurabot-qq) 的 `src/onebot/client.js` 和 `outbox.js`。 | 151 的 DSH 插件已有 [OneBot HTTP 和正向 WebSocket](ONEBOT.md)，回环验证覆盖绑定私聊、群明确提及、断线与回执。真实桥的认证、时间戳和旧发送方交接仍待核对。未迁入完整群友印象和群内经历分享。 |
 | 微信 | 本机旧版 Fish Soul 在 `lib/index.js` 的 `POST /ingest` 接 WeChatAgent，`lib/gateway.js` 有 `ingestWechat` 和 `sendWechat`。本机另有 `dsh-social-bridge-plugin/native-context.mjs` 的会话桥。 | 未接入。桥接器不等于微信客户端。旧版对部分微信私聊默认使用主人 QQ 会话，迁移时须显式核对跨平台身份。未确认本机会话桥的再分发许可，不随包复制。 |
 | 抖音 | [dsh-douyin-agent](https://github.com/LockyBee/dsh-douyin-agent) 1.5.0 的 `dsh-plugin.mjs` 注册工具，`core.mjs` 生成页面状态。旧版 Fish Soul 还有独立的 `lib/channels/douyin.js`。 | 可离线核对已有 `douyin_status` 的公开视频元数据。没有启动浏览器、浏览、私信、评论、转发或同步记录。 |
 | 贴吧 | [dsh-tieba-dive](https://github.com/Nekomeow114/dsh-tieba-dive) 1.34.0 的 `mcp-server.mjs` 提供只读工具，`lib/tieba.js` 的 `parseList` 按帖子返回标题和编号。 | 可离线核对已有 `tieba_list` 的单条公开帖子。没有连接 MCP 服务、读取楼层、签到、发帖或回帖。 |

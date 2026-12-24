@@ -81,6 +81,8 @@
       "revision": "",
       "allowedPrivateUsers": [],
       "allowedGroups": [],
+      "transport": "http",
+      "wsUrlEnv": "ONEBOT_WS_URL",
       "tokenEnv": "ONEBOT_ADAPTER_TOKEN",
       "sendUrlEnv": "ONEBOT_SEND_URL"
     }

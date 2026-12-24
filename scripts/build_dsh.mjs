@@ -10,7 +10,7 @@ const files=[
   'LICENSE','soul.config.example.json',
   ...['index.mjs','runtime.mjs','config.mjs'].map(n=>'packages/dsh-plugin/'+n),
   'packages/shared/config.mjs','packages/channels/archive/index.mjs',
-  'packages/channels/onebot-qq/server.mjs',
+  ...['server','delivery','forward','journal'].map(n=>'packages/channels/onebot-qq/'+n+'.mjs'),
   ...['index','ingress','owner-context'].map(n=>'packages/channels/core-protocol/'+n+'.mjs'),
   ...['core.js','mind.mjs','owner-migration.mjs','owner-reflection.mjs','owner-store.mjs','owner-writer.mjs',
       'p2_style.mjs','schema.mjs','segment.js','state_hint.js','state_tick.mjs'].map(n=>'packages/core-memoryd/'+n),

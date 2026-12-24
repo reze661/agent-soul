@@ -188,7 +188,7 @@ try {
   assert.equal(rt.status().phase,'running')
   let seq=0
   const event=(text,group=false)=>({post_type:'message',message_type:group?'group':'private',sub_type:group?'normal':'friend',
-    user_id:10,sender:{user_id:10},self_id:2,message_id:++seq,time:Math.floor(Date.now()/1000),
+    user_id:10,sender:{user_id:10},self_id:2,message_id:++seq,time:Math.floor(Date.now()/1000)+1,
     ...(group?{group_id:10}:{}),message:group?[{type:'at',data:{qq:2}},{type:'text',data:{text}}]:text})
   const post=async(e,auth=token)=>{
     const response=await fetch(base+'/onebot/event',{method:'POST',headers:{'x-adapter-token':auth},body:JSON.stringify(e),signal:AbortSignal.timeout(6000)})
