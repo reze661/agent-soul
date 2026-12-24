@@ -69,6 +69,8 @@ export function readRuntime(path,env=process.env) {
   need(writer || c.allowReflection===false,'reflection')
   need(['off','shadow','deliver'].includes(c.initiative?.mode) &&
     (c.initiative.mode==='off' || live) && (!c.initiative.plans || c.readOwnerStore===true),'initiative')
+  need(typeof c.initiative.reviewedPlans==='boolean' && (!c.initiative.reviewedPlans ||
+    (c.initiative.plans===true && c.readOwnerStore===true && writer && str(c.handoffId))),'initiative')
   need(['never','requested','sometimes'].includes(c.expression?.voice),'voice')
   need(Number.isInteger(cfg.guard.dailyTokenCap) && cfg.guard.dailyTokenCap>0 &&
     Number.isFinite(cfg.guard.outboundCooldownMs) && cfg.guard.outboundCooldownMs>=0 &&

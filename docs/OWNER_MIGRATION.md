@@ -24,6 +24,28 @@
 4. 用 transitionOwner(cfg, old, id, 'inspect') 检查候选库。用 'activate' 重新核对来源、目标摘要、队列和 SQLite 完整性。确认通过后将 id 交给受信宿主的 onebot.handoffId。这个值只用于匹配批次。候选状态变化不会自行开启收发。旧系统可能存在未接入协议的后台任务，真实上线前仍需单独进行宿主停写验证。
 5. 未产生新写入且写入方已退出时，'rollback' 可以将候选库置为 rolled-back。旧库未被修改，恢复旧程序由宿主负责。离线检查不保证旧进程永远停写。
 
+## 逐条复核旧约定
+
+默认只供私聊查询。155 在新建候选库时核对已完成的主人轮次、完整原话、反思来源、关联事实和时间。原话必须和标题、引文一致，且主题适合事后询问。旧记录仍保留 `migration` 来源。缺少已完成轮次映射、只有摘要或截取片段、手工事项、明确的定时提醒及旧版已迁入但没有证明的记录，都不能用此接口升级为主动回访。程序不会从残缺资料推测原话或重新激活旧批次。
+
+在激活后、投递前操作。沿用上文的离线配置和已核实的 `handoffId`，设定实际使用的 `sessionId`、`revision`。停止全部入口并释放写入锁。维护程序直接导入 `packages/core-memoryd/owner-plan-review.mjs`，不接受聊天命令。以下示例从仓库或解包根目录执行，`cfg` 和 `selectedId` 由本机维护者提供。列表含私人文字，请勿写入日志。核对原话和对象、到期时间及时区、主人意愿，以及后续是否已经取消、改期或完成。四项均确认后，才可提交这条决定。
+
+```js
+import { inspectPlans, reviewPlan } from './packages/core-memoryd/owner-plan-review.mjs'
+
+const rows = inspectPlans(cfg)
+const row = rows.find(item => item.id === selectedId)
+if (!row) throw Error('请重新核对候选')
+reviewPlan(cfg, {
+  id: row.id, digest: row.digest, decision: 'approve',
+  sourceChecked: true, timeChecked: true, ownerAgreed: true, changesChecked: true
+})
+```
+
+撤销时重新查找该项，调用 `reviewPlan(cfg, {id: row.id, digest: row.digest, decision: 'revoke'})`。到期后不接受新批准。复核会改变目标数据库，之后若要切换请走下文的保全流程。批准只适用于本批次的指定原话、证据、时间、会话和版本。本地声明需人工核对，程序无法证明停机期间没有遗漏更正。
+
+存在可核验来源时，迁移会在数据目录创建 `plan-reviews-*.generation`，内容仅为随机标记。收到取消等消息后轮换标记，使本批旧批准及已经打开的待审请求同时失效。标记缺失时原批准无效，损坏或写入失败时停止相关主动操作并离线核查目录权限。数据库副本不包含这个独立文件，切勿恢复旧标记。还原或切换目录后须重新核对。详见[运行条件和暂停范围](INITIATIVE.md)。
+
 ## 新库已经有变化时
 
 直接回退被拒绝，避免旧库复活已遗忘内容或遗漏新记忆。先停止新服务、释放写入资格并恢复离线配置。用 await preserveOwner(cfg, id, root) 将主库置为 frozen，在独立本机目录生成 SQLite 一致性副本和核验文件。副本含私人数据，只存本地。verifyOwnerCopy(cfg, id, file, digest) 重开检查。副本失败时保留冻结状态，可在排查后再次保存。

@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, openSync, statSync, lstatSync, realpathSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { initializeOwnerDb, ownerLocation } from './owner-writer.mjs'
+import { canProve, planProof, generation } from './owner-plan-proof.mjs'
 import { createOpenLoop } from './mind.mjs'
 import { tokenizeForBm25 } from './segment.js'
 
@@ -86,6 +87,7 @@ function getPending(db,p){
 }
 function transfer(src,dst,p) {
   const {i,binding,channel,old}=p
+  const handoff=dst.prepare('SELECT id,binding FROM owner_handoff WHERE slot=1').get()
   const target=['onebot',i.selfId,'private',i.ownerId].join(':')
   const stats={facts:0,plans:0,quotes:0,tombstones:0,completed:0,unmappedTurns:0,excludedFacts:0,excludedPlans:0,closed:0}
   const map=new Map(), turns=new Map(), batches=new Map(), retired=new Set(), retiredIds=new Set()
@@ -201,6 +203,12 @@ function transfer(src,dst,p) {
     need(result.ok,'plan import conflict')
     dst.prepare('UPDATE open_loops SET updated_at=?,last_touched_at=? WHERE id=?').run(r.updated_at,r.last_touched_at,result.loop.id)
     link(ref,'plan',result.loop.id)
+    // An unmapped, manual or partial quote remains passive. Never backfill
+    // this proof from a previously migrated, already sliced message.
+    if (canProve(r,msg,turns.has(msg?.id))) {
+      const row=planProof(dst,result.loop.id,handoff,i)
+      if (row) link(ref,'plan-proof',row.proof)
+    }
     stats.plans++
   }
   return stats
@@ -235,6 +243,9 @@ export function stageOwner(cfg,old) {
       dst.prepare('INSERT INTO owner_writer(slot,binding) VALUES(1,?)').run(p.binding)
       const report=transfer(src,dst,p)
       checkReport(dst,report)
+      // A baseline for pending decisions keeps sibling inspections stable.
+      if (dst.prepare("SELECT 1 FROM owner_artifact WHERE kind='plan-proof' LIMIT 1").get())
+        generation(cfg.paths.dataDir,{id,binding:p.binding},true)
       checkStopped(cfg,p)
       const targetHash=outputHash(dst)
       dst.prepare("UPDATE owner_handoff SET state='staged',source_hash=?,target_hash=?,report=? WHERE slot=1")

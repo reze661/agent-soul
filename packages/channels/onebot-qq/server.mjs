@@ -14,6 +14,8 @@ import { openGroupPacing } from './group-pacing.mjs'
 import { allowPublicReply, groupGreeting } from './public-reply.mjs'
 import { admit, createInbox } from '../core-protocol/ingress.mjs'
 import { startReflection } from '../../core-memoryd/owner-reflection.mjs'
+import { changedPlan, suspendReviews } from '../../core-memoryd/owner-plan-proof.mjs'
+import { ownerLocation } from '../../core-memoryd/owner-writer.mjs'
 import { openOwnerStore } from '../../core-memoryd/owner-store.mjs'
 import { startInitiative } from '../../initiative/scheduler.mjs'
 import { OwnerExpression } from '../../expression/owner.mjs'
@@ -133,7 +135,21 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   }
   const connected=()=>online() && ownedStore?.authorized?.()!==false && (!reflection || reflection.active())
   const count = entries => Array.isArray(entries) ? new Set(entries.map(String)).size : 0
-  const receive = createInbox({journal,onRecall:key=>{pending.recall(key); social?.recall(key); initiative?.recall(key); orchestrator.ownerContext?.recall(key); reflection?.recall(key); expression?.recall(key)}})
+  // A new withdrawal takes effect before a model call, even if this turn
+  // never receives a reply, or initiative is temporarily disabled.
+  const reviewScope=client?.handoffId && client.deliveryEnabled===true ?
+    {binding:ownerLocation(appCfg).binding,id:client.handoffId} : null
+  function suspend() {
+    if (!reviewScope) return
+    try { suspendReviews(appCfg.paths.dataDir,reviewScope) }
+    catch { initiative?.stop() }
+  }
+  const receive = createInbox({journal,onRecall:key=>{
+    if (reviewScope && !reflection) {
+      const [self,kind,target]=JSON.parse(key)
+      if (self===client.selfId && kind==='private' && target===client.ownerId) suspend()
+    }
+    pending.recall(key); social?.recall(key); initiative?.recall(key); orchestrator.ownerContext?.recall(key); reflection?.recall(key); expression?.recall(key)}})
   // Sequence generation, gating and receipt together, never queue recall notices.
   const tails = new Map()
   async function ordered(key, task) {
@@ -178,7 +194,10 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
       const group=turn.event.isGroup
       const control=group && social?.prepare(turn)
       if (turn.event.isGroup && paused.has('group'))return skip('group_paused')
-      if (!turn.event.isGroup) initiative?.incoming(turn)
+      if (!group) {
+        initiative?.incoming(turn)
+        if (reviewScope && !turn.correctionRef && changedPlan(turn.event.text)) suspend()
+      }
       if (turn.correctionRef && !expression?.acceptsReference(turn)) return skip('not_direct')
       const url = getSendUrl()
       if (appCfg.channels.onebot.deliveryEnabled !== true || !url) return skip('preview_only')

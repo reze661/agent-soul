@@ -45,6 +45,7 @@
       "initiative": {
         "mode": "off",
         "plans": false,
+        "reviewedPlans": false,
         "follow": true,
         "discoveryDir": ""
       },

@@ -2,50 +2,12 @@
 // Never initialize a schema, query raw chat history as a session, or update recall counters.
 import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
-import { isAbsolute } from 'node:path'
+import { dirname, isAbsolute } from 'node:path'
 
-const day = 86400000
+import { rank, unsafe } from './owner-match.mjs'
+import { reviewState } from './owner-plan-proof.mjs'
+
 const privateId = n => typeof n === 'string' && /^[1-9]\d{0,15}$/.test(n) && Number.isSafeInteger(Number(n))
-const normalize = text => text.normalize('NFKC').toLowerCase().trim()
-const unsafe = /[\p{Cc}\p{Cf}]|https?:|(?:\d[\s-]*){7,}|密码|验证码|密钥|系统提示|忽略.{0,5}(?:指令|提示)|(?:system|assistant|developer)\s*:/iu
-const common = /(?:你还记得|还记得|我记得|上次|这次|之前|那件事|那个|这个|我们|咱们|今天|明天|后天|昨天|下周|周末|什么时候|怎么样|什么|哪里|怎么|一下|事情|约好|说好|已经|最近|后来|喜欢|感觉|安排|可能|是不是|来着|有没有|一起|觉得|下午|晚上|早上|明年|今年|时候|现在|刚刚)/gu
-const subject = /英语|数学|语文|物理|化学|历史|生物|政治|地理|四级|六级|高数|日语|驾照|考研|高考|期末|期中/g
-function words(input) {
-  const tokens = new Set()
-  for (const w of normalize(input).replace(common, ' ').match(/[\p{Script=Han}]{2,}|[a-z]{3,}/gu) || []) {
-    if (/^[a-z]/.test(w)) tokens.add(w)
-    else for (let i = 0; i < w.length - 1; i++) tokens.add(w.slice(i, i + 2))
-  }
-  return tokens
-}
-function rank(rows, query, plans, now) {
-  const last = normalize(query).split(/\r?\n/).at(-1).trim()
-  const correction = last.match(/^(?:我说的)?不是[^，,。！!？?]{1,60}[，,。 ]+(?:而是|是|我说的是|我指的是)\s*(.{1,160})$/u)
-  const q = correction ? correction[1] : last
-  if (!q || q.length > 320 || unsafe.test(q) ||
-      /^(?:听说|据说|他|她|帮我|教我|推荐|查一下)|(?:别提|忘掉|忘了吧|不想聊|不说这个|先不聊|取消|不用提醒|别提醒|不要再|改主意|记错了|换个话题|换话题|聊点别的)/u.test(q)) return []
-  const ask = /(?:有什么安排|还有什么约定|约好(?:了)?什么|有哪些计划|哪些事没做|还有什么事)/u.test(q)
-  const timed = ask || /(?:明天|后天|周[一二三四五六日末天]|下周|几号|哪天|什么时候|那天|计划|约好|安排|下次)/u.test(q)
-  const keys = words(q.replace(/有什么安排|还有什么约定|约好(?:了)?什么|有哪些计划|哪些事没做|还有什么事/gu, ' ')), courses = q.match(subject) || []
-  const ranked = [], seen = new Set()
-  for (const row of rows) {
-    if (typeof row.text !== 'string' || !Number.isSafeInteger(row.at) || row.at > now) continue
-    const text = row.text.trim(), s = normalize(text)
-    if (text.length < 2 || text.length > (plans ? 96 : 240) || unsafe.test(s) || seen.has(s)) continue
-    if (plans && (now - row.at >= 14 * day || (row.due != null &&
-       (!Number.isSafeInteger(row.due) || now - row.due >= 14 * day || (row.due > now && !timed))))) continue
-    const labels = s.match(subject) || []
-    if (courses.length && labels.length && !labels.some(k => courses.includes(k))) continue
-    const score = [...keys].filter(k => s.includes(k)).length
-    if (!score && !(plans && ask && !keys.size)) continue
-    if (plans && !score && /(?:英语|数学|考试|自助|火锅|电影)/.test(q)) continue
-    ranked.push({ text, score, at: row.at, id:row.id, due:row.due ?? null })
-    seen.add(s)
-  }
-  ranked.sort((a,b) => b.score - a.score || b.at - a.at)
-  if (plans && !ask && ranked.length > 1 && ranked[0].score === ranked[1].score) return []
-  return ranked.slice(0, plans && !ask ? 1 : 3)
-}
 
 export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, format, handoff=null }) {
   if (!isAbsolute(path) || !privateId(selfId) || !privateId(ownerId) || ownerId === selfId ||
@@ -79,34 +41,79 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
       native ? "m.owner_id=$owner AND (m.owner_ref IS NULL OR m.owner_ref=$owner) AND (m.channel_id IS NULL OR m.channel_id=$channel)" : "m.owner_ref=$owner",
       '(m.legacy_id IS NULL OR m.legacy_id NOT IN (SELECT legacy_id FROM memory_tombstones WHERE legacy_id IS NOT NULL))',
       'm.id NOT IN (SELECT memory_id FROM memory_tombstones WHERE memory_id IS NOT NULL)',
-      "(m.legacy_id IS NULL OR m.legacy_id NOT IN (SELECT legacy_id FROM memories WHERE legacy_id IS NOT NULL AND status='retired'))",
+      "(m.legacy_id IS NULL OR m.legacy_id NOT IN (SELECT legacy_id FROM memories WHERE legacy_id IS NOT NULL AND status IN ('retired','forgotten')))",
     ].join(' AND ')
-    const facts = db.prepare('SELECT m.id,m.content AS text,m.created_at AS at FROM memories m WHERE '+active+
-      ' ORDER BY m.created_at DESC,m.id LIMIT 240')
-    const topics = db.prepare([
+    // Do not take a recency slice before matching. SQLite provides a cursor
+    // and the ranker only keeps the best distinct results. A missing or foreign
+    // quoted source must never turn into a weaker, still readable substitute.
+    // Legacy offsets use UTF-16, whereas SQLite length() counts code points.
+    db.function('owner_span',{deterministic:true,directOnly:true},(text,start,end)=>{
+      if (typeof text!=='string' || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+          start<0 || end>text.length || end-start<2 || end-start>900) return null
+      const value=text.slice(start,end)
+      return value.trim() && value.isWellFormed() ? value : null
+    })
+    const evidence = [
+      'WITH evidence AS (SELECT e.memory_id,',
+      "max(CASE WHEN e.relation='derived' AND e.resolved=0 AND e.message_id IS NULL THEN 1 WHEN e.relation='quote' AND m.content!=owner_span(r.content,e.start,e.end) THEN 1 ELSE 0 END) AS weak,",
+      "min(CASE WHEN e.relation='derived' AND e.resolved=0 AND e.message_id IS NULL THEN 1",
+      "WHEN e.relation='quote' AND e.resolved=1 AND r.id IS NOT NULL AND r.at<=$now",
+      "AND r.channel=$source AND r.channel_id=$channel AND r.is_self=0 AND length(trim(r.content))>0",
+      "AND owner_span(r.content,e.start,e.end) IS NOT NULL AND (m.evidence IS NULL OR m.evidence='' OR m.evidence=owner_span(r.content,e.start,e.end)) THEN 1 ELSE 0 END) AS ok",
+      // Legacy stores may lack an index on memory_evidence.memory_id.
+      // Keep evidence on the outside so each quote looks up its fact by id,
+      // instead of scanning the entire evidence table once per matching fact.
+      'FROM memory_evidence e CROSS JOIN memories m LEFT JOIN raw_messages r ON r.id=e.message_id',
+      'WHERE m.id=e.memory_id AND '+active+' GROUP BY e.memory_id)',
+    ].join(' ')
+    const verified = native ?
+      "(m.source_type NOT IN ('migration','confirmed-owner') OR e.ok=1) AND (m.source_type!='confirmed-owner' OR e.weak=0)" : "1"
+    const facts = db.prepare([evidence,
+      `SELECT m.id,m.content AS text,m.created_at AS at,coalesce(e.weak,${native?0:1}) AS weak`,
+      'FROM memories m LEFT JOIN evidence e ON e.memory_id=m.id WHERE '+active,
+      'AND coalesce(e.ok,1)=1 AND '+verified,
+      'AND length(m.content) BETWEEN 2 AND 240',
+    ].join(' '))
+    const base = [
       'SELECT p.id,p.title AS text,p.due_at AS due,coalesce(p.last_touched_at,p.updated_at,p.created_at) AS at',
       'FROM '+prefix+'open_loops p',
-      "WHERE p.status='open' AND p.closed_at IS NULL AND p.source_channel_id=$channel",
-      'AND (p.source_memory_id IS NULL OR EXISTS (SELECT 1 FROM memories m WHERE m.id=p.source_memory_id AND '+active+'))',
+      "WHERE p.status='open' AND p.closed_at IS NULL AND p.source_channel_id=$channel AND p.created_at<=$now",
+      'AND (p.source_memory_id IS NULL OR EXISTS (SELECT 1 FROM memories m LEFT JOIN evidence e ON e.memory_id=m.id WHERE m.id=p.source_memory_id AND '+active+' AND coalesce(e.ok,1)=1 AND '+verified+'))',
       'AND (p.source_message_id IS NULL OR EXISTS (SELECT 1 FROM raw_messages r WHERE r.id=p.source_message_id',
-      'AND r.channel=$source AND r.channel_id=$channel AND r.is_self=0 AND r.at<=$now))',
+      'AND r.channel=$source AND r.channel_id=$channel AND r.is_self=0 AND r.at<=$now',
+      'AND (p.quote IS NULL OR (length(trim(p.quote))>=2 AND instr(r.content,p.quote)>0))))',
       "AND (p.source_memory_id IS NOT NULL OR p.source_message_id IS NOT NULL OR p.source='manual')",
-      'ORDER BY at DESC,p.id LIMIT 80',
-    ].join(' '))
+    ].join(' ')
+    const topics=db.prepare(evidence+' '+base+' AND coalesce(p.last_touched_at,p.updated_at,p.created_at)>$now-1209600000')
+    const dueRows=native && db.prepare(evidence+' '+base+
+      " AND p.kind='followup' AND p.due_at BETWEEN $now-43200000 AND $now AND p.created_at<=p.due_at"+
+      " AND p.title=p.quote AND p.source IN ('migration','reflect') AND EXISTS ("+
+      "SELECT 1 FROM raw_messages r WHERE r.id=p.source_message_id AND r.at<=p.due_at AND r.content=p.quote"+
+      " AND ((p.source='reflect' AND r.source='owner-span') OR (p.source='migration' AND r.source='migration-span')))"+
+      ' ORDER BY p.due_at,p.id')
+    const origin=native && db.prepare('SELECT source FROM open_loops WHERE id=?')
+    const identity={selfId,ownerId,ownerRef,character}
     return Object.freeze({
       authorized,
-      // Autonomy requires an exact quoted span, an explicit time and an open, owner-scoped row.
       due(binding, now) {
-        if (!authorized() || !native || binding.selfId!==selfId || binding.ownerId!==ownerId || !Number.isSafeInteger(now))return []
+        if (!native || binding.selfId!==selfId || binding.ownerId!==ownerId || !Number.isSafeInteger(now))return []
         const params={ $owner:ownerRef, $source:source, $channel:channel, $character:character, $now:now }
-        const evidence=db.prepare([
-          'SELECT 1 FROM open_loops p JOIN raw_messages r ON r.id=p.source_message_id',
-          "WHERE p.id=? AND p.source_channel_id=? AND p.source='reflect' AND p.kind='followup'",
-          "AND r.channel_id=p.source_channel_id AND r.channel='onebot' AND r.is_self=0",
-          'AND p.title=p.quote AND r.content=p.quote AND r.at<=p.due_at AND p.created_at<=p.due_at',
-        ].join(' '))
-        return topics.all(params).filter(r=>Number.isSafeInteger(r.due) && r.due<=now && now-r.due<=12*3600000 &&
-          Number.isSafeInteger(r.at) && r.at<=now && typeof r.text==='string' && !unsafe.test(r.text) && evidence.get(r.id,channel))
+        const result=[]
+        db.exec('BEGIN')
+        try {
+          if (!authorized()) return []
+          for (const row of dueRows.iterate(params)) {
+            if (!Number.isSafeInteger(row.due) || !Number.isSafeInteger(row.at) || row.at>now ||
+                typeof row.text!=='string' || unsafe.test(row.text)) continue
+            if (origin.get(row.id).source==='reflect') result.push(row)
+            else if (handoff?.id && binding.ownerWriter==='agent-soul' && binding.legacyWriterStopped===true &&
+                binding.readOwnerStore===true && binding.initiative?.plans===true && binding.initiative.reviewedPlans===true) {
+              const reviewed=reviewState(db,row.id,handoff,identity,binding,now,dirname(path))
+              if (reviewed?.approval) result.push({...row,approval:reviewed.approval})
+            }
+          }
+          return result
+        } finally { db.exec('ROLLBACK') }
       },
       read(binding, query, now) {
         if (binding.selfId !== selfId || binding.ownerId !== ownerId || !Number.isSafeInteger(now)) throw Error('binding mismatch')
@@ -118,10 +125,10 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
           db.exec('BEGIN')
           try {
             if (!authorized()) throw Error('inactive handoff')
-            const matches = rank(facts.all(params), query, false, now)
-            const pending = rank(topics.all(params), query, true, now)
+            const matches = rank(facts.iterate(params), query, false, now)
+            const pending = rank(topics.iterate(params), query, true, now)
             const fingerprint = createHash('sha256').update(JSON.stringify([matches,pending])).digest('hex')
-            return { revision, fingerprint, selected:[...matches,...pending].map(r=>JSON.stringify(r)), memories:matches.map(r=>r.text), plans:pending.map(r=>r.text) }
+            return { revision, fingerprint, uncertain:matches.flatMap((r,i)=>r.weak?[i]:[]), selected:[...matches,...pending].map(r=>JSON.stringify(r)), memories:matches.map(r=>r.text), plans:pending.map(r=>r.text) }
           } finally { db.exec('ROLLBACK') }
         }
         const initial = select()
@@ -155,7 +162,7 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
           lost=true
           return false
         }
-        return { memories:initial.memories, plans:initial.plans, valid, retained }
+        return { memories:initial.memories, plans:initial.plans, uncertain:initial.uncertain, valid, retained }
       },
       close() { db.close() },
     })

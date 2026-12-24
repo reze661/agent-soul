@@ -65,7 +65,7 @@
       "ownerId": "",
       "allowOwnerContext": false,
       "ownerProfilePath": "",
-      "initiative": { "mode": "off", "follow": true, "plans": false, "discoveryDir": "" },
+      "initiative": { "mode": "off", "follow": true, "plans": false, "reviewedPlans": false, "discoveryDir": "" },
       "expression": { "enabled": false, "packDir": "", "voice": "never" },
       "sessionId": "",
       "readOwnerStore": false,

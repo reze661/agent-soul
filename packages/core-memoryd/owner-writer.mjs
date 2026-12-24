@@ -99,7 +99,7 @@ export function openWriter(cfg, now=Date.now) {
       }
       db.prepare('UPDATE owner_writer SET token=?,until_ms=? WHERE slot=1').run(token,now()+leaseMs)
     })
-    reader=openOwnerStore({...ident,path,format:'native'})
+    reader=openOwnerStore({...ident,path,format:'native',handoff:{binding,id:handoffId??''}})
   } catch(error) {
     try { db.prepare('UPDATE owner_writer SET token=NULL,until_ms=0 WHERE token=?').run(token) } catch {}
     db.close()
