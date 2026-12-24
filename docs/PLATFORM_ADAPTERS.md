@@ -7,7 +7,7 @@
 | 平台 | 可复用的代码 | Agent Soul 的范围和缺口 |
 | --- | --- | --- |
 | QQ | [Fish Soul](https://github.com/Britneycode/dsh-fish-soul) 的 `lib/channels/snowluma.js` 使用正向 WebSocket。另有 [Aurabot](https://github.com/aureth-labs/dsh-aurabot-qq) 的 `src/onebot/client.js` 和 `outbox.js`。 | 152 的 DSH 插件已有 [OneBot HTTP 和正向 WebSocket](ONEBOT.md)，回环验证覆盖绑定私聊、群明确提及、断线与回执。真实桥的认证、时间戳和旧发送方交接仍待核对。[同群前文、本人兴趣和审核转述](GROUP_SOCIAL.md)已用模拟身份验证，默认关闭。 |
-| 微信 | 本机旧版 Fish Soul 在 `lib/index.js` 的 `POST /ingest` 接 WeChatAgent，`lib/gateway.js` 有 `ingestWechat` 和 `sendWechat`。本机另有 `dsh-social-bridge-plugin/native-context.mjs` 的会话桥。 | 未接入。桥接器不等于微信客户端。旧版对部分微信私聊默认使用主人 QQ 会话，迁移时须显式核对跨平台身份。未确认本机会话桥的再分发许可，不随包复制。 |
+| 微信 | 本机旧版 Fish Soul 在 `lib/index.js` 的 `POST /ingest` 接 WeChatAgent，`lib/gateway.js` 有 `ingestWechat` 和 `sendWechat`。本机另有 `dsh-social-bridge-plugin/native-context.mjs` 的会话桥。 | 未接入。桥接器不等于微信客户端。已安装版的 `personKeyOf` 和 `ingestWechat` 会把部分微信私聊映射至主人身份，但 `sessionOwnerChat` 原样返回会话。迁移时分别核对身份、会话、记忆范围和回复去向。未确认本机会话桥的再分发许可，不随包复制。 |
 | 抖音 | [dsh-douyin-agent](https://github.com/LockyBee/dsh-douyin-agent) 1.5.0 的 `dsh-plugin.mjs` 注册工具，`core.mjs` 生成页面状态。旧版 Fish Soul 还有独立的 `lib/channels/douyin.js`。 | 可离线核对已有 `douyin_status` 的公开视频元数据。没有启动浏览器、浏览、私信、评论、转发或同步记录。 |
 | 贴吧 | [dsh-tieba-dive](https://github.com/Nekomeow114/dsh-tieba-dive) 1.34.0 的 `mcp-server.mjs` 提供只读工具，`lib/tieba.js` 的 `parseList` 按帖子返回标题和编号。 | 可离线核对已有 `tieba_list` 的单条公开帖子。没有连接 MCP 服务、读取楼层、签到、发帖或回帖。 |
 | B站 | 本机 Fish Soul 0.19.18 的 `lib/channels/bilibili.js` 分开实现 `BiliClient` 推荐、热门、搜索和 `BiliChannel` 私信轮询。 | 可离线核对推荐、热门或搜索中已有的单条公开视频结果。未接入登录、推荐请求、关注动态、私信或互动操作。 |
@@ -50,7 +50,7 @@ const candidate = reviewObservation(event, { ...grant, review }, now)
 
 ## 迁移顺序与复验
 
-1. 优先确认 QQ 的实际传输方式和单一发送方。对照旧系统 `lib/group-route123.mjs` 的 `plan138`、`remember138`、`reviewed138` 与 `ownerStory138`，分别验证本人授权、群与成员分享许可、撤回、遗忘和时效。不能把群聊全文并入私聊。
+1. 对照[138 至 152 移植核对](MIGRATION_138_152.md)，优先确认 QQ 的实际传输方式、单一发送方和群限频。对照旧系统 `lib/group-route123.mjs` 的 `plan138`、`remember138`、`reviewed138` 与 `ownerStory138`，分别验证本人授权、群与成员分享许可、撤回、遗忘和时效。不能把群聊全文并入私聊。
 2. 用合成样例跑三个公开来源，核对授权、可见范围和复核结果。未来再由宿主提供受限读取接口，先做只读预览。浏览、记录、主动分享分别授权。
 3. 微信与其他私信通道单独验证账号绑定、会话隔离、重复消息、回执和回退。旧平台插件如自带自动回复或定时动作，需要避免两个实例同时发信。
 
