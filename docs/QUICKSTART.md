@@ -76,17 +76,7 @@ node --no-warnings bin/agent-soul.mjs install codex --dry-run
    ONEBOT_ADAPTER_TOKEN=replace-with-long-random-secret
    ONEBOT_SEND_URL=http://127.0.0.1:3000
    ```
-2. 在 `soul.config.json` 中启用并配置白名单（默认空数组；建议生产环境显式填允许的用户/群号）：
-   ```json
-   "channels": {
-     "onebot": {
-       "enabled": true,
-       "host": "127.0.0.1",
-       "allowedPrivateUsers": ["123456789"],
-       "allowedGroups": ["987654321"]
-     }
-   }
-   ```
+2. 先阅读 [OneBot 接入边界](ONEBOT.md)，再配置 soul.config.json。空名单拒绝全部消息。发送、主人私聊和群聊模型处理需分别授权。不要同时运行两个发送方。
 3. 将 OneBot 实现的 HTTP 上报 URL 指向 `http://127.0.0.1:8800/onebot/event`，并带上 `Authorization: Bearer <ONEBOT_ADAPTER_TOKEN>` 或 `X-Adapter-Token`。未配置或令牌不匹配时适配器严格 **fail-closed**（返回 `403`/`401`）。
 
 ## 6. 常用运维命令

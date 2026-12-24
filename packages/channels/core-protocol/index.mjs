@@ -2,6 +2,7 @@
 // Any channel (CLI, WebUI, OneBot 11 QQ, Discord, Telegram, custom webhook) normalizes
 // incoming messages into InboundEvent and receives OutboundAction from SoulOrchestrator.
 import { loadConfig } from '../../shared/config.mjs'
+import { isTicket } from './ingress.mjs'
 import { ChatArchive } from '../archive/index.mjs'
 
 /**
@@ -25,7 +26,7 @@ import { ChatArchive } from '../archive/index.mjs'
  */
 
 async function fetchJson(url, init = {}, timeoutMs = 5000) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), ...init })
+  const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs), ...init })
   const body = await res.json().catch(() => null)
   return { ok: res.ok, status: res.status, body }
 }
@@ -35,19 +36,39 @@ function clip(s, n) {
   return clean.length > n ? `${clean.slice(0, n - 1)}…` : clean
 }
 
+const silent = (mode = 'stopped') => ({ ok: false, reply: '', mode, context: {}, latencyMs: 0 })
+
 export class SoulOrchestrator {
   constructor(cfg = null, { archive = null, memorydUrl = null, guardUrl = null } = {}) {
     this.cfg = cfg ?? loadConfig()
     this.memorydUrl = String(memorydUrl || process.env.SOUL_MEMORYD_URL || `http://127.0.0.1:${this.cfg.ports.memoryd}`).replace(/\/+$/, '')
     this.guardUrl = String(guardUrl || process.env.SOUL_GUARD_URL || `http://127.0.0.1:${this.cfg.ports.guardProxy}`).replace(/\/+$/, '')
-    this.archive = archive ?? new ChatArchive(this.cfg.paths.archiveDb, { memorydUrl: this.memorydUrl })
+    this._archive = archive
+    this.pending = new Map()
     this.ownsArchive = archive === null
   }
 
-  async assembleContext(ev) {
+  get archive() {
+    return this._archive ??= new ChatArchive(this.cfg.paths.archiveDb, { memorydUrl: this.memorydUrl })
+  }
+
+  #bound(ev, ticket) {
+    if (!isTicket(ticket, ev) || !ticket.valid()) return false
+    const cfg = this.cfg.channels?.onebot
+    return ticket.matches(cfg)
+  }
+
+  async assembleContext(ev, ticket = null) {
+    if (ev.channel === 'onebot' && !this.#bound(ev, ticket)) throw Error('unbound input')
+    if (ev.isGroup === true) {
+      return {
+        systemPrompt: '你正在群里接一句话。只回应眼前这条文字，简短自然，不猜身份，不提私聊，不调用工具。只写纯文字，最多 150 字。',
+        summary: { scope: 'public-turn', coreBlocks: 0, hasState: false, hasMind: false, memoryHits: 0, p2Active: false, p2Skipped: 'public', p2Chars: 0 },
+        details: {},
+      }
+    }
     const query = String(ev.text || '').trim()
-    const ownerId = ev.userId || this.cfg.persona?.ownerId || 'user:owner'
-    const isGroup = ev.isGroup === true
+    const ownerId = (!ticket && ev.userId) || this.cfg.persona?.ownerId || 'user:owner'
     const memBudget = Number(this.cfg.memory?.charBudget) || 520
     const mindBudget = Number(this.cfg.memory?.mindBudget) || 320
     const p2Budget = Number(this.cfg.p2?.maxChars) || 420
@@ -65,7 +86,7 @@ export class SoulOrchestrator {
         ? fetchJson(`${this.memorydUrl}/recall`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ query, ownerId, group: isGroup, topK: 5 }),
+          body: JSON.stringify({ query, ownerId, group: false, topK: 5 }),
         }).catch(() => ({ ok: false }))
         : Promise.resolve({ ok: false }),
     ])
@@ -108,58 +129,78 @@ export class SoulOrchestrator {
     }
   }
 
-  /** @param {InboundEvent} ev @returns {Promise<OutboundAction>} */
-  async handle(ev) {
+  async running() {
+    const res = await fetchJson(this.guardUrl + '/v1/brain/stop', { redirect: 'error' }).catch(() => null)
+    return res?.ok === true && res.body?.stopped === false
+  }
+
+  async permitDelivery(turn) {
+    if (!this.#bound(turn.event, turn) || !await this.running() || !this.#bound(turn.event, turn)) return false
+    const gate = await fetchJson(this.guardUrl + '/v1/brain/outbound-gate', {
+      method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ channel: 'onebot', target: turn.event.channelId }),
+    }).catch(() => null)
+    return gate?.ok === true && gate.body?.allowed === true && this.#bound(turn.event, turn)
+  }
+
+  // Only one private turn at a time per conversation. Never look up the
+  // current message by "most recent" after waiting for a slow context read.
+  async handle(ev, ticket = null) {
+    if (ev?.channel === 'onebot' && !this.#bound(ev, ticket)) return silent()
+    if (ticket && !isTicket(ticket, ev)) return silent()
+    if (ev?.isGroup === true) return this.#runTurn(ev, ticket)
+    const key = String(ev?.channelId || ev?.channel || 'local')
+    const prior = this.pending.get(key) || Promise.resolve()
+    const input = ticket ? ev : { ...ev }
+    const run = prior.then(() => this.#runTurn(input, ticket))
+    const tail = run.catch(() => {})
+    this.pending.set(key, tail)
+    try { return await run }
+    finally { if (this.pending.get(key) === tail) this.pending.delete(key) }
+  }
+
+  async #runTurn(ev, ticket) {
     const t0 = Date.now()
+    const valid = () => !ticket || this.#bound(ev, ticket)
     const text = String(ev?.text ?? '').trim()
     const channelId = String(ev?.channelId || `${ev?.channel || 'local'}:default`)
     const channel = String(ev?.channel || 'local')
     const userId = String(ev?.userId || this.cfg.persona?.ownerId || 'user:owner')
     const who = String(ev?.who || userId)
     const isGroup = ev?.isGroup === true
+    if (!text && !ticket?.bare) return silent('error')
+    if (!valid() || !await this.running() || !valid()) return silent()
+    if (ticket?.bare) return { ok: true, reply: '嗯？', mode: 'local', context: {}, latencyMs: Date.now() - t0 }
 
-    if (!text) {
-      return { ok: false, reply: '', mode: 'error', context: {}, latencyMs: Date.now() - t0 }
-    }
-
-    // 1. Archive inbound message first and mirror to core-memoryd raw_messages.
-    await this.archive.append({ channelId, channel, userId, who, isSelf: false, content: text, at: ev.at || Date.now() })
-
-    // 2. Check STOP kill-switch before spending any recall/LLM effort.
-    const stopRes = await fetchJson(`${this.guardUrl}/v1/brain/stop`).catch(() => ({ ok: false }))
-    if (stopRes.ok && stopRes.body?.stopped) {
-      return {
-        ok: true,
-        reply: 'Emergency stop is active (STOP file present).',
-        mode: 'stopped',
-        context: { stopped: true },
-        latencyMs: Date.now() - t0,
-      }
-    }
-
-    // 3. Assemble isolated memory/core/state/mind/P2 context.
-    const ctx = await this.assembleContext({ ...ev, channelId, channel, userId, isGroup, text })
-
-    // 4. Build short conversation window from local archive.
-    const recent = this.archive.recent(channelId, 12)
+    const recent = (isGroup || ticket) ? [] : this.archive.recent(channelId, 11)
+    const ctx = await this.assembleContext(ticket ? ev : { ...ev, channelId, channel, userId, isGroup, text }, ticket)
+    if (!valid() || !await this.running() || !valid()) return silent()
     const messages = [
       { role: 'system', content: ctx.systemPrompt },
       ...recent.map((r) => ({ role: r.is_self ? 'assistant' : 'user', content: r.content })),
+      { role: 'user', content: text },
     ]
 
-    // 5. Route completion through guard-proxy (enforces STOP phrases, budget cap, usage accounting).
+    // Route completion through guard-proxy (enforces STOP phrases, budget cap, usage accounting).
     const llmRes = await fetchJson(`${this.guardUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ model: this.cfg.llm?.model || undefined, messages, stream: false }),
     }, Number(this.cfg.llm?.timeoutMs || 60_000)).catch((err) => ({ ok: false, status: 0, body: { error: { message: String(err?.message || err) } } }))
 
+    if (!valid() || llmRes.body?.guard?.stopped || !await this.running() || !valid()) return silent()
+    if (ticket) {
+      const choice = llmRes.body?.choices?.[0]
+      const msg = choice?.message
+      if (!llmRes.ok || choice?.finish_reason !== 'stop' || msg?.role !== 'assistant' ||
+          typeof msg.content !== 'string' || !msg.content.trim() || msg.tool_calls || msg.function_call ||
+          llmRes.body.guard?.mode === 'degraded') return silent('error')
+    }
     let reply = ''
     let mode = 'llm'
     if (llmRes.ok && llmRes.body?.choices?.[0]?.message?.content) {
       reply = String(llmRes.body.choices[0].message.content)
-      if (llmRes.body?.guard?.stopped) mode = 'stopped'
-      else if (llmRes.body?.guard?.mode === 'degraded') mode = 'degraded'
+      if (llmRes.body?.guard?.mode === 'degraded') mode = 'degraded'
     } else if (llmRes.status === 503 && llmRes.body?.error?.type === 'upstream_unconfigured') {
       mode = 'offline_preview'
       reply = [
@@ -172,8 +213,9 @@ export class SoulOrchestrator {
       reply = `Guard proxy error (${llmRes.status}): ${llmRes.body?.error?.message || 'upstream unreachable'}`
     }
 
-    // 6. Archive assistant reply (unless STOP blocked the turn).
-    if (mode !== 'stopped' && mode !== 'error' && reply) {
+    // The existing host retains the only QQ writer during migration.
+    if (!ticket && !isGroup && mode === 'llm' && reply) {
+      await this.archive.append({ channelId, channel, userId, who, isSelf: false, content: text, at: ev.at || t0 })
       await this.archive.append({
         channelId,
         channel,
@@ -196,6 +238,6 @@ export class SoulOrchestrator {
   }
 
   close() {
-    if (this.ownsArchive) this.archive.close()
+    if (this.ownsArchive) this._archive?.close()
   }
 }

@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { timingSafeEqual } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { ensureDataDirs, loadConfig, readApiKey } from '../../shared/config.mjs'
+import { createInbox, safePublicText, validReceipt } from '../core-protocol/ingress.mjs'
 import { SoulOrchestrator } from '../core-protocol/index.mjs'
 
 function sendJson(res, code, obj) {
@@ -15,8 +16,13 @@ function sendJson(res, code, obj) {
 
 async function readBody(req) {
   const chunks = []
-  for await (const c of req) chunks.push(c)
-  if (!chunks.length) return {}
+  let bytes = 0
+  for await (const c of req) {
+    bytes += c.length
+    if (bytes > 65536) { chunks.length = 0; continue }
+    chunks.push(c)
+  }
+  if (bytes > 65536 || !chunks.length) return {}
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
@@ -28,38 +34,36 @@ function safeTokenMatch(got, expected) {
   return timingSafeEqual(a, b)
 }
 
-function extractPlainText(msg) {
-  if (typeof msg === 'string') return msg.replace(/\[CQ:[^\]]*\]/g, '').trim()
-  if (Array.isArray(msg)) {
-    return msg
-      .filter((seg) => seg?.type === 'text')
-      .map((seg) => String(seg?.data?.text ?? ''))
-      .join('')
-      .trim()
-  }
-  return ''
-}
-
 export function createOneBotAdapterServer(cfg = null, opts = {}) {
   const appCfg = cfg ?? loadConfig()
   ensureDataDirs(appCfg)
   const orchestrator = opts.orchestrator ?? new SoulOrchestrator(appCfg, opts)
   const tokenEnv = appCfg.channels?.onebot?.tokenEnv || 'ONEBOT_ADAPTER_TOKEN'
   const sendUrlEnv = appCfg.channels?.onebot?.sendUrlEnv || 'ONEBOT_SEND_URL'
-  const allowedPrivate = new Set((appCfg.channels?.onebot?.allowedPrivateUsers || []).map(String))
-  const allowedGroups = new Set((appCfg.channels?.onebot?.allowedGroups || []).map(String))
-  const seenIds = new Set()
+  const count = entries => Array.isArray(entries) ? new Set(entries.map(String)).size : 0
+  const receive = createInbox()
+  // Sequence generation, gating and receipt together, never queue recall notices.
+  const tails = new Map()
+  async function ordered(key, task) {
+    const run = (tails.get(key) || Promise.resolve()).then(task)
+    const tail = run.catch(() => {})
+    tails.set(key, tail)
+    try { return await run }
+    finally { if (tails.get(key) === tail) tails.delete(key) }
+  }
 
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url || '/', `http://127.0.0.1:${appCfg.ports.onebot}`)
+    let url
+    try { url = new URL(req.url || '/', 'http://127.0.0.1') }
+    catch { return sendJson(res, 400, { ok: false }) }
     if (req.method === 'GET' && url.pathname === '/health') {
       return sendJson(res, 200, {
         ok: true,
         name: 'agent-soul-onebot-adapter',
         pid: process.pid,
         tokenConfigured: Boolean(opts.token ?? readApiKey(tokenEnv)),
-        allowedPrivateCount: allowedPrivate.size,
-        allowedGroupCount: allowedGroups.size,
+        allowedPrivateCount: count(appCfg.channels?.onebot?.allowedPrivateUsers),
+        allowedGroupCount: count(appCfg.channels?.onebot?.allowedGroups),
       })
     }
 
@@ -72,56 +76,34 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
       }
 
       const ev = await readBody(req).catch(() => null)
-      if (!ev || ev.post_type !== 'message') return sendJson(res, 200, { ok: true, skipped: 'non_message' })
-      if (String(ev.self_id || '') && String(ev.user_id || '') === String(ev.self_id || '')) {
-        return sendJson(res, 200, { ok: true, skipped: 'self_message' })
+      const skip = skipped => sendJson(res, 200, { ok: true, skipped, delivered: false })
+      try {
+        const turn = receive(ev, () => appCfg.channels?.onebot)
+        if (turn.skipped) return skip(turn.skipped)
+        const url = (opts.sendUrl ?? readApiKey(sendUrlEnv) ?? '').replace(/\/+$/, '')
+        if (appCfg.channels.onebot.deliveryEnabled !== true || !url) return skip('preview_only')
+        return await ordered(turn.event.channelId, async () => {
+          if (!turn.valid() || res.destroyed) return skip('expired')
+          const out = await orchestrator.handle(turn.event, turn)
+          if (!turn.valid() || !out.ok || !['llm', 'local'].includes(out.mode) || typeof out.reply !== 'string' ||
+              !out.reply.trim() || /\[CQ:/i.test(out.reply)) return skip('suppressed')
+          const group = turn.event.isGroup
+          if (group && (!safePublicText(out.reply, 160) || /[@＠<>【】\[\]`]|(?:^|\s)主人|[a-z0-9-]+\.(?:com|cn|org|net)\b/iu.test(out.reply))) return skip('suppressed')
+          if (res.destroyed || !await orchestrator.permitDelivery(turn) || !turn.valid() || res.destroyed ||
+              appCfg.channels.onebot.deliveryEnabled !== true) return skip('gate_closed')
+          const endpoint = group ? '/send_group_msg' : '/send_private_msg'
+          const payload = { [group ? 'group_id' : 'user_id']: Number(turn.target), message: out.reply, auto_escape: true }
+          const response = await fetch(url + endpoint, {
+            method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload), signal: AbortSignal.timeout(5000),
+          }).catch(() => null)
+          const receipt = response?.ok ? await response.json().catch(() => null) : null
+          const delivered = receipt?.status === 'ok' && receipt.retcode === 0 && validReceipt(receipt.data?.message_id)
+          return sendJson(res, 200, { ok: true, mode: out.mode, delivered })
+        })
+      } catch {
+        return skip('unavailable')
       }
-      const mid = ev.message_id !== undefined ? String(ev.message_id) : ''
-      if (mid && seenIds.has(mid)) return sendJson(res, 200, { ok: true, skipped: 'duplicate' })
-      if (mid) {
-        seenIds.add(mid)
-        if (seenIds.size > 500) seenIds.delete(seenIds.values().next().value)
-      }
-
-      const isGroup = ev.message_type === 'group'
-      const uid = String(ev.user_id || '')
-      const gid = String(ev.group_id || '')
-      if (isGroup) {
-        if (allowedGroups.size > 0 && !allowedGroups.has(gid)) {
-          return sendJson(res, 200, { ok: true, skipped: 'group_not_allowed' })
-        }
-      } else if (allowedPrivate.size > 0 && !allowedPrivate.has(uid)) {
-        return sendJson(res, 200, { ok: true, skipped: 'user_not_allowed' })
-      }
-
-      const text = extractPlainText(ev.message ?? ev.raw_message)
-      if (!text) return sendJson(res, 200, { ok: true, skipped: 'empty_text' })
-
-      const out = await orchestrator.handle({
-        channel: 'onebot',
-        channelId: isGroup ? `onebot:group:${gid}` : `onebot:private:${uid}`,
-        userId: `onebot:${uid}`,
-        who: String(ev.sender?.card || ev.sender?.nickname || uid),
-        isGroup,
-        text,
-        at: ev.time ? Number(ev.time) * 1000 : Date.now(),
-      })
-
-      const sendUrl = (opts.sendUrl ?? readApiKey(sendUrlEnv)).replace(/\/+$/, '')
-      let delivered = false
-      if (sendUrl && out.ok && out.reply) {
-        const endpoint = isGroup ? '/send_group_msg' : '/send_private_msg'
-        const payload = isGroup ? { group_id: Number(gid) || gid, message: out.reply } : { user_id: Number(uid) || uid, message: out.reply }
-        const r = await fetch(`${sendUrl}${endpoint}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(5000),
-        }).catch(() => null)
-        delivered = Boolean(r?.ok)
-      }
-
-      return sendJson(res, 200, { ok: out.ok, mode: out.mode, delivered, reply: out.reply, context: out.context })
     }
 
     return sendJson(res, 404, { error: 'not_found' })
