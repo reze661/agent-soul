@@ -51,7 +51,9 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
     ownedStore = openOwnerStore({ path:appCfg.paths.memorydDb, format:'native', handoff:opts.handoff, selfId:client.selfId,
       ownerId:client.ownerId, character:appCfg.persona?.characterId || 'default', ownerRef:appCfg.persona?.ownerId || 'user:owner' })
   }
-  const expression = opts.orchestrator ? null : new OwnerExpression(appCfg,opts.voice)
+  const paused=opts.paused ?? new Set()
+  let groupEpoch=0, initiativeEpoch=0
+  const expression = opts.orchestrator ? null : new OwnerExpression(appCfg,opts.voice,Date.now,paused)
   const orchestrator = opts.orchestrator ?? new SoulOrchestrator(appCfg, { ...opts, expression, ownerStore:opts.ownerStore ?? ownedStore })
   if (requested && (opts.orchestrator || opts.ownerStore)) throw Error('external owner components require host-managed handoff')
   const reflection = requested ? startReflection(orchestrator) : null
@@ -74,7 +76,12 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
     if (!opts.orchestrator) initiative=startInitiative(orchestrator,{url:getSendUrl,
       automatic:opts.initiativeAutomatic!==false,now:opts.initiativeClock??Date.now,reflection})
   } catch(error) { dispose(); throw error }
-  const available=()=>!disposed && ownedStore?.authorized?.()!==false && (!reflection || reflection.active())
+  function invalidateModule(name) {
+    if (name==='group')groupEpoch++
+    if (name==='initiative') {initiativeEpoch++;initiative?.cancel()}
+    if (name==='stickers' || name==='voice')expression?.invalidateMedia(name)
+  }
+  const connected=()=>!disposed && ownedStore?.authorized?.()!==false && (!reflection || reflection.active())
   const count = entries => Array.isArray(entries) ? new Set(entries.map(String)).size : 0
   const receive = createInbox({onRecall:key=>{initiative?.recall(key); orchestrator.ownerContext?.recall(key); reflection?.recall(key); expression?.recall(key)}})
   // Sequence generation, gating and receipt together, never queue recall notices.
@@ -125,6 +132,9 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
               Number.isSafeInteger(ev.time) && Math.abs(Date.now()-ev.time*1000)<90000) initiative.cancel()
           return skip(turn.skipped)
         }
+        const groupAt=groupEpoch, followAt=initiativeEpoch, followEnabled=!paused.has('initiative')
+        const available=()=>connected() && (!turn.event.isGroup || (!paused.has('group') && groupAt===groupEpoch))
+        if (turn.event.isGroup && paused.has('group'))return skip('group_paused')
         if (!turn.event.isGroup) initiative?.incoming(turn)
         if (turn.correctionRef && !expression?.acceptsReference(turn)) return skip('not_direct')
         const url = getSendUrl()
@@ -163,7 +173,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
               const saved=expression?.confirmed(turn,result,receipt.data.message_id)
               if (saved===false) return sendJson(res,200,{ok:true,mode:out.mode,delivered,correctionSaved:false})
               if (out.mode!=='local') {
-                try { initiative?.confirmed(turn) } catch { initiative?.stop() }
+                try { if (followEnabled && followAt===initiativeEpoch && !paused.has('initiative'))initiative?.confirmed(turn) } catch { initiative?.stop() }
                 reflection?.schedule()
               }
             } else expression?.failed(turn)
@@ -179,7 +189,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   })
 
   server.once('close', dispose)
-  return { server, orchestrator, cfg: appCfg, reflection, initiative, dispose }
+  return { server, orchestrator, cfg: appCfg, reflection, initiative, dispose, invalidateModule }
 }
 
 const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href

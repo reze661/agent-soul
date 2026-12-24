@@ -1,0 +1,27 @@
+// Package the identical client for file:// preview. This page has no network access.
+import {readFileSync,writeFileSync} from 'node:fs'
+import {fileURLToPath} from 'node:url'
+const client=readFileSync(fileURLToPath(new URL('../packages/dsh-plugin/client.js',import.meta.url)),'utf8')
+if(!process.argv[2] || /<\/script/i.test(client))throw Error('preview target required')
+const html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Agent Soul · 模块管理演示</title><style>body{margin:0;background:#f6f8f6}#preview{min-height:100vh}@media(prefers-color-scheme:dark){body{background:#10201e}}</style></head>
+<body><main id="preview"></main><script>
+let panel
+window.__ModuleLoader__={load(def){panel=def.factory(()=>({}))}}
+${client}
+const sample={version:147,phase:'running',issue:'',control:true,delivery:true,paused:[],revision:'demo',voiceRequested:true,
+modules:{listener:true,guard:true,ownerMemory:true,reflection:true,persona:true,expression:true,stickers:true,voice:false,initiative:'deliver',group:true}}
+let current=structuredClone(sample)
+panel.mount(document.querySelector('#preview'),{
+  read(reset){if(reset)current=structuredClone(sample);return structuredClone(current)},
+  write({module,paused}){
+    if(!['initiative','group','stickers'].includes(module))throw Error()
+    const next=new Set(current.paused)
+    if(paused)next.add(module);else next.delete(module)
+    current.paused=[...next]
+    return structuredClone(current)
+  }
+})
+</script></body></html>`
+writeFileSync(process.argv[2],html,{flag:'wx'})

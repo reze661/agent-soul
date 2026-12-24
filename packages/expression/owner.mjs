@@ -46,7 +46,12 @@ export class OwnerExpression {
   #blockImage=0
   #anchor=null
   #lastTime=0
-  constructor(cfg,voice=null,now=Date.now) {
+  invalidateMedia(module) {
+    if (module==='voice')this.#blockVoice=++this.#sequence
+    if (module==='stickers')this.#blockImage=++this.#sequence
+  }
+  constructor(cfg,voice=null,now=Date.now,paused=new Set()) {
+    this.paused=paused
     this.config=cfg
     this.voice=voice
     this.now=now
@@ -83,6 +88,7 @@ export class OwnerExpression {
     if (pref.blockImage || sensitive(q) || caution.test(q)) this.#blockImage=seq
   }
   #allowed(t,kind) {
+    if (this.paused.has(kind==='voice'?'voice':'stickers'))return false
     const seq=this.#seen.get(t)
     return this.#bound(t) && this.#scope===privateConfig(this.c) && this.now()>=this.#lastTime &&
       (kind==='voice'?seq>=this.#blockVoice && this.now()>=this.#hush:seq>=this.#blockImage)
@@ -122,6 +128,10 @@ export class OwnerExpression {
     const fix=correction(q)
     const addressed=fix && (t.correctionRef || /这张|上一张|那张|刚才.{0,6}图|刚刚.{0,6}图|这个表情|那个表情/.test(q)) && !reported.test(q)
     let pack
+    if (this.paused.has('stickers') && (pref.asking || pref.wants) && !addressed) {
+      plan.hint='表情发送暂时关闭了，用文字回应，不要说已经发图。'
+      return plan
+    }
     if (conf.packDir && (addressed || !pref.blockImage)) {
       try {pack=readPack(this.c)} catch { /* text only */ }
     }

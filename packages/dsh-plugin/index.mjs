@@ -1,4 +1,35 @@
+import { timingSafeEqual } from 'node:crypto'
 import { createRuntime } from './runtime.mjs'
+
+// Panel control is opt-in, loopback only, and bounded by the existing configuration.
+function sameHost(req) {
+  const h=req.headers
+  if (!h || !['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket?.remoteAddress) ||
+      !/^application\/json(?:;\s*charset=utf-8)?$/i.test(h['content-type']) ||
+      h['x-agent-soul']!=='panel' || (h['sec-fetch-site'] && h['sec-fetch-site']!=='same-origin'))return false
+  try {
+    const u=new URL(h.origin)
+    return ['http:','https:'].includes(u.protocol) && ['127.0.0.1','localhost','[::1]'].includes(u.hostname) &&
+      u.origin===h.origin && u.host===h.host
+  } catch {return false}
+}
+async function update(req,runtime,secret) {
+  if (!runtime.status().control || !sameHost(req) || !secret)return 403
+  let length=0
+  const chunks=[]
+  try {
+    for await(const chunk of req) {
+      length+=Buffer.byteLength(chunk)
+      if (length>1024)return 413
+      chunks.push(Buffer.from(chunk))
+    }
+    const v=JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (!v || typeof v.key!=='string' || Object.keys(v).sort().join(',')!=='key,module,paused,revision')return 400
+    const a=Buffer.from(v.key),b=Buffer.from(secret)
+    if (a.length!==b.length || !timingSafeEqual(a,b))return 403
+    return runtime.change(v) ? 200 : 409
+  } catch {return 400}
+}
 
 export const name='dsh-agent-soul'
 export const inject=['webServer']
@@ -10,6 +41,7 @@ export async function apply(ctx,options={}) {
   // Never auto-activate from the standalone CLI config or an existing preset.
   const configPath=options.configPath ?? process.env.AGENT_SOUL_DSH_CONFIG ?? ''
   const runtime=createRuntime({configPath,voice:options.voiceService ?? null})
+  const secret=process.env.AGENT_SOUL_PANEL_KEY
   let disposed=false
   const entry={ready:null}
   mounted.set(ctx,entry)
@@ -22,6 +54,12 @@ export async function apply(ctx,options={}) {
     ctx.webServer.register({kind:'prefix',path:'/api/agent-soul-runtime',handler:async(req,res)=>{
       res.setHeader('cache-control','no-store')
       res.setHeader('content-type','application/json; charset=utf-8')
+      if (!disposed && req.method==='POST' && req.url==='/api/agent-soul-runtime/pause') {
+        const code=await update(req,runtime,secret)
+        res.writeHead(code)
+        res.end(code===200?JSON.stringify(runtime.status()):'{"ok":false}')
+        return
+      }
       if (disposed || req.method!=='GET' || req.url?.split('?')[0]!=='/api/agent-soul-runtime/status') {
         res.writeHead(404);res.end('{"ok":false}');return
       }

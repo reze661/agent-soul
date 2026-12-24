@@ -44,8 +44,12 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
     const stale=invalid || (ready && !!active.adapter.reflection && !writing)
     let speech=false
     try {speech=ready && c.expression.enabled===true && c.expression.voice!=='never' &&
-      voice?.readyFor?.('tts')===true && typeof voice.synthesize==='function' && voice.getConfig?.()?.speak!=='never'}catch{}
-    return {version:146,phase:stopped?'stopped':stale?'blocked':phase,
+      voice?.readyFor?.('tts')===true && typeof voice.synthesize==='function' && voice.getConfig?.()?.speak!=='never' && (voice.quotaLeft?.('tts')??1)>0}catch{}
+    return {version:147,
+      control:ready && !stale && !stopped && active.canManage,
+      revision:ready?active.revision:'',
+      paused:ready?[...active.paused]:[],
+      voiceRequested:ready && c.expression.enabled===true && c.expression.voice!=='never',phase:stopped?'stopped':stale?'blocked':phase,
       issue:invalid?'store_inactive':stale?'writer_lost':issue,delivery:ready && !stopped && !stale && c.deliveryEnabled,
       modules:{listener:ready && active.adapter.server.listening,
         guard:ready && active.guard.listening,ownerMemory:ready && !invalid && !!active.adapter.orchestrator.ownerContext.store,
@@ -74,7 +78,9 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
     try {
       const {cfg,token,key,sendUrl,handoff}=readRuntime(configPath,env)
       const controller=new AbortController(),prefix='/'+randomBytes(32).toString('hex')
-      r={cfg,controller,lock:lock(cfg.paths.dataDir)}
+      const secret=env.AGENT_SOUL_PANEL_KEY
+      const canManage=typeof secret==='string' && /^[!-~]{32,128}$/.test(secret) && ![token,key].includes(secret)
+      r={cfg,controller,canManage,paused:new Set(),revision:randomBytes(16).toString('hex'),lock:lock(cfg.paths.dataDir)}
       const check=()=>{if(generation!==epoch)throw new ConfigError('cancelled')}
       check()
       r.guard=createGuardProxyServer(cfg,{prefix,key,signal:controller.signal}).server
@@ -91,7 +97,7 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
         }
         return true
       }
-      r.adapter=createOneBotAdapterServer(cfg,{token,sendUrl,guardUrl,voice,emergencyStop,handoff})
+      r.adapter=createOneBotAdapterServer(cfg,{token,sendUrl,guardUrl,voice,emergencyStop,handoff,paused:r.paused})
       await listen(r.adapter.server,cfg.ports.onebot)
       check()
       active=r
@@ -124,5 +130,16 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
     }).finally(()=>{stopping=null})
     return stopping
   }
-  return Object.freeze({start,stop,status})
+  function change({revision,module,paused}={}) {
+    const info=status()
+    if (!info.control || info.revision!==revision || typeof paused!=='boolean' ||
+        !['group','initiative','voice','stickers'].includes(module) ||
+        (!active.paused.has(module) && (!info.modules[module] || info.modules[module]==='off')))return false
+    if (paused)active.paused.add(module)
+    else active.paused.delete(module)
+    active.adapter.invalidateModule(module)
+    active.revision=randomBytes(16).toString('hex')
+    return true
+  }
+  return Object.freeze({start,stop,status,change})
 }

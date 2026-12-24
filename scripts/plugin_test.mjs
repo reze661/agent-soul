@@ -70,6 +70,18 @@ try {
   assert.equal(slot.m.id,'agent-soul-runtime')
   assert.equal(typeof slot.view,'function')
   console.log('PASS unpacked allowlisted DSH artifact, SHA-256, backend, web client and settings slot',built.files)
+  const slots=[],disposers=[]
+  let closedPage=false
+  ui.factory(()=>({createElement(){}})).apply({
+    get:()=>({panelInfo:{getSnapshot:()=>({activePanelId:meta.name})},selectPanel:v=>{closedPage=v===null}}),
+    effect:fn=>fn(),slots:{register:m=>{slots.push(m.name);return ()=>{}},inject:(key,fn)=>{
+      const result=fn()
+      if(result?.next)disposers.push(...result)
+      return ()=>{}
+    }}})
+  assert.deepEqual(slots,['settings.section','main','sidebar.panellist'])
+  for(const fn of disposers.reverse())fn()
+  assert(closedPage)
   const fake=createServer(async(req,res)=>{
     const body=[]
     for await(const chunk of req)body.push(chunk)
@@ -156,6 +168,8 @@ try {
   assert.deepEqual(first,second)
   assert.equal(first.phase,'running')
   for(const k of ['listener','guard','ownerMemory','reflection','persona','expression','stickers','group'])assert(first.modules[k],k)
+  assert.equal(first.control,false)
+  assert.equal(rt.change({revision:first.revision,module:'group',paused:true}),false)
   assert.equal(first.modules.voice,false)
   assert.equal(first.modules.initiative,'shadow')
   assert(!JSON.stringify(first).includes(root))
@@ -264,9 +278,21 @@ try {
   assert.equal(sends.length,count)
   assert.equal(query('SELECT token FROM owner_writer').token,null)
   console.log('PASS emergency STOP, preview, restart, release of owner lease and unload during pending model call')
+  const voiceProbe=spin(location,{env:{...env,AGENT_SOUL_PANEL_KEY:'SYNTHETIC-VOICE-CONTROL-KEY-LOCAL-147'},voice:{
+    readyFor:()=>true,getConfig:()=>({speak:'requested'}),synthesize(){throw Error('paused voice service called')},
+  }})
+  const vs=await voiceProbe.start()
+  assert(vs.modules.voice && vs.control)
+  assert(voiceProbe.change({revision:vs.revision,module:'voice',paused:true}))
+  assert((await send('想听你的声音','[语音]知道啦')).delivered)
+  assert.equal(sends.at(-1).message,'知道啦')
+  assert(!prompts.at(-1)[0].content.includes('用[语音]开头'))
+  await voiceProbe.stop()
   const routes=[],cleanups=[]
   const ctx={webServer:{register:r=>routes.push(r)},effect:f=>cleanups.push(f())}
-  const previous={}
+  const panelKey='SYNTHETIC-ONLY-PANEL-CONTROL-KEY-ALPHA'
+  const previous={AGENT_SOUL_PANEL_KEY:process.env.AGENT_SOUL_PANEL_KEY}
+  process.env.AGENT_SOUL_PANEL_KEY=panelKey
   for(const [k,v] of Object.entries(env))if(k.startsWith('TEST_')){previous[k]=process.env[k];process.env[k]=v}
   try {
     await Promise.all([plugin.apply(ctx,{configPath:location}),plugin.apply(ctx,{configPath:location})])
@@ -284,6 +310,54 @@ try {
     for(const s of [token,key,location,'SYNTHETIC PRIVATE CARD','蓝色风筝',upstream,'ownerId','sessionId']) assert(!JSON.stringify(info).includes(s))
     assert((await send('你还记得蓝色风筝吗','记得呀')).delivered)
     assert(prompts.at(-1)[0].content.includes('蓝色风筝'))
+    const origin='http://127.0.0.1:8999'
+    const toggle=async(module,paused,opts={})=>{
+      const revision=opts.revision??(await api('GET','/status')).body.revision
+      const req={method:'POST',url:route.path+'/pause',socket:{remoteAddress:opts.remote??'127.0.0.1'},
+        headers:{'content-type':'application/json','x-agent-soul':'panel',host:'127.0.0.1:8999',origin:opts.origin??origin},
+        async *[Symbol.asyncIterator](){yield Buffer.from(JSON.stringify({revision,module,paused,key:opts.key??panelKey,...opts.extra}))}}
+      let status,body
+      await route.handler(req,{setHeader(){},writeHead:s=>{status=s},end:s=>{body=JSON.parse(s)}})
+      assert(!JSON.stringify(body).includes(panelKey))
+      return {status,body}
+    }
+    assert.deepEqual(info.body.paused,[])
+    assert.equal(info.body.control,true)
+    assert(!JSON.stringify(info).includes(panelKey))
+    assert.equal((await toggle('group',true,{key:'wrong'})).status,403)
+    assert.equal((await toggle('group',true,{origin:'https://example.invalid'})).status,403)
+    assert.equal((await toggle('group',true,{remote:'192.0.2.1'})).status,403)
+    assert.equal((await toggle('group',true,{extra:{ownerId:'11'}})).status,400)
+    assert.equal((await toggle('guard',true)).status,409)
+    assert.equal((await toggle('voice',false)).status,409)
+    assert.equal((await toggle('initiative',true)).status,200)
+    assert.equal((await toggle('initiative',false,{revision:info.body.revision})).status,409)
+    assert.deepEqual((await api('GET','/status')).body.paused,['initiative'])
+    assert.equal((await toggle('initiative',false)).status,200)
+    assert.equal((await api('GET','/status')).body.modules.initiative,'shadow')
+    const beforeGroup=sends.length
+    let changed=false
+    onDraft=async()=>{
+      onDraft=null
+      assert.equal((await toggle('group',true)).status,200)
+      assert.equal((await toggle('group',false)).status,200)
+      changed=true
+    }
+    assert(!(await send('你在吗','在呀',true)).delivered)
+    assert(changed)
+    assert.equal(sends.length,beforeGroup)
+    assert.equal((await toggle('group',true)).status,200)
+    const beforePause=prompts.length
+    assert.equal((await send('你在吗','在呀',true)).skipped,'group_paused')
+    assert.equal(prompts.length,beforePause)
+    assert((await send('聊点别的','嗯嗯')).delivered)
+    assert.equal((await toggle('group',false)).status,200)
+    assert((await send('你好呀','你好',true)).delivered)
+    assert.equal((await toggle('stickers',true)).status,200)
+    assert((await send('发张假笑表情包','先文字聊吧[贴图]')).delivered)
+    assert.equal(typeof sends.at(-1).message,'string')
+    assert.equal((await toggle('stickers',false)).status,200)
+    console.log('PASS authenticated local controls, stale view, no widening, in-flight group cancellation, private continuity and paused images')
     const lost=new DatabaseSync(raw.paths.memorydDb)
     try {lost.exec('UPDATE owner_writer SET token=NULL,until_ms=0')}finally{lost.close()}
     const num=sends.length
@@ -293,7 +367,7 @@ try {
     await cleanups[0]()
     assert.equal((await api('GET','/status')).status,404)
     assert.equal(query('SELECT token FROM owner_writer').token,null)
-    console.log('PASS DSH apply, settings read-only status, no private payload, memory survives reload and effect cleanup')
+    console.log('PASS DSH apply, settings status, no private payload, memory survives reload and effect cleanup')
   } finally {
     for(const fn of cleanups)await fn()
     for(const [k,v] of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v
