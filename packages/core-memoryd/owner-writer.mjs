@@ -39,18 +39,31 @@ export function writerIdentity(cfg) {
   return {selfId:c.selfId,ownerId:c.ownerId,ownerRef:cfg.persona?.ownerId || 'user:owner',character:cfg.persona?.characterId || 'default'}
 }
 
+export function initializeOwnerDb(db) {
+  ensureMemorydSchema(db)
+  db.exec(schema)
+}
+
+export function ownerLocation(cfg) {
+  const identity=writerIdentity(cfg)
+  if(!isAbsolute(cfg.paths.dataDir))throw Error('absolute data directory required')
+  const binding=digest(JSON.stringify(identity))
+  return {identity,binding,path:join(cfg.paths.dataDir,'owner-'+binding+'.sqlite')}
+}
+
 export function openWriter(cfg, now=Date.now) {
   if(cfg.channels?.onebot?.ownerWriter!=='agent-soul' || cfg.channels.onebot.legacyWriterStopped!==true ||
      !isAbsolute(cfg.paths.dataDir))throw Error('handoff required')
-  const ident=writerIdentity(cfg)
-  const binding=digest(JSON.stringify(ident)), token=randomUUID()
+  const {identity:ident,binding,path}=ownerLocation(cfg)
+  const token=randomUUID()
   const channel=['onebot',ident.selfId,'private',ident.ownerId].join(':')
-  const path=join(cfg.paths.dataDir,'owner-'+binding+'.sqlite')
   if(existsSync(path) && !lstatSync(path).isFile())throw Error('invalid store file')
+  if(cfg.channels.onebot.handoffId && !existsSync(path))throw Error('missing handoff database')
   const db=new DatabaseSync(path,{allowExtension:false})
   let closed=false, reader
   const state=()=>db.prepare('SELECT * FROM owner_writer WHERE slot=1').get()
-  const owns=()=>!closed && state().token===token && state().until_ms>now()
+  const handoffId=cfg.channels.onebot.handoffId
+  const owns=()=>!closed && cfg.channels.onebot.handoffId===handoffId && state().token===token && state().until_ms>now()
   const check=()=>{if(!owns() || cfg.channels?.onebot?.ownerWriter!=='agent-soul' || cfg.channels.onebot.legacyWriterStopped!==true || digest(JSON.stringify(writerIdentity(cfg)))!==binding) throw Error('stale writer')}
   const keyFor=k=>digest(binding+'\0'+k)
   function inScope(k) {
@@ -67,10 +80,14 @@ export function openWriter(cfg, now=Date.now) {
     const tables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all()
     if(tables.length && !tables.some(r=>r.name==='owner_writer')) throw Error('not a dedicated owner store')
     if(!tables.length) {
-      ensureMemorydSchema(db)
-      db.exec(schema)
+      initializeOwnerDb(db)
     }
     atomic(db,()=>{
+      if(tables.some(r=>r.name==='owner_handoff')) {
+        const control=db.prepare('SELECT * FROM owner_handoff WHERE slot=1').get()
+        if(control?.state!=='active' || control.binding!==binding || cfg.channels.onebot.handoffId!==control.id)
+          throw Error('owner handoff not active')
+      } else if(cfg.channels.onebot.handoffId) throw Error('missing handoff database')
       db.prepare('INSERT OR IGNORE INTO owner_writer(slot,binding) VALUES(1,?)').run(binding)
       const s=state()
       if(s.binding!==binding || (s.token && s.until_ms>now())) throw Error('writer unavailable')
@@ -88,6 +105,7 @@ export function openWriter(cfg, now=Date.now) {
     for(const {kind,item} of db.prepare('SELECT kind,item FROM owner_artifact WHERE batch=? AND (source=? OR source IS NULL)').all(batch,source)){
       if(kind==='fact') {
         db.prepare("UPDATE memories SET status='retired',content='',keywords='',t_to=?,updated_at=?,invalid_reason='revoked' WHERE id=?").run(t,t,item)
+        db.prepare("INSERT OR IGNORE INTO memory_tombstones(legacy_id,memory_id,created_at,reason) SELECT legacy_id,id,?,'revoked' FROM memories WHERE id=? AND legacy_id IS NOT NULL").run(t,item)
         db.prepare('DELETE FROM memory_evidence WHERE memory_id=?').run(item)
         db.prepare('DELETE FROM memory_vectors WHERE memory_id=?').run(item)
         db.prepare("INSERT INTO memory_events(ts,memory_id,action,reason) VALUES(?,?,'forget','revoked')").run(t,item)

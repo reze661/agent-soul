@@ -68,6 +68,7 @@
       "allowReflection": false,
       "ownerWriter": "disabled",
       "legacyWriterStopped": false,
+      "handoffId": "",
       "participantsInformed": false,
       "allowModelProcessing": false,
       "deliveryEnabled": false,
