@@ -3,6 +3,7 @@
 // incoming messages into InboundEvent and receives OutboundAction from SoulOrchestrator.
 import { loadConfig } from '../../shared/config.mjs'
 import { isTicket } from './ingress.mjs'
+import { OwnerContext } from './owner-context.mjs'
 import { ChatArchive } from '../archive/index.mjs'
 
 /**
@@ -39,10 +40,11 @@ function clip(s, n) {
 const silent = (mode = 'stopped') => ({ ok: false, reply: '', mode, context: {}, latencyMs: 0 })
 
 export class SoulOrchestrator {
-  constructor(cfg = null, { archive = null, memorydUrl = null, guardUrl = null } = {}) {
+  constructor(cfg = null, { archive = null, ownerStore = null, memorydUrl = null, guardUrl = null } = {}) {
     this.cfg = cfg ?? loadConfig()
     this.memorydUrl = String(memorydUrl || process.env.SOUL_MEMORYD_URL || `http://127.0.0.1:${this.cfg.ports.memoryd}`).replace(/\/+$/, '')
     this.guardUrl = String(guardUrl || process.env.SOUL_GUARD_URL || `http://127.0.0.1:${this.cfg.ports.guardProxy}`).replace(/\/+$/, '')
+    this.ownerContext = new OwnerContext(this.cfg, ownerStore)
     this._archive = archive
     this.pending = new Map()
     this.ownsArchive = archive === null
@@ -67,8 +69,9 @@ export class SoulOrchestrator {
         details: {},
       }
     }
+    if (ticket) return this.ownerContext.begin(ticket)
     const query = String(ev.text || '').trim()
-    const ownerId = (!ticket && ev.userId) || this.cfg.persona?.ownerId || 'user:owner'
+    const ownerId = ev.userId || this.cfg.persona?.ownerId || 'user:owner'
     const memBudget = Number(this.cfg.memory?.charBudget) || 520
     const mindBudget = Number(this.cfg.memory?.mindBudget) || 320
     const p2Budget = Number(this.cfg.p2?.maxChars) || 420
@@ -135,12 +138,13 @@ export class SoulOrchestrator {
   }
 
   async permitDelivery(turn) {
-    if (!this.#bound(turn.event, turn) || !await this.running() || !this.#bound(turn.event, turn)) return false
+    const valid = () => this.#bound(turn.event, turn) && (turn.event.isGroup || this.ownerContext.valid(turn))
+    if (!valid() || !await this.running() || !valid()) return false
     const gate = await fetchJson(this.guardUrl + '/v1/brain/outbound-gate', {
       method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ channel: 'onebot', target: turn.event.channelId }),
     }).catch(() => null)
-    return gate?.ok === true && gate.body?.allowed === true && this.#bound(turn.event, turn)
+    return gate?.ok === true && gate.body?.allowed === true && valid()
   }
 
   // Only one private turn at a time per conversation. Never look up the
@@ -161,7 +165,8 @@ export class SoulOrchestrator {
 
   async #runTurn(ev, ticket) {
     const t0 = Date.now()
-    const valid = () => !ticket || this.#bound(ev, ticket)
+    let prepared = false
+    const valid = () => !ticket || (this.#bound(ev, ticket) && (!prepared || ev.isGroup || this.ownerContext.valid(ticket)))
     const text = String(ev?.text ?? '').trim()
     const channelId = String(ev?.channelId || `${ev?.channel || 'local'}:default`)
     const channel = String(ev?.channel || 'local')
@@ -174,9 +179,11 @@ export class SoulOrchestrator {
 
     const recent = (isGroup || ticket) ? [] : this.archive.recent(channelId, 11)
     const ctx = await this.assembleContext(ticket ? ev : { ...ev, channelId, channel, userId, isGroup, text }, ticket)
+    prepared = true
     if (!valid() || !await this.running() || !valid()) return silent()
     const messages = [
       { role: 'system', content: ctx.systemPrompt },
+      ...(ctx.history || []),
       ...recent.map((r) => ({ role: r.is_self ? 'assistant' : 'user', content: r.content })),
       { role: 'user', content: text },
     ]
@@ -238,6 +245,7 @@ export class SoulOrchestrator {
   }
 
   close() {
+    this.ownerContext.reset()
     if (this.ownsArchive) this._archive?.close()
   }
 }

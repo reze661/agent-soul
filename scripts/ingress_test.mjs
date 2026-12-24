@@ -7,7 +7,7 @@ import { createInbox, admit } from '../packages/channels/core-protocol/ingress.m
 import { SoulOrchestrator } from '../packages/channels/core-protocol/index.mjs'
 import { createOneBotAdapterServer } from '../packages/channels/onebot-qq/server.mjs'
 const home = mkdtempSync(join(tmpdir(), 'soul-ingress-'))
-const conf = { enabled: true, selfId: '2', ownerId: '10', allowedPrivateUsers: ['10'], allowedGroups: ['10','11'],
+const conf = { enabled: true, sessionId:'case-one', allowReflection:true, selfId: '2', ownerId: '10', allowedPrivateUsers: ['10'], allowedGroups: ['10','11'],
   participantsInformed: true, allowModelProcessing: true, allowOwnerContext: true, backfill: false,
   paused: false, revision: 'a', deliveryEnabled: true }
 const cfg = { paths: { dataDir: home, logsDir: home, backupDir: home }, channels: { onebot: conf },
@@ -111,6 +111,11 @@ try {
   assert(JSON.stringify(prompts[1]).includes('PRIVATE-CANARY'))
   assert.equal(sends.at(-1).user_id,10)
   assert.equal(reads.length+writes.length,0)
+  const snapshot=app.ownerContext.reflection()
+  assert.deepEqual(snapshot.read().map(r=>r.text),['我的约定'])
+  assert(!calls.includes('/recall'))
+  assert.equal((await http({post_type:'notice',notice_type:'friend_recall',self_id:2,user_id:10,message_id:-9})).skipped,'recall')
+  assert(!snapshot.valid());assert.equal(app.ownerContext.reflection(),null)
   console.log('PASS STOP and guard failure, explicit owner, no group reads, no QQ writes, bare mention, separate message keys')
   await http(recall(7))
   assert(!(await http(event(7))).delivered)

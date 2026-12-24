@@ -64,7 +64,7 @@ export function admit(e, cfg, now = Date.now()) {
 
 // A recalled event may arrive before the original. Keep tombstones longer than
 // the whole accepted input window. On saturation, reject new work until expiry.
-export function createInbox({ now = Date.now, capacity = 2048 } = {}) {
+export function createInbox({ now = Date.now, capacity = 2048, onRecall = () => {} } = {}) {
   const seen = new Map()
   let blockedUntil = 0
   function reserve(k, t, recalled) {
@@ -84,14 +84,16 @@ export function createInbox({ now = Date.now, capacity = 2048 } = {}) {
   return function receive(e, readConfig) {
     const start = now(), cfg = readConfig(), recall = recallKey(e, cfg)
     const delivery = cfg?.deliveryEnabled
-    if (recall) { reserve(recall, start, true); return deny('recall') }
+    const pin = c => JSON.stringify([c?.sessionId,c?.readOwnerStore,c?.allowReflection])
+    const session = pin(cfg)
+    if (recall) { reserve(recall, start, true); onRecall(recall); return deny('recall') }
     const turn = admit(e, cfg, start)
     if (turn.skipped) return turn
     if (start < blockedUntil) return deny('capacity')
     const item = reserve(turn.key, start, false)
     if (!item) return deny('duplicate_or_capacity')
     const matches = config => {
-      if (delivery !== config?.deliveryEnabled) return false
+      if (delivery !== config?.deliveryEnabled || (!turn.event.isGroup && pin(config) !== session)) return false
       const current = admit(e, config, now())
       return current.key === turn.key && current.revision === turn.revision && current.event.userId === turn.event.userId && current.event.text === turn.event.text
     }
@@ -100,7 +102,7 @@ export function createInbox({ now = Date.now, capacity = 2048 } = {}) {
       if (item.revoked || t < start || t - start >= 35000 || seen.get(turn.key) !== item) return false
       return matches(readConfig())
     }
-    const ticket = Object.freeze({ ...turn, valid, matches })
+    const ticket = Object.freeze({ ...turn, valid, matches, wasRecalled: k => seen.get(k)?.revoked === true || blockedUntil > now() })
     issued.add(ticket)
     return ticket
   }

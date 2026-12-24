@@ -17,9 +17,9 @@
     "status": "node --no-warnings bin/agent-soul.mjs status",
     "mcp": "node --no-warnings bin/agent-soul.mjs mcp",
     "backup": "node --no-warnings bin/agent-soul.mjs backup",
-    "test": "node --no-warnings scripts/smoke_test.mjs && node --no-warnings scripts/ingress_test.mjs",
+    "test": "node --no-warnings scripts/smoke_test.mjs && node --no-warnings scripts/ingress_test.mjs && node --no-warnings scripts/owner_context_test.mjs",
     "privacy": "node --no-warnings scripts/privacy_check.mjs",
-    "check": "node --no-warnings scripts/privacy_check.mjs && node --no-warnings scripts/smoke_test.mjs && node --no-warnings scripts/ingress_test.mjs"
+    "check": "node --no-warnings scripts/privacy_check.mjs && node --no-warnings scripts/smoke_test.mjs && node --no-warnings scripts/ingress_test.mjs && node --no-warnings scripts/owner_context_test.mjs"
   },
   "keywords": [
     "ai-agent",
