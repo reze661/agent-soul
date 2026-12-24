@@ -47,7 +47,7 @@ function rank(rows, query, plans, now) {
   return ranked.slice(0, plans && !ask ? 1 : 3)
 }
 
-export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, format }) {
+export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, format, handoff=null }) {
   if (!isAbsolute(path) || !privateId(selfId) || !privateId(ownerId) || ownerId === selfId ||
       !character?.trim() || !ownerRef?.trim() || !['native','scoped-v2'].includes(format)) throw Error('invalid owner store')
   const native = format === 'native'
@@ -57,6 +57,19 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
   const db = new DatabaseSync(path, {readOnly:true, allowExtension:false})
   try {
     db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=80')
+    // Only the embedded, dedicated reader supplies this binding. A staged,
+    // rolled back or unrelated DB must never become a read-only shortcut.
+    const authorized = () => {
+      if (!handoff) return true
+      try {
+        const owner = db.prepare('SELECT binding FROM owner_writer WHERE slot=1').get()
+        if (!native || !handoff.binding || owner?.binding!==handoff.binding) return false
+        if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_handoff'").get()) return handoff.id===''
+        const row = db.prepare('SELECT binding,id,state FROM owner_handoff WHERE slot=1').get()
+        return !!handoff.id && row?.binding===handoff.binding && row.id===handoff.id && row.state==='active'
+      } catch { return false }
+    }
+    if (!authorized()) throw Error('owner handoff not active')
     const version = db.prepare('PRAGMA data_version')
     const stable = () => version.get().data_version
     const active = [
@@ -81,9 +94,10 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
       'ORDER BY at DESC,p.id LIMIT 80',
     ].join(' '))
     return Object.freeze({
+      authorized,
       // Autonomy requires an exact quoted span, an explicit time and an open, owner-scoped row.
       due(binding, now) {
-        if (!native || binding.selfId!==selfId || binding.ownerId!==ownerId || !Number.isSafeInteger(now))return []
+        if (!authorized() || !native || binding.selfId!==selfId || binding.ownerId!==ownerId || !Number.isSafeInteger(now))return []
         const params={ $owner:ownerRef, $source:source, $channel:channel, $character:character, $now:now }
         const evidence=db.prepare([
           'SELECT 1 FROM open_loops p JOIN raw_messages r ON r.id=p.source_message_id',
@@ -103,6 +117,7 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
           const revision = stable()
           db.exec('BEGIN')
           try {
+            if (!authorized()) throw Error('inactive handoff')
             const matches = rank(facts.all(params), query, false, now)
             const pending = rank(topics.all(params), query, true, now)
             const fingerprint = createHash('sha256').update(JSON.stringify([matches,pending])).digest('hex')

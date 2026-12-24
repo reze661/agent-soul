@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "dshRuntime": {
+    "enabled": false
+  },
+  "dataDir": "",
+  "ports": {
+    "onebot": 8800
+  },
+  "persona": {
+    "ownerId": "user:owner",
+    "characterId": "default"
+  },
+  "llm": {
+    "baseURL": "",
+    "model": "",
+    "apiKeyEnv": "LLM_API_KEY"
+  },
+  "channels": {
+    "onebot": {
+      "enabled": false,
+      "host": "127.0.0.1",
+      "selfId": "",
+      "ownerId": "",
+      "allowedPrivateUsers": [],
+      "allowOwnerContext": true,
+      "sessionId": "",
+      "revision": "1",
+      "tokenEnv": "ONEBOT_ADAPTER_TOKEN",
+      "sendUrlEnv": "ONEBOT_SEND_URL",
+      "deliveryEnabled": false,
+      "legacyWriterStopped": false,
+      "readOwnerStore": false,
+      "ownerWriter": "disabled",
+      "allowReflection": false,
+      "handoffId": "",
+      "ownerProfilePath": "",
+      "expression": {
+        "enabled": false,
+        "packDir": "",
+        "voice": "never"
+      },
+      "initiative": {
+        "mode": "off",
+        "plans": false,
+        "follow": true,
+        "discoveryDir": ""
+      },
+      "allowedGroups": [],
+      "participantsInformed": false,
+      "allowModelProcessing": false
+    }
+  }
+}

@@ -143,7 +143,7 @@ export class SoulOrchestrator {
     if (!valid() || !await this.running() || !valid()) return false
     const gate = await fetchJson(this.guardUrl + '/v1/brain/outbound-gate', {
       method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ channel: 'onebot', target: turn.event.channelId }),
+      body: JSON.stringify({ channel: 'onebot', target: turn.event.channelId, reply: true }),
     }).catch(() => null)
     return gate?.ok === true && gate.body?.allowed === true && valid()
   }

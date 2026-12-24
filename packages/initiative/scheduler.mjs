@@ -185,5 +185,5 @@ export function startInitiative(app,{url,now=Date.now,automatic=true,reflection=
     timer=setInterval(()=>void tick().catch(()=>stop()),30000)
     timer.unref()
   }
-  return {tick,incoming,confirmed,recall,stop,cancel}
+  return {tick,incoming,confirmed,recall,stop,cancel,active:enabled}
 }

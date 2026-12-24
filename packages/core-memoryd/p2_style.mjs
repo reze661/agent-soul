@@ -7,10 +7,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { loadConfig } from '../shared/config.mjs'
 
 const DEFAULT_CFG_PATH = ''
-const DEFAULT_DB_PATH = process.env.P2_CORPUS_DB || loadConfig().paths.corpusDb
 const DEFAULTS = {
   enabled: false,
-  dbPath: DEFAULT_DB_PATH,
   styleLimit: 2,
   memeLimit: 2,
   maxChars: 420,
@@ -158,7 +156,7 @@ export function buildP2Hint({
     return { ok: true, enabled: true, skipped: 'empty_query', text: '', chars: 0, budget, style: [], meme: [], sig: 'p2|empty', ms: 0, at: now }
   }
 
-  const dbPath = dbPathOverride ?? cfg.dbPath ?? DEFAULT_DB_PATH
+  const dbPath = dbPathOverride ?? cfg.dbPath ?? loadConfig().paths.corpusDb
   const idx = loadIndex(dbPath)
   if (!idx) {
     return { ok: true, enabled: true, skipped: 'corpus_missing', text: '', chars: 0, budget, style: [], meme: [], sig: 'p2|nodb', ms: Math.round(performance.now() - t0), at: now }

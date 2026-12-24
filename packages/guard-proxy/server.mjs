@@ -42,7 +42,7 @@ function makeBudgetCfgFile(cfg) {
   return f
 }
 
-export function createGuardProxyServer(cfg = null) {
+export function createGuardProxyServer(cfg = null, embedded = null) {
   const appCfg = cfg ?? loadConfig()
   ensureDataDirs(appCfg)
   const stopFile = appCfg.paths.stopFile
@@ -50,7 +50,8 @@ export function createGuardProxyServer(cfg = null) {
   const budgetCfgPath = makeBudgetCfgFile(appCfg)
   const logFile = appCfg.paths.guardLog
   const phrases = appCfg.guard?.stopPhrases ?? ['STOP', '急停', '紧急停止']
-  const overLimit = process.env.GUARD_PROXY_OVER_LIMIT || appCfg.guard?.overLimit || 'degrade'
+  const overLimit = embedded ? 'block' : process.env.GUARD_PROXY_OVER_LIMIT || appCfg.guard?.overLimit || 'degrade'
+  const timeout=ms=>embedded ? AbortSignal.any([embedded.signal,AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)
   const budgetOpts = { configPath: budgetCfgPath, statePath, stopFile }
   let served = 0
   let last = null
@@ -60,7 +61,14 @@ export function createGuardProxyServer(cfg = null) {
   }
 
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url || '/', `http://127.0.0.1:${appCfg.ports.guardProxy}`)
+    let url
+    try { url = new URL(req.url || '/', `http://127.0.0.1:${appCfg.ports.guardProxy}`) } catch {return sendJson(res,400,{ok:false})}
+    if (embedded) {
+      if (embedded.signal.aborted || !url.pathname.startsWith(embedded.prefix+'/') || req.headers.origin) return sendJson(res,404,{ok:false})
+      url.pathname=url.pathname.slice(embedded.prefix.length)
+      const request=req.method+' '+url.pathname
+      if (!['GET /v1/brain/stop','POST /v1/brain/outbound-gate','POST /v1/chat/completions'].includes(request)) return sendJson(res,404,{ok:false})
+    }
     if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end() }
 
     if (req.method === 'GET' && url.pathname === '/health') {
@@ -97,7 +105,7 @@ export function createGuardProxyServer(cfg = null) {
     if (req.method === 'POST' && url.pathname === '/v1/brain/test') {
       const upstreamBase = String(appCfg.llm?.baseURL || process.env.LLM_BASE_URL || '').replace(/\/+$/, '')
       const model = String(appCfg.llm?.model || process.env.LLM_MODEL || '')
-      const apiKey = readApiKey(appCfg.llm?.apiKeyEnv || 'LLM_API_KEY')
+      const apiKey = embedded ? embedded.key : readApiKey(appCfg.llm?.apiKeyEnv || 'LLM_API_KEY')
       if (!upstreamBase || !apiKey) {
         return sendJson(res, 200, { ok: false, configured: false, error: 'LLM_BASE_URL 或 LLM_API_KEY 未配置（当前为离线预览模式）' })
       }
@@ -131,7 +139,11 @@ export function createGuardProxyServer(cfg = null) {
     if (req.method === 'POST' && url.pathname === '/v1/brain/outbound-gate') {
       const body = await readBody(req).catch(() => ({}))
       const channelKey = `${String(body.channel || 'default')}:${String(body.target || 'default')}`
-      const out = allowOutbound(channelKey, Date.now(), budgetOpts)
+      // An authenticated inbound turn is already deduplicated. Only unsolicited
+      // messages consume the proactive cooldown. Both paths honor budget and STOP.
+      const out = embedded && body.reply===true
+        ? {allowed:!isStopped(stopFile) && !budgetStatus(Date.now(),budgetOpts).degraded}
+        : allowOutbound(channelKey, Date.now(), budgetOpts)
       return sendJson(res, 200, out)
     }
 
@@ -179,7 +191,7 @@ export function createGuardProxyServer(cfg = null) {
       }
 
       const upstreamBase = String(appCfg.llm?.baseURL || process.env.LLM_BASE_URL || '').replace(/\/+$/, '')
-      const apiKey = readApiKey(appCfg.llm?.apiKeyEnv || 'LLM_API_KEY')
+      const apiKey = embedded ? embedded.key : readApiKey(appCfg.llm?.apiKeyEnv || 'LLM_API_KEY')
       if (!upstreamBase || !apiKey) {
         return sendJson(res, 503, { error: { message: 'Upstream LLM not configured in .env or soul.config.json', type: 'upstream_unconfigured' } })
       }
@@ -191,7 +203,7 @@ export function createGuardProxyServer(cfg = null) {
           method: 'POST',
           headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
           body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(Number(appCfg.llm?.timeoutMs || 120_000)),
+          signal: timeout(Number(appCfg.llm?.timeoutMs || 120_000)), redirect:'error',
         })
         if (payload.stream && upRes.ok && upRes.body) {
           res.writeHead(upRes.status, { ...CORS, 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' })
@@ -219,6 +231,7 @@ export function createGuardProxyServer(cfg = null) {
           return
         }
         const data = await upRes.json().catch(() => null)
+        if (embedded?.signal.aborted) return
         if (upRes.ok && data?.usage) {
           const after = recordUsage(data.usage, Date.now(), budgetOpts)
           last = { ts: Date.now(), ms: Date.now() - t0, stream: false, usage: data.usage, guardMode, usedTokens: after.used }
@@ -227,7 +240,8 @@ export function createGuardProxyServer(cfg = null) {
         served++
         return sendJson(res, upRes.status, data ?? { error: { message: 'empty upstream body' } })
       } catch (err) {
-        logRow({ event: 'upstream_error', message: String(err?.message || err).slice(0, 120) })
+        if (embedded?.signal.aborted) return
+        logRow({ event: 'upstream_error' })
         return sendJson(res, 502, { error: { message: String(err?.message || err), type: 'upstream_error' } })
       }
     }

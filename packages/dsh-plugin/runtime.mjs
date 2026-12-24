@@ -1,0 +1,128 @@
+import { randomBytes } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import { join } from 'node:path'
+import { lstatSync,existsSync } from 'node:fs'
+import { isStopped,matchStopPhrase,triggerStop } from '../guard-proxy/stop.mjs'
+import { createGuardProxyServer } from '../guard-proxy/server.mjs'
+import { createOneBotAdapterServer } from '../channels/onebot-qq/server.mjs'
+import { ConfigError,readRuntime } from './config.mjs'
+
+const loop='127.0.0.1'
+const listen=(server,port)=>new Promise((resolve,reject)=>{
+  const fail=e=>{server.off('listening',ok);reject(e)}
+  const ok=()=>{server.off('error',fail);resolve(server.address().port)}
+  server.once('error',fail)
+  server.once('listening',ok)
+  server.listen({host:loop,port,exclusive:true})
+})
+const release=server=>new Promise(resolve=>{
+  if (!server?.listening)return resolve()
+  server.close(()=>resolve())
+  server.closeAllConnections?.()
+})
+
+// A transaction on a separate lock file protects the entire data directory,
+// including read-only listeners and writers with another configured port.
+function lock(dir) {
+  const path=join(dir,'dsh-runtime.sqlite')
+  if (existsSync(path) && !lstatSync(path).isFile())throw new ConfigError('data_dir')
+  const db=new DatabaseSync(path,{allowExtension:false})
+  try {
+    db.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE')
+    return db
+  } catch {db.close();throw new ConfigError('already_running')}
+}
+
+// DSH owns a single lifecycle. No detached CLI processes or global agent hooks.
+export function createRuntime({configPath='',env=process.env,voice=null}={}) {
+  let phase='off', issue='', active=null, starting=null, stopping=null, epoch=0
+  const status=()=>{
+    const c=active?.cfg.channels.onebot, ready=phase==='running' && !!c
+    const stopped=ready && isStopped(active.cfg.paths.stopFile)
+    const writing=ready && !!active.adapter.reflection?.active()
+    const invalid=ready && active.adapter.orchestrator.ownerContext.store?.authorized?.()===false
+    const stale=invalid || (ready && !!active.adapter.reflection && !writing)
+    let speech=false
+    try {speech=ready && c.expression.enabled===true && c.expression.voice!=='never' &&
+      voice?.readyFor?.('tts')===true && typeof voice.synthesize==='function' && voice.getConfig?.()?.speak!=='never'}catch{}
+    return {version:146,phase:stopped?'stopped':stale?'blocked':phase,
+      issue:invalid?'store_inactive':stale?'writer_lost':issue,delivery:ready && !stopped && !stale && c.deliveryEnabled,
+      modules:{listener:ready && active.adapter.server.listening,
+        guard:ready && active.guard.listening,ownerMemory:ready && !invalid && !!active.adapter.orchestrator.ownerContext.store,
+        reflection:writing,persona:ready && !!c.ownerProfilePath,expression:ready && c.expression.enabled===true,
+        stickers:ready && c.expression.enabled===true && !!c.expression.packDir,voice:!!speech,
+        initiative:ready && active.adapter.initiative?.active() ? c.initiative.mode : 'off',
+        group:ready && c.allowedGroups.length>0}}
+  }
+  function invalidate(r) {
+    if (!r || r.aborted)return
+    r.aborted=true
+    r.cfg.channels.onebot.paused=true
+    r.cfg.channels.onebot.deliveryEnabled=false
+    r.controller.abort()
+    r.adapter?.dispose()
+  }
+  async function cleanup(r) {
+    if (!r)return
+    try {invalidate(r)} finally {
+      try {await Promise.all([release(r.adapter?.server),release(r.guard)])}
+      finally {r.lock.close()}
+    }
+  }
+  async function open(generation) {
+    let r
+    try {
+      const {cfg,token,key,sendUrl,handoff}=readRuntime(configPath,env)
+      const controller=new AbortController(),prefix='/'+randomBytes(32).toString('hex')
+      r={cfg,controller,lock:lock(cfg.paths.dataDir)}
+      const check=()=>{if(generation!==epoch)throw new ConfigError('cancelled')}
+      check()
+      r.guard=createGuardProxyServer(cfg,{prefix,key,signal:controller.signal}).server
+      const port=await listen(r.guard,0)
+      check()
+      const guardUrl='http://'+loop+':'+port+prefix
+      const emergencyStop=q=>{
+        if (!matchStopPhrase(q,cfg.guard.stopPhrases))return false
+        triggerStop('owner_phrase',{},cfg.paths.stopFile)
+        if (!isStopped(cfg.paths.stopFile)) {
+          cfg.channels.onebot.paused=true
+          cfg.channels.onebot.deliveryEnabled=false
+          phase='blocked';issue='stop_file'
+        }
+        return true
+      }
+      r.adapter=createOneBotAdapterServer(cfg,{token,sendUrl,guardUrl,voice,emergencyStop,handoff})
+      await listen(r.adapter.server,cfg.ports.onebot)
+      check()
+      active=r
+      phase='running'
+    } catch(error) {
+      await cleanup(r)
+      if (generation===epoch) {
+        phase='blocked'
+        issue=error instanceof ConfigError ? error.message : error.message==='owner handoff not active' ? 'store_inactive' : error.code==='EADDRINUSE' ? 'port_busy' : 'startup'
+      }
+    }
+    return status()
+  }
+  function start() {
+    if (stopping)return stopping.then(start)
+    if (starting)return starting
+    if (active || !configPath)return Promise.resolve(status())
+    phase='starting';issue=''
+    starting=open(++epoch).finally(()=>{starting=null})
+    return starting
+  }
+  function stop() {
+    if (stopping)return stopping
+    epoch++
+    phase='stopping'
+    const current=active
+    active=null
+    stopping=Promise.all([starting,cleanup(current)]).then(()=>{
+      phase='off';issue='';return status()
+    }).finally(()=>{stopping=null})
+    return stopping
+  }
+  return Object.freeze({start,stop,status})
+}

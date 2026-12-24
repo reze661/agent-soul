@@ -9,6 +9,8 @@
 - **自带轻量外壳**：内置 `channels/core-protocol`、`archive`、`cli-webui`、`onebot-qq`，不绑定任何第三方聊天插件。
 - **默认安全与隐私隔离**：主人/群聊/陌生人记忆隔离、`STOP` 硬急停（零上游 LLM 调用）、`countCachedTokens: false` 预算降级、外部语料与个人经历物理隔离、P2 `clapback`/`edgy`/红线分级门禁。
 
+需要由 DeepSeek Harness 统一管理 QQ 入口、私聊记忆和主动联系时，请查看 [DSH 运行插件的构建与交接说明](docs/DSH_RUNTIME.md)。
+
 ## 架构概览
 
 ```mermaid

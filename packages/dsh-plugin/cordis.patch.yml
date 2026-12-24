@@ -1,0 +1,3 @@
+- insert:
+    - id: agent-soul-runtime
+      name: 'dsh-agent-soul'

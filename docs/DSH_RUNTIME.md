@@ -1,0 +1,36 @@
+# Agent Soul 的 DSH 运行插件
+
+开发包 `dsh-agent-soul` 把 QQ 入口、模型请求、私聊记忆、角色、表达和主动联系放进同一个宿主生命周期。它采用 [Cordis](https://github.com/cordiverse/cordis) 的插件模式，使用宿主的 `webServer`、`ctx.effect` 和 `settings.section`。独立 CLI、通用工具插件 `packages/adapter-dsh` 与本插件各有入口。请避免给同一个账号重复配置发送方。
+
+## 构建和验收
+
+从源码根目录运行，使用带内置 SQLite 的 Node.js 22.13 或更高版本和系统 tar。将命令中的目标换成仓库外尚不存在的绝对目录，父目录要已存在。
+
+```sh
+npm run build:dsh -- <新目录>
+node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.146.tgz
+```
+
+构建器按文件清单导出 `package/` 和压缩包，在旁边生成 `SHA256SUMS` 与逐文件摘要 `contents.json`。宿主应加载完整的构建包。源码里的 `packages/dsh-plugin` 依赖同级模块，单独复制会缺文件。测试会解压本地构建包，使用模拟宿主、本机回环服务、虚构账号和临时 SQLite 库，不需要真实 QQ 或模型凭证。只把可信的本地构建产物传给测试脚本。
+
+## 首次预览
+
+1. 复制包内 `dsh.runtime.example.json` 到包外。配置文件和 `dataDir` 应使用本机绝对路径。预先建立独立数据目录，避开现有数据库、仓库和云同步目录。
+2. 设置 `dshRuntime.enabled` 和 `channels.onebot.enabled` 为 true。以下通道参数均在 `channels.onebot` 内。用两个不同的十进制字符串填写 `selfId` 和 `ownerId`。`allowedPrivateUsers` 只填该 ownerId。自行指定非空 `sessionId` 和 `revision`。更换会话时更新这两项。角色和持有者的内部标识由 `persona.characterId` 和 `persona.ownerId` 绑定，换标识会选择另一份库。
+3. 从受信的宿主进程注入 `ONEBOT_ADAPTER_TOKEN`，使用至少 16 个字符的随机令牌。通过环境变量 `AGENT_SOUL_DSH_CONFIG` 或注入参数 `configPath` 指向私有配置。未给路径时插件保持关闭。配置变更在卸载并重新加载后生效。
+4. 保留 `deliveryEnabled=false`、`readOwnerStore=false`、空群列表及其他默认开关。此时可以在设置页核对模块，使用带令牌的模拟事件验证 `POST /onebot/event`。入口只监听 127.0.0.1，端口由 `ports.onebot` 指定。预览会创建本地运行锁和预算配置，不向模型或 QQ 发请求。不要把生产回调切到预览端口。
+
+## 交接顺序
+
+- 先核对私聊身份、角色、独立备份和回退办法，再按 [迁移说明](OWNER_MIGRATION.md) 操作。插件不会自行搜索原库、停止旧进程或导入历史。迁移库必须已激活且 `handoffId` 一致。只读接入也核验账号绑定与交接状态。未迁移的新库保留空交接编号。
+- 确认旧发送方和写入器确已停用后才可设置 `legacyWriterStopped=true`。这个声明由运维人员核实。只允许一个真实回调目标。设置 `llm.baseURL`、`llm.model`，从宿主注入 `LLM_API_KEY` 和 `ONEBOT_SEND_URL`。模型使用 HTTPS 或本机回环，发送服务仅限回环。真实投递需要显式设置 `deliveryEnabled=true`。
+- [私聊记忆](OWNER_CONTEXT.md) 默认关闭。只读接入要求 `readOwnerStore=true` 且账号专库已存在。[自动反思](OWNER_WRITER.md) 另需 `ownerWriter="agent-soul"` 和 `allowReflection=true`，仅在允许真实投递时启用。写入权失效会停止投递。不要与另一个写入器共用该目录。
+- [关系卡](PERSONA.md) 通过 `ownerProfilePath` 指定。[表达](EXPRESSION.md) 由 `expression.enabled`、`packDir` 和 `voice` 控制。资源需在本机另行绑定。语音依赖宿主注入可用的 `voiceService`，缺少时退回文字。包内不提供私人内容或语音引擎。
+- [主动联系](INITIATIVE.md) 默认 off。shadow 只观察主动联系机会，deliver 才允许主动发出。普通回复与主动消息均受预算和急停约束，主动消息另受冷却限制。
+- [群聊](ONEBOT.md) 默认关闭。只有明确授权的群可以加入 `allowedGroups`，并须同时确认 `participantsInformed` 和 `allowModelProcessing`。群聊使用公开提示，无法调用私聊关系卡和私聊记忆。
+
+## 暂停与故障
+
+设置页只读取 `GET /api/agent-soul-runtime/status`，按模块显示绑定情况。它不显示原文、标识符、密钥或本地路径，也不提供写操作。模块已接入不等于外部服务已连通。内置模型代理只在本机随机端口提供插件所需的有限接口。
+
+启用投递后，绑定账号私聊发送“急停”会在数据目录留下 STOP 标记。重载不会清除该标记。查明原因后由本机维护者处理。卸载会取消等待中的生成、清理定时器、关闭监听并释放锁。已经提交给外部服务的内容无法通过卸载撤回。出现端口冲突或重复启动时先核对旧实例，避免强行释放占用。回退前先停止新入口，核对记忆差异，再按迁移说明恢复旧入口。

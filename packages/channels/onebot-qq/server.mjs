@@ -48,7 +48,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   const requested = client?.ownerWriter === 'agent-soul'
   if (!requested && !opts.orchestrator && !opts.ownerStore && client?.enabled === true && client.allowOwnerContext === true &&
       client.readOwnerStore === true && client.sessionId?.trim()) {
-    ownedStore = openOwnerStore({ path:appCfg.paths.memorydDb, format:'native', selfId:client.selfId,
+    ownedStore = openOwnerStore({ path:appCfg.paths.memorydDb, format:'native', handoff:opts.handoff, selfId:client.selfId,
       ownerId:client.ownerId, character:appCfg.persona?.characterId || 'default', ownerRef:appCfg.persona?.ownerId || 'user:owner' })
   }
   const expression = opts.orchestrator ? null : new OwnerExpression(appCfg,opts.voice)
@@ -59,8 +59,22 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   const tokenEnv = appCfg.channels?.onebot?.tokenEnv || 'ONEBOT_ADAPTER_TOKEN'
   const sendUrlEnv = appCfg.channels?.onebot?.sendUrlEnv || 'ONEBOT_SEND_URL'
   const getSendUrl=()=> (opts.sendUrl ?? readApiKey(sendUrlEnv) ?? '').replace(/\/+$/, '')
-  const initiative=opts.orchestrator ? null : startInitiative(orchestrator,{url:getSendUrl,
-    automatic:opts.initiativeAutomatic!==false,now:opts.initiativeClock??Date.now,reflection})
+  let initiative=null, disposed=false
+  function dispose() {
+    if (disposed) return
+    disposed=true
+    try { initiative?.stop() } finally {
+      try { reflection?.stop() } finally {
+        if (!opts.orchestrator) orchestrator.close()
+        ownedStore?.close()
+      }
+    }
+  }
+  try {
+    if (!opts.orchestrator) initiative=startInitiative(orchestrator,{url:getSendUrl,
+      automatic:opts.initiativeAutomatic!==false,now:opts.initiativeClock??Date.now,reflection})
+  } catch(error) { dispose(); throw error }
+  const available=()=>!disposed && ownedStore?.authorized?.()!==false && (!reflection || reflection.active())
   const count = entries => Array.isArray(entries) ? new Set(entries.map(String)).size : 0
   const receive = createInbox({onRecall:key=>{initiative?.recall(key); orchestrator.ownerContext?.recall(key); reflection?.recall(key); expression?.recall(key)}})
   // Sequence generation, gating and receipt together, never queue recall notices.
@@ -74,6 +88,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   }
 
   const server = createServer(async (req, res) => {
+    if (disposed) return sendJson(res,503,{ok:false})
     let url
     try { url = new URL(req.url || '/', 'http://127.0.0.1') }
     catch { return sendJson(res, 400, { ok: false }) }
@@ -114,18 +129,24 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
         if (turn.correctionRef && !expression?.acceptsReference(turn)) return skip('not_direct')
         const url = getSendUrl()
         if (appCfg.channels.onebot.deliveryEnabled !== true || !url) return skip('preview_only')
+        if (!turn.event.isGroup && opts.emergencyStop?.(turn.event.text)) {
+          initiative?.cancel()
+          orchestrator.ownerContext?.reset()
+          return skip('stopped')
+        }
+        if (!available()) return skip('writer_unavailable')
         if (!turn.event.isGroup) expression?.observe(turn)
         return await ordered(turn.event.channelId, async () => {
-          if (!turn.valid() || res.destroyed) return skip('expired')
+          if (!available() || !turn.valid() || res.destroyed) return skip('expired')
           const out = await orchestrator.handle(turn.event, turn)
-          if (!turn.valid() || !out.ok || !['llm', 'local'].includes(out.mode) || typeof out.reply !== 'string' ||
+          if (!available() || !turn.valid() || !out.ok || !['llm', 'local'].includes(out.mode) || typeof out.reply !== 'string' ||
               !out.reply.trim() || /\[CQ:/i.test(out.reply)) return skip('suppressed')
           const group = turn.event.isGroup
           if (group && (!safePublicText(out.reply, 160) || /[@＠<>【】\[\]`]|(?:^|\s)主人|[a-z0-9-]+\.(?:com|cn|org|net)\b/iu.test(out.reply))) return skip('suppressed')
           if (group && /\[(?:语音|贴图|鱼图)\]/.test(out.reply)) return skip("suppressed")
           if (res.destroyed) return skip("expired")
           const prepared = !group && expression ? await expression.render(turn,out.reply) : null
-          if (res.destroyed || !await orchestrator.permitDelivery(turn) || !turn.valid() || res.destroyed ||
+          if (!available() || res.destroyed || !await orchestrator.permitDelivery(turn) || !available() || !turn.valid() || res.destroyed ||
               appCfg.channels.onebot.deliveryEnabled !== true) return skip('gate_closed')
           const endpoint = group ? '/send_group_msg' : '/send_private_msg'
           const result = prepared ? expression.finish(turn,prepared) : {message:out.reply,history:out.reply}
@@ -137,7 +158,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
           }).catch(() => null)
           const receipt = response?.ok ? await response.json().catch(() => null) : null
           const delivered = receipt?.status === 'ok' && receipt.retcode === 0 && validReceipt(receipt.data?.message_id)
-          if (!group) {
+          if (!group && !disposed) {
             if (delivered && orchestrator.ownerContext?.confirm(turn,result.history,receipt.data.message_id,turn.wasRecalled)) {
               const saved=expression?.confirmed(turn,result,receipt.data.message_id)
               if (saved===false) return sendJson(res,200,{ok:true,mode:out.mode,delivered,correctionSaved:false})
@@ -157,13 +178,8 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
     return sendJson(res, 404, { error: 'not_found' })
   })
 
-  server.once('close', () => {
-    initiative?.stop()
-    reflection?.stop()
-    if (!opts.orchestrator) orchestrator.close()
-    ownedStore?.close()
-  })
-  return { server, orchestrator, cfg: appCfg, reflection, initiative }
+  server.once('close', dispose)
+  return { server, orchestrator, cfg: appCfg, reflection, initiative, dispose }
 }
 
 const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href
