@@ -45,12 +45,31 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
     let speech=false
     try {speech=ready && c.expression.enabled===true && c.expression.voice!=='never' &&
       voice?.readyFor?.('tts')===true && typeof voice.synthesize==='function' && voice.getConfig?.()?.speak!=='never' && (voice.quotaLeft?.('tts')??1)>0}catch{}
-    return {version:147,
+    const voiceRequested=ready && c.expression.enabled===true && c.expression.voice!=='never'
+    const listening=ready && active.adapter.server.listening && active.guard.listening
+    let budget='unchecked'
+    if (ready) {
+      try {budget=active.budgetBlocked()?'exhausted':'available'}catch{budget='unavailable'}
+    }
+    const delivery=!!(listening && !stopped && !stale && c.deliveryEnabled && budget==='available')
+    const reason=invalid?'store_inactive':stale?'writer_lost':issue
+    return {version:148,
+      checks:{
+        configuration:ready?'loaded':phase==='off'?'off':phase==='blocked'?'invalid':'pending',
+        ingress:listening?'listening':ready?'unavailable':'unchecked',
+        model:ready?(c.deliveryEnabled?'configured':'skipped'):'unchecked',
+        memory:!ready?'unchecked':invalid?'inactive':stale?'lost':writing?'writer':
+          active.adapter.orchestrator.ownerContext.store?'reader':'disabled',
+        voice:!ready?'unchecked':!voiceRequested?'disabled':speech?'ready':'missing',
+        budget,
+        delivery:stopped?'stopped':stale || phase==='blocked'?'blocked':!ready?'unchecked':
+          !c.deliveryEnabled?'preview':delivery?'permitted':'blocked'
+      },
       control:ready && !stale && !stopped && active.canManage,
       revision:ready?active.revision:'',
       paused:ready?[...active.paused]:[],
-      voiceRequested:ready && c.expression.enabled===true && c.expression.voice!=='never',phase:stopped?'stopped':stale?'blocked':phase,
-      issue:invalid?'store_inactive':stale?'writer_lost':issue,delivery:ready && !stopped && !stale && c.deliveryEnabled,
+      voiceRequested,phase:stopped?'stopped':stale?'blocked':phase,
+      issue:reason,delivery,
       modules:{listener:ready && active.adapter.server.listening,
         guard:ready && active.guard.listening,ownerMemory:ready && !invalid && !!active.adapter.orchestrator.ownerContext.store,
         reflection:writing,persona:ready && !!c.ownerProfilePath,expression:ready && c.expression.enabled===true,
@@ -83,7 +102,9 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
       r={cfg,controller,canManage,paused:new Set(),revision:randomBytes(16).toString('hex'),lock:lock(cfg.paths.dataDir)}
       const check=()=>{if(generation!==epoch)throw new ConfigError('cancelled')}
       check()
-      r.guard=createGuardProxyServer(cfg,{prefix,key,signal:controller.signal}).server
+      const proxy=createGuardProxyServer(cfg,{prefix,key,signal:controller.signal})
+      r.guard=proxy.server
+      r.budgetBlocked=proxy.budgetBlocked
       const port=await listen(r.guard,0)
       check()
       const guardUrl='http://'+loop+':'+port+prefix

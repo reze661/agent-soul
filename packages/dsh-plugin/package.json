@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-soul",
-  "version": "1.2.0-dev.147",
+  "version": "1.2.0-dev.148",
   "description": "Agent Soul owner-scoped QQ runtime for DeepSeek Harness",
   "type": "module",
   "license": "MIT",
@@ -22,7 +22,10 @@
     "client": {
       "platform": "web",
       "inject": [
-        "slots"
+        "@deepseek-ai/dsh-client-ui-slots"
+      ],
+      "external": [
+        "react"
       ]
     }
   }

@@ -1,0 +1,156 @@
+// Exercise Cordis, WebServer, SlotCore and React with a minimal desktop shell and a local fixture identity.
+// Optional fixtures are supplied outside the source tree. No installation or production profile.
+const {resolve,isAbsolute}=require('node:path')
+const [bundle,fixtures,chrome]=process.argv.slice(2)
+if (![bundle,fixtures,chrome].every(x=>x && isAbsolute(x)))throw Error('absolute package, fixture directory and Chromium executable required')
+const fixture=resolve(fixtures)
+const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
+const {createServer}=require('node:http'),{pathToFileURL}=require('node:url'),{join}=require('node:path')
+const {readFileSync,writeFileSync,mkdtempSync,rmSync}=require('node:fs')
+const listen=s=>new Promise((ok,no)=>s.once('error',no).listen(0,'127.0.0.1',()=>ok(s.address().port)))
+const close=s=>new Promise(ok=>{s.close(ok);s.closeAllConnections()})
+;(async()=>{
+const folder=bundle,app=await import(pathToFileURL(join(folder,'index.mjs')))
+const js=readFileSync(join(folder,'client.js'),'utf8')
+const dir=mkdtempSync(join(fixture,'host-')),file=join(dir,'cfg.json')
+const ephemeral=createServer(),port=await listen(ephemeral)
+await close(ephemeral)
+const cfg=JSON.parse(readFileSync(join(folder,'dsh.runtime.example.json'),'utf8'))
+cfg.dshRuntime.enabled=true
+cfg.dataDir=dir
+cfg.ports.onebot=port
+Object.assign(cfg.channels.onebot,{enabled:true,selfId:'2',ownerId:'10',allowedPrivateUsers:['10'],allowedGroups:['90'],participantsInformed:true,allowModelProcessing:true,sessionId:'example',deliveryEnabled:false})
+writeFileSync(file,JSON.stringify(cfg))
+process.env.ONEBOT_ADAPTER_TOKEN='PREVIEW-DUMMY-ONLY-FIXTURE'
+process.env.AGENT_SOUL_PANEL_KEY='TEST-ONLY-ADMIN-DUMMY-LOCAL-SESSION-148'
+const {Context}=await import(pathToFileURL(join(fixture,'node_modules/@deepseek-ai/cordis/lib/index.js')))
+const {WebServer}=await import(pathToFileURL(join(fixture,'node_modules/@deepseek-ai/dsh-host-webserver/lib/index.js')))
+const ctx=new Context()
+const web=ctx.plugin(WebServer,{host:'127.0.0.1',port:0,compression:'none'})
+const wait=async predicate=>{for(let i=0;i<200;i++){if(predicate())return;await new Promise(r=>setTimeout(r,15))}throw Error('startup timeout')}
+await wait(()=>ctx.webServer?.port)
+const base='http://127.0.0.1:'+ctx.webServer.port
+const route={path:'/api/agent-soul-runtime'}
+const testHeader={'x-offline-fixture':require('node:crypto').randomUUID()}
+const state=async()=>await fetch(base+route.path+'/status',{headers:testHeader,redirect:'error'})
+let fiber
+async function host(){
+ fiber=ctx.plugin(app,{configPath:file})
+ await wait(()=>[2,3].includes(fiber.state))
+ assert.equal(fiber.state,2)
+}
+async function dispose(){if(fiber){await fiber.dispose();fiber=null}}
+const body='<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#f6f8f6}</style><div id="app"></div><script src="/react.js"></script><script src="/react-dom.js"></script><script src="/shell.js"></script><script src="/slots.js"></script><script src="/client.js"></script><script>boot()</script>'
+const localScripts={'/':body,'/shell.js':String.raw`const modules=new Map()
+window.__ModuleLoader__={load(def){modules.set(def.id,def.factory(name=>{if(name==='react')return React;throw Error(name)}))}}
+function boot(){
+ const core=new (modules.get('@deepseek-ai/dsh-client-ui-slots').SlotCore)()
+ const down=[],children={'main':{kind:'keyed',scope:'root'},'settings.section':{kind:'list',scope:'root'},'sidebar.panellist':{kind:'list',scope:'root'}}
+ const rootOff=core.register({name:'root',children},()=>null)
+ const register=(o,c)=>core.register(o,c)
+ const slots={register,inject(k,fn){
+  if(!core.specDynamic(k))throw Error(k)
+  const val=fn()
+  if(typeof val==='function')return val
+  const dispose=[...val]
+  return ()=>dispose.reverse().forEach(fn=>fn())
+ }}
+ const app=modules.get('dsh-agent-soul')
+ app.apply({slots,effect:f=>down.push(f())})
+ const mount=ReactDOM.createRoot(document.querySelector('#app'))
+ for(const k of Object.keys(children))if(core.entries(k).length!==1)throw Error('bad registration '+k)
+ const view=location.search==='?settings'?'settings.section':'main'
+ mount.render(React.createElement(core.entries(view)[0].component))
+ window.shutdown=()=>{
+  mount.unmount()
+  down.reverse().forEach(d=>d())
+  const count=Object.keys(children).reduce((n,k)=>n+core.entries(k).length,0)
+  rootOff()
+  return count
+ }
+}`,'/slots.js':readFileSync(join(fixture,'node_modules/@deepseek-ai/dsh-client-ui-slots/lib/client.js')),'/client.js':js,'/react.js':readFileSync(join(fixture,'react.js')),'/react-dom.js':readFileSync(join(fixture,'react-dom.js'))}
+for(const [path,data] of Object.entries(localScripts)){
+ ctx.webServer.register({kind:'exact',path,auth:'required',handler:(req,res)=>{
+  res.setHeader('content-type',path==='/'?'text/html; charset=utf-8':'text/javascript; charset=utf-8')
+  res.end(data)
+ }})
+}
+let browser
+try{
+await host()
+assert.equal((await state()).status,503)
+const grant=new AbortController()
+ctx.on('webserver/authorize',(req,policy)=>{
+ const h=req.headers.get?.('x-offline-fixture')??req.headers['x-offline-fixture']
+ return policy==='required' && h===testHeader['x-offline-fixture'] ? {kind:'allow',peer:{signal:grant.signal}}:{kind:'deny',status:401}
+})
+assert.equal((await fetch(base+route.path+'/status')).status,401)
+for(let i=0;i<3;i++){
+ const r=await state()
+ assert.equal(r.status,200)
+ const body=await r.json()
+ assert.equal(body.version,148)
+ assert.equal(body.checks.delivery,'preview')
+ assert.equal(body.delivery,false)
+ await dispose()
+ assert.equal((await state()).status,404)
+ await host()
+}
+console.log('PASS real Cordis + DSH WebServer, HTTP 503/401 without admission, authenticated status, 3 reloads with released prefix')
+browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking','--disable-sync','--disable-extensions','--no-first-run']})
+const p=await browser.newPage({extraHTTPHeaders:testHeader,viewport:{width:1250,height:910},colorScheme:'light'})
+p.setDefaultTimeout(5000)
+const errors=[]
+p.on('pageerror',e=>{console.log(String(e).slice(0,150));errors.push(String(e))})
+const external=[]
+await p.route('**/*',r=>{
+ if(r.request().url().startsWith(base+'/'))return r.continue()
+ external.push(r.request().method())
+ return r.abort()
+})
+const btn=s=>p.locator('[data-act="'+s+'"]:visible')
+// Real authorization failures should produce an actionable error, not an empty panel.
+await p.goto(base+'/?settings')
+await btn('checks').click()
+assert.equal(await p.locator('.checkline').count(),8)
+assert.match(await p.locator('[data-check=delivery]').innerText(),/仅预览/)
+assert.equal(await p.evaluate(()=>window.shutdown()),0)
+await p.route('**/api/agent-soul-runtime/status',r=>r.fulfill({status:401,body:''}))
+await p.reload()
+await p.locator('[role=alert]').filter({hasText:'宿主尚未授权'}).waitFor()
+assert.equal(await btn('change').count(),0)
+await p.unroute('**/api/agent-soul-runtime/status')
+await p.goto(base)
+await btn('group').click()
+await p.screenshot({path:join(fixture,'host-initial.png')})
+await btn('change').click()
+const submit=async key=>{await p.locator('dialog input').fill(key);await p.locator('dialog [type=submit]').click()}
+await submit('wrong')
+await p.locator('dialog [role=alert]').filter({hasText:'未能操作'}).waitFor()
+assert.equal(await p.locator('dialog input').inputValue(),'')
+await submit(process.env.AGENT_SOUL_PANEL_KEY)
+await p.waitForFunction(()=>document.querySelector('[data-act=group]').textContent.includes('已暂停'))
+assert.equal((await (await state()).json()).delivery,false)
+await p.reload()
+await btn('group').click()
+assert.match(await btn('group').innerText(),/已暂停/)
+await btn('change').click()
+await submit(process.env.AGENT_SOUL_PANEL_KEY)
+await p.waitForFunction(()=>document.querySelector('[data-act=group]').textContent.includes('已配置'))
+await p.mouse.move(0,0)
+await p.reload()
+await btn('group').click()
+await p.screenshot({path:join(fixture,'host-restored.png')})
+assert(!((await p.content()).includes(process.env.AGENT_SOUL_PANEL_KEY)))
+await dispose()
+delete process.env.AGENT_SOUL_PANEL_KEY
+await host()
+await p.reload()
+await btn('group').click()
+assert.equal(await btn('change').count(),0)
+assert.match(await p.locator('.detail:visible').innerText(),/只读模式/)
+assert.deepEqual(errors,[])
+assert.deepEqual(external,[])
+console.log('PASS SlotCore + React page and settings -> same-origin plugin, wrong key, pause, reload, restore, read-only and zero external destinations')
+}finally{await browser?.close();await dispose();await web.dispose();rmSync(dir,{recursive:true,force:true})}
+})().catch(e=>{console.error(e);process.exitCode=1})

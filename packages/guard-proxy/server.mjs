@@ -249,7 +249,7 @@ export function createGuardProxyServer(cfg = null, embedded = null) {
     return sendJson(res, 404, { error: { message: 'not_found', path: url.pathname } })
   })
 
-  return { server, cfg: appCfg }
+  return { server, cfg: appCfg, budgetBlocked:()=>budgetStatus(Date.now(),budgetOpts).degraded }
 }
 
 const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href

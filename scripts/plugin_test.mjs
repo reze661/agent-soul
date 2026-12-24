@@ -53,6 +53,8 @@ try {
   }
   const meta=json(join(pkg,'package.json'))
   assert.equal(meta.dsh.client.platform,'web')
+  assert(meta.dsh.client.external.includes('react'))
+  assert(meta.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-slots'))
   assert(readFileSync(join(pkg,meta.dsh.bundle.patch),'utf8').includes("name: '"+meta.name+"'"))
   const imp=p=>import(pathToFileURL(join(pkg,p)))
   const plugin=await imp(meta.main)
@@ -168,6 +170,8 @@ try {
   assert.deepEqual(first,second)
   assert.equal(first.phase,'running')
   for(const k of ['listener','guard','ownerMemory','reflection','persona','expression','stickers','group'])assert(first.modules[k],k)
+  assert.equal(first.version,148)
+  assert.deepEqual(first.checks,{configuration:'loaded',ingress:'listening',model:'configured',memory:'writer',voice:'missing',budget:'available',delivery:'permitted'})
   assert.equal(first.control,false)
   assert.equal(rt.change({revision:first.revision,module:'group',paused:true}),false)
   assert.equal(first.modules.voice,false)
@@ -221,6 +225,7 @@ try {
   const count=sends.length,modelCalls=prompts.length
   assert(!(await send('急停','不要投递')).delivered)
   assert.equal(rt.status().phase,'stopped')
+  assert.equal(rt.status().checks.delivery,'stopped')
   assert.equal(prompts.length,modelCalls)
   assert.equal(sends.length,count)
   await Promise.all([rt.stop(),rt.stop()])
@@ -235,6 +240,9 @@ try {
   save(preview)
   const readOnly=spin()
   assert.equal((await readOnly.start()).delivery,false)
+  assert.equal(readOnly.status().checks.memory,'reader')
+  assert.equal(readOnly.status().checks.delivery,'preview')
+  assert.equal(readOnly.status().checks.model,'skipped')
   assert.equal((await post(event('仅检查'))).skipped,'preview_only')
   assert.equal(prompts.length,modelCalls)
   await readOnly.stop()
@@ -288,8 +296,18 @@ try {
   assert.equal(sends.at(-1).message,'知道啦')
   assert(!prompts.at(-1)[0].content.includes('用[语音]开头'))
   await voiceProbe.stop()
+  const limited=structuredClone(cfg)
+  limited.guard={dailyTokenCap:1}
+  save(limited)
+  const low=spin()
+  const capped=await low.start()
+  assert.equal(capped.checks.budget,'exhausted')
+  assert.equal(capped.checks.delivery,'blocked')
+  assert.equal(capped.delivery,false)
+  await low.stop()
+  save()
   const routes=[],cleanups=[]
-  const ctx={webServer:{register:r=>routes.push(r)},effect:f=>cleanups.push(f())}
+  const ctx={webServer:{register:r=>{assert(!routes.some(old=>old.path===r.path));routes.push(r);return ()=>{assert.equal(routes.pop(),r)}}},effect:f=>cleanups.push(f())}
   const panelKey='SYNTHETIC-ONLY-PANEL-CONTROL-KEY-ALPHA'
   const previous={AGENT_SOUL_PANEL_KEY:process.env.AGENT_SOUL_PANEL_KEY}
   process.env.AGENT_SOUL_PANEL_KEY=panelKey
@@ -365,6 +383,12 @@ try {
     assert.equal((await send('在吗','在呀')).skipped,'writer_unavailable')
     assert.equal(sends.length,num)
     await cleanups[0]()
+    assert.equal(routes.length,0)
+    await plugin.apply(ctx,{configPath:''})
+    assert.equal(routes.length,1)
+    assert.equal(routes[0].auth,'required')
+    await cleanups[1]()
+    assert.equal(routes.length,0)
     assert.equal((await api('GET','/status')).status,404)
     assert.equal(query('SELECT token FROM owner_writer').token,null)
     console.log('PASS DSH apply, settings status, no private payload, memory survives reload and effect cleanup')

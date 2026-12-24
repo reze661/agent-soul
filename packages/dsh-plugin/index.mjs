@@ -42,16 +42,22 @@ export async function apply(ctx,options={}) {
   const configPath=options.configPath ?? process.env.AGENT_SOUL_DSH_CONFIG ?? ''
   const runtime=createRuntime({configPath,voice:options.voiceService ?? null})
   const secret=process.env.AGENT_SOUL_PANEL_KEY
-  let disposed=false
+  let disposed=false, unregister=null
   const entry={ready:null}
+  const release=()=>{
+    if (disposed)return entry.closed
+    disposed=true
+    const closing=runtime.stop()
+    entry.closed=closing.finally(()=>{if(mounted.get(ctx)===entry)mounted.delete(ctx)})
+    // WebServer.register returns a disposer. A handler returning 404 still
+    // occupies the prefix and will prevent the next Cordis fiber from loading.
+    if(typeof unregister==='function')unregister()
+    return entry.closed
+  }
   mounted.set(ctx,entry)
   try {
-    ctx.effect(()=>()=>{
-      disposed=true
-      const done=runtime.stop()
-      return done.finally(()=>{if(mounted.get(ctx)===entry)mounted.delete(ctx)})
-    },'Agent Soul runtime')
-    ctx.webServer.register({kind:'prefix',path:'/api/agent-soul-runtime',handler:async(req,res)=>{
+    ctx.effect(()=>release,'Agent Soul runtime')
+    unregister=ctx.webServer.register({kind:'prefix',auth:'required',path:'/api/agent-soul-runtime',handler:async(req,res)=>{
       res.setHeader('cache-control','no-store')
       res.setHeader('content-type','application/json; charset=utf-8')
       if (!disposed && req.method==='POST' && req.url==='/api/agent-soul-runtime/pause') {
@@ -69,8 +75,7 @@ export async function apply(ctx,options={}) {
     entry.ready=runtime.start().then(()=>undefined)
     await entry.ready
   } catch(error) {
-    mounted.delete(ctx)
-    await runtime.stop()
+    await release()
     throw error
   }
 }
