@@ -3,6 +3,7 @@
 // incoming messages into InboundEvent and receives OutboundAction from SoulOrchestrator.
 import { loadConfig } from '../../shared/config.mjs'
 import { isTicket } from './ingress.mjs'
+import { publicPersona } from '../../persona/profile.mjs'
 import { OwnerContext } from './owner-context.mjs'
 import { ChatArchive } from '../archive/index.mjs'
 
@@ -64,7 +65,7 @@ export class SoulOrchestrator {
     if (ev.channel === 'onebot' && !this.#bound(ev, ticket)) throw Error('unbound input')
     if (ev.isGroup === true) {
       return {
-        systemPrompt: '你正在群里接一句话。只回应眼前这条文字，简短自然，不猜身份，不提私聊，不调用工具。只写纯文字，最多 150 字。',
+        systemPrompt: publicPersona(this.cfg) + '你正在群里接一句话。只回应眼前这条文字，简短自然，不猜身份，不提私聊，不调用工具。只写纯文字，最多 150 字。',
         summary: { scope: 'public-turn', coreBlocks: 0, hasState: false, hasMind: false, memoryHits: 0, p2Active: false, p2Skipped: 'public', p2Chars: 0 },
         details: {},
       }

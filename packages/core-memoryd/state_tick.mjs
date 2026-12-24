@@ -7,17 +7,8 @@ import { ensureMemorydSchema } from './schema.mjs'
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
 const decay = (cur, base, halfLifeMs, dtMs) => base + (cur - base) * Math.pow(0.5, dtMs / halfLifeMs)
 
-export function runStateTick(db, { now = Date.now(), tzOffsetH = 8, minElapsedMs = 30_000 } = {}) {
-  const state = db.prepare('SELECT * FROM affect_state WHERE id=1').get()
-  if (!state) return { skipped: true, reason: 'no_state' }
+export function advanceAffect(state, msgs, now, tzOffsetH = 8) {
   const elapsed = now - state.ts
-  if (elapsed < minElapsedMs) return { skipped: true, reason: 'elapsed' }
-
-  const curRow = db.prepare('SELECT last_raw_id FROM state_tick_cursor WHERE id=1').get()
-  const lastRawId = curRow ? Number(curRow.last_raw_id) : 0
-  const msgs = db.prepare('SELECT id, is_self, at FROM raw_messages WHERE id > ? AND at <= ? ORDER BY at ASC, id ASC').all(lastRawId, now)
-  const nextRawId = msgs.reduce((m, r) => Math.max(m, Number(r.id)), lastRawId)
-
   const h = (((now / 3_600_000) + tzOffsetH) % 24 + 24) % 24
   const asleep = h >= 23.5 || h < 7.5
   let { energy, valence, arousal, social, curiosity, tension } = state
@@ -45,6 +36,22 @@ export function runStateTick(db, { now = Date.now(), tzOffsetH = 8, minElapsedMs
       lastInboundAt = lastInboundAt !== null ? Math.max(lastInboundAt, m.at) : m.at
     }
   }
+
+  return { energy, valence, arousal, social, curiosity, tension, lastInboundAt, last_inbound_at:lastInboundAt, ts:now }
+}
+
+export function runStateTick(db, { now = Date.now(), tzOffsetH = 8, minElapsedMs = 30_000 } = {}) {
+  const state = db.prepare('SELECT * FROM affect_state WHERE id=1').get()
+  if (!state) return { skipped: true, reason: 'no_state' }
+  const elapsed = now - state.ts
+  if (elapsed < minElapsedMs) return { skipped: true, reason: 'elapsed' }
+
+  const curRow = db.prepare('SELECT last_raw_id FROM state_tick_cursor WHERE id=1').get()
+  const lastRawId = curRow ? Number(curRow.last_raw_id) : 0
+  const msgs = db.prepare('SELECT id, is_self, at FROM raw_messages WHERE id > ? AND at <= ? ORDER BY at ASC, id ASC').all(lastRawId, now)
+  const nextRawId = msgs.reduce((m, r) => Math.max(m, Number(r.id)), lastRawId)
+
+  const { energy, valence, arousal, social, curiosity, tension, lastInboundAt } = advanceAffect(state, msgs, now, tzOffsetH)
 
   db.exec('BEGIN IMMEDIATE')
   try {

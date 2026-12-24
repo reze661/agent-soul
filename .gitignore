@@ -28,3 +28,5 @@ jar.txt
 node_modules/
 .DS_Store
 Thumbs.db
+owner-profile*.json
+.private/
