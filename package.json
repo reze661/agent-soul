@@ -17,10 +17,12 @@
     "status": "node --no-warnings bin/agent-soul.mjs status",
     "mcp": "node --no-warnings bin/agent-soul.mjs mcp",
     "backup": "node --no-warnings bin/agent-soul.mjs backup",
-    "test": "node --no-warnings scripts/smoke_test.mjs && node --no-warnings scripts/ingress_test.mjs && node --no-warnings scripts/owner_context_test.mjs && node --no-warnings scripts/owner_writer_test.mjs && node --no-warnings scripts/owner_migration_test.mjs && node --no-warnings scripts/persona_test.mjs && node --no-warnings scripts/expression_test.mjs && node --no-warnings scripts/initiative_test.mjs && node --no-warnings scripts/plugin_test.mjs",
+    "test": "node --no-warnings scripts/smoke_test.mjs && node --no-warnings scripts/ingress_test.mjs && node --no-warnings scripts/owner_context_test.mjs && node --no-warnings scripts/owner_writer_test.mjs && node --no-warnings scripts/owner_migration_test.mjs && node --no-warnings scripts/persona_test.mjs && node --no-warnings scripts/expression_test.mjs && node --no-warnings scripts/initiative_test.mjs && node --no-warnings scripts/plugin_test.mjs && node --no-warnings scripts/observations_test.mjs",
     "build:dsh": "node --no-warnings scripts/build_dsh.mjs",
     "privacy": "node --no-warnings scripts/privacy_check.mjs",
-    "check": "node --no-warnings scripts/privacy_check.mjs && node --no-warnings scripts/smoke_test.mjs && node --no-warnings scripts/ingress_test.mjs && node --no-warnings scripts/owner_context_test.mjs && node --no-warnings scripts/owner_writer_test.mjs && node --no-warnings scripts/owner_migration_test.mjs && node --no-warnings scripts/persona_test.mjs && node --no-warnings scripts/expression_test.mjs && node --no-warnings scripts/initiative_test.mjs && node --no-warnings scripts/plugin_test.mjs"
+    "check": "node --no-warnings scripts/privacy_check.mjs && node --no-warnings scripts/smoke_test.mjs && node --no-warnings scripts/ingress_test.mjs && node --no-warnings scripts/owner_context_test.mjs && node --no-warnings scripts/owner_writer_test.mjs && node --no-warnings scripts/owner_migration_test.mjs && node --no-warnings scripts/persona_test.mjs && node --no-warnings scripts/expression_test.mjs && node --no-warnings scripts/initiative_test.mjs && node --no-warnings scripts/plugin_test.mjs && node --no-warnings scripts/observations_test.mjs",
+    "preview:companion": "node scripts/preview_companion.mjs",
+    "test:companion": "node scripts/companion_ui_test.cjs"
   },
   "keywords": [
     "ai-agent",

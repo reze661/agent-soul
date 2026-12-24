@@ -11,6 +11,12 @@
 
 需要由 DeepSeek Harness 统一管理 QQ 入口、私聊记忆和主动联系时，请查看 [DSH 运行插件的构建与交接说明](docs/DSH_RUNTIME.md)。
 
+### 角色与日常管理原型
+
+[149 离线交互说明](docs/COMPANION_PREVIEW.md) · [31 个旧版子页对照](docs/FEATURE_COVERAGE.md) · [五个平台与公开见闻适配](docs/PLATFORM_ADAPTERS.md)
+
+用 `node scripts/preview_companion.mjs <新文件的绝对路径.html>` 生成单文件演示。页面使用独立样例，重载后复原。运行插件仍按 148 版构建，预览不会接管真实记忆、账号和投递。
+
 ## 架构概览
 
 ```mermaid
