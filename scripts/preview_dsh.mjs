@@ -13,7 +13,7 @@ const html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta 
 let panel
 window.__ModuleLoader__={load(def){panel=def.factory(()=>({}))}}
 ${client}
-const sample={version:157,notebook:true,notebookImpact:true,phase:'running',issue:'',control:true,delivery:true,paused:[],revision:'demo',voiceRequested:true,
+const sample={version:157,notebook:true,notebookImpact:true,notebookCorrection:true,phase:'running',issue:'',control:true,delivery:true,paused:[],revision:'demo',voiceRequested:true,
 checks:{configuration:'loaded',ingress:'listening',model:'configured',memory:'writer',voice:'missing',budget:'available',delivery:'permitted'},
 transport:{kind:'ws',link:'ready',model:'responded',receipt:'confirmed',journal:'ready'},
 inbound:{quotes:true,images:'configured',records:'missing'},

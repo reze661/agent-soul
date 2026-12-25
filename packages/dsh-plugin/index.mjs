@@ -13,7 +13,7 @@ function sameHost(req) {
       u.origin===h.origin && u.host===h.host
   } catch {return false}
 }
-async function readNotebook(req,runtime,impact) {
+async function readNotebook(req,runtime,impact,correction) {
   if (!sameHost(req) || !runtime.status().notebook) return {code:403}
   if (Number(req.headers['content-length'])>1024) return {code:413}
   let length=0
@@ -32,6 +32,12 @@ async function readNotebook(req,runtime,impact) {
     // including escaped names, instead of letting JSON.parse pick a target.
     const pairs=raw.match(/"(?:[^"\\]|\\.)*"\s*:/g)
     if (pairs?.length!==Object.keys(v).length) return {code:400}
+    if (correction) {
+      const repeat=fields==='digest,key,ref,revision'
+      const validRef=value=>typeof value==='string' && /^[0-9a-f]{64}$/.test(value)
+      if ((!repeat && fields!=='key,ref,revision') || !validRef(v.ref) || (repeat && !validRef(v.digest))) return {code:400}
+      return runtime.notebook(v.key,v.revision,2,v.ref,true,repeat?v.digest:null)
+    }
     if (impact) {
       if (fields!=='key,ref,revision' || typeof v.ref!=='string' || !/^[0-9a-f]{64}$/.test(v.ref)) return {code:400}
       return runtime.notebook(v.key,v.revision,2,v.ref)
@@ -95,9 +101,10 @@ export async function apply(ctx,options={}) {
         res.end(code===200?JSON.stringify(runtime.status()):'{"ok":false}')
         return
       }
+      const correction=req.url==='/api/agent-soul-runtime/notebook/correction'
       const impact=req.url==='/api/agent-soul-runtime/notebook/impact'
-      if (!disposed && req.method==='POST' && (impact || req.url==='/api/agent-soul-runtime/notebook')) {
-        const result=await readNotebook(req,runtime,impact)
+      if (!disposed && req.method==='POST' && (impact || correction || req.url==='/api/agent-soul-runtime/notebook')) {
+        const result=await readNotebook(req,runtime,impact,correction)
         res.setHeader('x-content-type-options','nosniff')
         res.writeHead(result.code)
         res.end(result.data ? JSON.stringify(result.data) : '{"ok":false}')

@@ -98,3 +98,27 @@
  .as148 .as-book .effect-grid div{padding:9px 10px}
  .as148 .as-book .effect-grid dd{font-size:18px}
 }
+.as148 dialog.as-book.book-open:has(.book-draft){height:min(730px,94dvh);max-height:94dvh}
+.as148 .as-book .draft-launch{display:flex;align-items:center;gap:12px;margin:12px 0;justify-content:space-between}
+.as148 .as-book .draft-launch small,.as148 .as-book .book-draft small,.as148 .as-book .draft-status{color:var(--sub);font-size:12px;line-height:1.55}
+.as148 .as-book .draft-launch button,.as148 .as-book .draft-actions button{flex:none;padding:10px 17px;border-radius:11px;font-size:14px}
+.as148 .as-book .draft-original{padding:12px 16px;background:var(--mint);border-radius:12px}
+.as148 .as-book .draft-original p{font-size:15px;line-height:1.6;margin:3px 0 0;color:var(--ink);overflow-wrap:anywhere}
+.as148 .as-book .draft-label{display:block;margin:14px 0 10px}
+.as148 .as-book .draft-title,.as148 .as-book .draft-actions{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.as148 .as-book .draft-title{font-size:14px;margin-bottom:6px}
+.as148 .as-book .book-draft textarea{box-sizing:border-box;display:block;width:100%;min-width:0;resize:vertical;min-height:72px;max-height:160px;border:1px solid var(--line);background:var(--card);border-radius:11px;color:var(--ink);font:inherit;font-size:15px;line-height:1.6;padding:10px 13px}
+.as148 .as-book .book-draft textarea:focus{outline:2px solid var(--teal);outline-offset:1px}
+.as148 .as-book .draft-checks label{display:flex;gap:10px;margin:0;padding:5px 1px;align-items:flex-start;font-size:13px;line-height:1.55;cursor:pointer;color:var(--ink);overflow-wrap:anywhere}
+.as148 .as-book .draft-checks input[type=checkbox]{appearance:auto;width:16px;height:16px;margin:2px 0 0;accent-color:var(--teal);flex:none;cursor:pointer}
+.as148 .as-book .draft-actions{border-top:1px solid var(--line);padding-top:12px;margin-top:10px}
+.as148 .as-book .draft-status.checked{font-weight:600;color:var(--teal)}
+@media(max-width:540px){
+ .as148 .as-book .draft-checks label{padding-block:5px}
+ .as148 .as-book .draft-original{padding:9px 12px}
+ .as148 .as-book .draft-label{margin:10px 0 6px}
+ .as148 .as-book .draft-actions{padding-top:8px;margin-top:6px}
+ .as148 .as-book .book-paper:has(.book-draft){padding-bottom:12px}
+ .as148 .as-book .book-draft textarea{font-size:16px}
+ .as148 .as-book .draft-launch button,.as148 .as-book .draft-actions button{padding:9px 12px}
+}

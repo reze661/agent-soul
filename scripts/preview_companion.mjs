@@ -18,7 +18,7 @@ ${runtime}
 delete window.__ModuleLoader__
 const {paths,nav}=${JSON.stringify({paths,nav})}
 const sample={family:${JSON.stringify(family)}}
-const initial={version:157,notebook:true,notebookImpact:true,
+const initial={version:157,notebook:true,notebookImpact:true,notebookCorrection:true,
 transport:{kind:'ws',link:'ready',model:'untried',receipt:'none',journal:'ready'},
 inbound:{quotes:true,images:'off',records:'off'},
 social:{state:'off',context:false,impression:false,share:false,proactive:false},

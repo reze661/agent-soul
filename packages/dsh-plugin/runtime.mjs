@@ -6,7 +6,8 @@ import { lstatSync,existsSync } from 'node:fs'
 import { isStopped,matchStopPhrase,triggerStop } from '../guard-proxy/stop.mjs'
 import { createGuardProxyServer } from '../guard-proxy/server.mjs'
 import { openInboxJournal } from '../channels/onebot-qq/journal.mjs'
-import { readOwnerNotes, readNotebookIndex, readOwnerImpact } from '../core-memoryd/owner-notebook.mjs'
+import { readOwnerNotes, readNotebookIndex, readOwnerImpact, readCorrectionSnapshot } from '../core-memoryd/owner-notebook.mjs'
+import { checkCorrectionSnapshot } from '../core-memoryd/owner-correction.mjs'
 import { readReviewedNotebook } from '../core-memoryd/legacy-notebook.mjs'
 import { canHear } from '../channels/onebot-qq/inbound.mjs'
 import { createOneBotAdapterServer } from '../channels/onebot-qq/server.mjs'
@@ -81,7 +82,7 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     const reason=senderLost?'sender_busy':journalFailed?'journal':invalid?'store_inactive':stale?'writer_lost':issue
     const notebook=ready && !stale && !stopped && active.canNotebook &&
       active.adapter.orchestrator.ownerContext.store?.authorized?.()===true
-    return {version:157,notebookImpact:notebook,
+    return {version:157,notebookImpact:notebook,notebookCorrection:notebook,
       ...(ready ? {inbound:{
         quotes:c.inbound.quotes,images:!c.inbound.images?'off':typeof vision==='function'?'configured':'missing',
         records:!c.inbound.records?'off':canHear(voice)?'configured':'missing',
@@ -113,7 +114,7 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
         initiative:ready && active.adapter.initiative?.active() ? c.initiative.mode : 'off',
         group:ready && c.allowedGroups.length>0 && active.adapter.groupReady()}}
   }
-  function notebook(key,revision,schema=1,ref=null) {
+  function notebook(key,revision,schema=1,ref=null,correction=false,digest=null) {
     const r=active
     if (!r || !status().notebook || typeof key!=='string') return {code:403}
     const supplied=Buffer.from(key), expected=Buffer.from(r.notebookKey)
@@ -125,7 +126,11 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       const now=Date.now()
       const {diary,people}=readReviewedNotebook(r.cfg,now)
       let data
-      if (ref!==null) {
+      if (correction) {
+        const evidence=readCorrectionSnapshot(r.cfg,Date.now(),r.referenceKey,ref)
+        if (evidence.writerActive!==status().modules.reflection) return {code:409}
+        data=checkCorrectionSnapshot(r.referenceKey,revision,evidence,{diary,people},digest)
+      } else if (ref!==null) {
         const {counts,related,unlisted}=readOwnerImpact(r.cfg,now,r.referenceKey,ref)
         // Snapshot totals describe the manual review scope only. Never infer
         // provenance from matching days, names, text or account identifiers.

@@ -143,7 +143,7 @@ async function api(method, path, status, body, overrides = {}) {
   if (route) {
     assert.equal(res.headers['cache-control'], 'no-store')
     assert.match(res.headers['content-type'], /^application\/json\b/i)
-    if (method === 'POST' && ['/notebook', '/notebook/impact'].includes(path)) {
+    if (method === 'POST' && ['/notebook', '/notebook/impact', '/notebook/correction'].includes(path)) {
       assert.equal(res.headers['x-content-type-options'], 'nosniff')
     }
   }
@@ -162,6 +162,7 @@ async function status() {
   assert.doesNotMatch(JSON.stringify(info), /"(ownerId|selfId|sessionId|handoffId|memories|diary|people|key|ref|counts|related)":/)
   assert.equal(info.version, 157)
   assert.equal(info.notebookImpact, info.notebook)
+  assert.equal(info.notebookCorrection, info.notebook)
   return info
 }
 const post = (code, body, headers) => api('POST', '/notebook', code, body, headers)
@@ -205,6 +206,7 @@ async function cycle({ enabled, key, available }, exercise) {
       await post(403, body)
       await post(403, { ...body, schema: 2 })
       await impact(403, { ...body, ref: fakeRef })
+      await api('POST', '/notebook/correction', 403, { ...body, ref: fakeRef })
     }
   } finally {
     while (cleanups.length) await cleanups.pop()()
@@ -274,6 +276,32 @@ try {
     oldRef = ref
     const selected = { ...body, ref }
     await preview(selected, 1)
+    const draftResponse = await api('POST', '/notebook/correction', 200, selected)
+    assert.equal(draftResponse.kind, 'correction-draft')
+    assert.equal(draftResponse.ref, ref)
+    assert.equal(draftResponse.revision, body.revision)
+    assert.equal(draftResponse.writerActive, false)
+    assert.equal(draftResponse.rechecked, false)
+    assert.match(draftResponse.digest, /^[a-f0-9]{64}$/)
+    const checked = { ...selected, digest: draftResponse.digest }
+    const draft = (code, payload, headers) => api('POST', '/notebook/correction', code, payload, headers)
+    assert.deepEqual(await draft(200, checked), { ...draftResponse, rechecked: true })
+    assertReadOnly()
+    await draft(409, { ...checked, ref: other })
+    await draft(409, { ...checked, digest: fakeRef })
+    await draft(409, { ...checked, revision: 'old' })
+    await draft(403, { ...checked, key: panelKey })
+    await draft(403, checked, { origin: null })
+    await draft(413, JSON.stringify(checked).padEnd(1025))
+    for (const extra of [{ digest: null }, { text: fact }, { write: true }, { ref: 1 }, { confirm: true }, { digest: 'oops' }])
+      await draft(400, { ...selected, ...extra })
+    await draft(400, '{"digest":"' + fakeRef + '",' + JSON.stringify(checked).slice(1))
+    await api('GET', '/notebook/correction', 404)
+    await api('POST', '/notebook/correction/apply', 404, checked)
+    mutateFixture(() => editFixture(db => db.exec('UPDATE expressions SET updated_at=updated_at+1')))
+    await draft(409, checked)
+    await draft(200, selected)
+    assertReadOnly()
     await preview({ ...body, ref: other })
     await api('POST', '/notebook/forget', 404, selected)
     await api('POST', '/notebook/impact?confirm=1', 404, selected)
@@ -329,6 +357,7 @@ try {
     await preview({ ...body, ref: revokedRef })
     mutateFixture(() => withWriter(writer => assert.equal(writer.revokeMessage(keyFor(3)), true)))
     await impact(409, { ...body, ref: revokedRef })
+    await api('POST', '/notebook/correction', 409, { ...body, ref: revokedRef })
     await read(body, [fact])
     const [remaining] = await read(body, [fact], 2)
     await preview({ ...body, ref: remaining }, 1)
@@ -336,6 +365,7 @@ try {
     writeFileSync(stopFile, 'synthetic-stop\n', { flag: 'wx' })
     try {
       await impact(403, { ...body, ref: remaining })
+      await api('POST', '/notebook/correction', 403, { ...body, ref: remaining })
       await post(403, body)
       const info = await status()
       assert.equal(info.phase, 'stopped')

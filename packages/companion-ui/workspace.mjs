@@ -16,7 +16,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css}){
       <div class="ws-brand"><span>${icon('star',21)}</span>Agent Soul</div>
       <button type="button" class="ws-profile" data-go="character:1"><i class="ws-avatar"></i><span><b>肥鱼</b><small>查看角色</small></span>${icon('arrow',15)}</button>
       <nav class="ws-nav" aria-label="主要栏目">${keys.map(k=>`<button type="button" data-nav="${k}">${icon(k)}<span>${nav[k][0]}</span></button>`).join('')}</nav>
-      <footer><button type="button" data-go="system:3">${icon('star',16)} Agent Soul · 159</button><small>${demo?'离线示例 · 未连接账号':'本机插件 · 查看需授权'}</small></footer>
+      <footer><button type="button" data-go="system:3">${icon('star',16)} Agent Soul · 160</button><small>${demo?'离线示例 · 未连接账号':'本机插件 · 查看需授权'}</small></footer>
     </aside>
     <button type="button" class="ws-veil" tabindex="-1" data-drawer="close" aria-label="收起菜单"></button>
     <div class="ws-main">
@@ -95,7 +95,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css}){
   }
   function memory(){
     switch(sub){
-      case 1:return review('sources','记忆内容','查看已核验的原话和纠正、遗忘的影响范围。')+card('记忆与反思',moduleRow('ownerMemory','绑定当前主人和专库','memory')+moduleRow('reflection','仅处理已确认发送的私聊，查看写入条件','leaf'),go('memory:3','检索测试'))+hint('同源记忆可能一起失效。预览不会修改原话或执行遗忘。')
+      case 1:return review('sources','记忆内容','查看原话、预览影响，或起草一条纠正。')+card('记忆与反思',moduleRow('ownerMemory','绑定当前主人和专库','memory')+moduleRow('reflection','仅处理已确认发送的私聊，查看写入条件','leaf'),go('memory:3','检索测试'))+hint('在“预览影响 → 纠正预览”起草。关闭窗口会清空草稿，原话保持不变。')
       case 2:return review('people','人物与关系','查看已经逐条审核的主人印象。')+card('资料范围',moduleRow('persona','关系卡只在对应的私聊中使用','people')+moduleRow('group','核对群聊上下文、印象与分享授权','chat'))+hint('不展示未获准的群成员资料，也不按昵称合并跨平台身份。')
       case 3:return review('search','检索测试','在允许查看的原话、日记和人物印象中查找文字。')+hint('搜索只在当前解锁的内容中进行。这里不运行聊天召回，也不把搜索词发给模型或群聊。')
       case 4:return card('周记',item('pen','尚未接入周记服务','现在可以按日期回看经过审核的日记。'),go('daily:1','查看日记'))
@@ -139,7 +139,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css}){
   function system(){
     if(sub===1)return ''
     if(sub===2)return card('界面',item('photo','首页背景','在 Q 版与拟人版之间选择，头像同步更新。','','data-bg-open')+item('restore','本机偏好','仅保存内置背景编号。浏览器禁用存储时，选择只在本次页面生效。'))
-    return card('关于此界面',item('star','Agent Soul 159',demo?'离线示例使用虚构内容，不连接账号或模型。':'当前为插件主界面。状态来自宿主，查看私人资料需要独立授权。')+item('system','模块管理','进入接入检查查看权限、状态及临时暂停选项。','','data-go="system:1"')+item('memory','资料来源','只有通过来源与访问核验的内容才可查看。未接入的功能不使用示例填充。','','data-go="memory:1"'))
+    return card('关于此界面',item('star','Agent Soul 160',demo?'离线示例使用虚构内容，不连接账号或模型。':'当前为插件主界面。状态来自宿主，查看私人资料需要独立授权。')+item('system','模块管理','进入接入检查查看权限、状态及临时暂停选项。','','data-go="system:1"')+item('memory','资料来源','只有通过来源与访问核验的内容才可查看。未接入的功能不使用示例填充。','','data-go="memory:1"'))
   }
   function draw(){
     for(const btn of root.querySelectorAll('[data-nav]'))btn.setAttribute('aria-pressed',String(btn.dataset.nav===page))

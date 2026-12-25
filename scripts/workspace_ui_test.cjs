@@ -30,13 +30,14 @@ async function testWidth(browser,width,height){
     async function check(label){
       const problems=await p.evaluate(key=>{
         const issues=[]
-        const regions='.as-workspace,.ws-main,.ws-cover,.ws-nav,.as148,.checks,dialog[open],.book-paper,.book-nav,.book-results,.book-hit,.effect-grid'
+        const regions='.as-workspace,.ws-main,.ws-cover,.ws-nav,.as148,.checks,dialog[open],.book-paper,.book-nav,.book-results,.book-hit,.effect-grid,.book-draft,.draft-original,.draft-checks'
         for(const el of [document.documentElement,...document.querySelectorAll(regions)]){
           if(el.clientWidth && el.scrollWidth>el.clientWidth+1)
             issues.push((el.className||el.tagName)+' '+el.scrollWidth+' > '+el.clientWidth)
         }
         const writes=[...document.forms].filter(f=>!f.querySelector('input[type=password],input.book-search'))
-        if(writes.length || document.querySelector('textarea,[contenteditable=true],input:not([type=password],[type=date],.book-search)'))issues.push('unexpected editor')
+        const editors=[...document.querySelectorAll('textarea,[contenteditable=true],input:not([type=password],[type=date],.book-search)')]
+        if(writes.length || editors.some(el=>!el.matches('dialog[open] .book-draft textarea, dialog[open] .book-draft input[type=checkbox]')))issues.push('unexpected editor')
         if(sessionStorage.length || Object.keys(localStorage).some(k=>k!==key) ||
           (localStorage.length && !['chibi','portrait'].includes(localStorage.getItem(key))))issues.push('unexpected browser storage')
         return issues
@@ -113,6 +114,35 @@ async function testWidth(browser,width,height){
         if(width===1366)await shot('impact')
         await book.locator('[data-mode=correct]').click()
         assert.match(await book.innerText(),/还需核对的同源记忆/)
+        await book.locator('[data-book=draft]').click()
+        const draft=book.locator('.book-draft'),editor=draft.locator('textarea'),verify=draft.locator('[data-book=recheck]')
+        assert(await verify.isDisabled())
+        await editor.fill('窗边的薄荷今天长出了四片新叶')
+        const checks=draft.locator('input[type=checkbox]')
+        assert.equal(await checks.count(),5)
+        for(const el of await checks.all())await el.check()
+        assert(await verify.isDisabled())
+        const wording='窗边的薄荷今天长出了五片新叶。'
+        await editor.fill(wording)
+        assert.equal(await draft.locator('input:checked').count(),0)
+        for(const el of await checks.all()){
+          assert(await verify.isDisabled())
+          await el.check()
+        }
+        await verify.click()
+        assert.match(await draft.locator('.draft-status').innerText(),/离线复核完成.*未写入/)
+        assert.equal(await draft.locator('.draft-original p').innerText(),'窗边的薄荷今天长出了四片新叶')
+        await check('draft')
+        if(width===1366 || width===390){
+          await book.locator('.book-paper').evaluate(el=>el.scrollTop=0)
+          await shot('draft-'+width)
+        }
+        await editor.fill('正在修改的另一份草稿')
+        assert(await verify.isDisabled())
+        await draft.locator('[data-book=discard]').click()
+        await book.locator('[data-book=draft]').click()
+        assert.equal(await editor.inputValue(),'')
+        await draft.locator('[data-book=discard]').click()
         await book.locator('[data-book=back]').click()
         assert.equal(await field.inputValue(),'薄荷')
       }

@@ -9,6 +9,7 @@ import {pathToFileURL} from 'node:url'
 import {ensureMemorydSchema} from '../packages/core-memoryd/schema.mjs'
 import {stageOwner,transitionOwner,preserveOwner,resumeOwner,verifyOwnerCopy} from '../packages/core-memoryd/owner-migration.mjs'
 import {ownerLocation,openWriter} from '../packages/core-memoryd/owner-writer.mjs'
+import {readNotebookIndex,readOwnerImpact} from '../packages/core-memoryd/owner-notebook.mjs'
 
 const base=mkdtempSync(join(tmpdir(),'migrate-owner-'))
 const path=join(base,'old.db'), queuePath=join(base,'write-queue.jsonl')
@@ -161,14 +162,45 @@ try {
   assert.equal(current.prepare("SELECT count(*) n FROM raw_messages WHERE content LIKE '%保密前缀%' OR content LIKE '%其他人%'").get().n,0)
   assert.equal(current.prepare('SELECT count(*) n FROM memory_evidence WHERE resolved=0').get().n,1)
   assert.equal(current.prepare('SELECT count(*) n FROM memory_tombstones').get().n,1)
+  // A valid older backup must not authorize the frozen primary after any revocation.
+  // These two facts share a batch and timestamp, but have different input/output pairs.
+  const rows=['我喜欢画海鸥','我喜欢画灯塔'].map((text,i)=>({
+    input:key(99+2*i),output:key(100+2*i),text,at:now,
+  }))
+  const items=rows.map(({text},source)=>({source,kind:'fact',quote:text}))
+  assert.equal(writer.save(rows,'one',{items},()=>true).fact,2)
+  writer.close()
+  const preview={...use,channels:{onebot:{...use.channels.onebot,paused:false,ownerWriter:'disabled',
+    allowReflection:false,allowOwnerContext:true,readOwnerStore:true,allowedPrivateUsers:['10'],
+    notebook:{enabled:true,readOwnerStore:true}}}}
+  const secret=Buffer.alloc(32,1)
+  const notes=()=>readNotebookIndex(preview,Date.now(),secret).memories
+  const check=ref=>readOwnerImpact(preview,Date.now(),secret,ref)
+  const native=notes().filter(m=>m.source==='native')
+  const [kept,revoked]=rows.map(r=>native.find(m=>m.text===r.text).ref)
+  assert.deepEqual(check(revoked).related,[])
+  const prior=await preserveOwner(use,batch.id,base)
+  assert.equal(prior.counts.addedFacts,2)
+  assert.throws(()=>check(revoked),/owner notebook unavailable/)
+  resumeOwner(use,batch.id,prior)
+  writer=openWriter(use)
+  assert(writer.revokeMessage(rows[1].output))
+  assert.throws(()=>check(revoked),/owner notebook unavailable/)
+  assert.equal(check(kept).counts.facts,1)
   assert(writer.revokeMessage(key(77)))
   assert.deepEqual(read('明天去公园放风筝').plans,[])
   assert.deepEqual(read('蓝色风筝').memories,[])
   const fruit=current.prepare('SELECT id FROM memories WHERE legacy_id=3').get().id
   assert(writer.forget(fruit))
   assert.equal(current.prepare('SELECT count(*) n FROM memory_tombstones').get().n,3)
-  const rows=[{input:key(99),output:key(100),text:'我喜欢画海鸥',at:now}]
-  writer.save(rows,'one',{items:[{source:0,kind:'fact',quote:rows[0].text}]},()=>true)
+  const checkMarkers=store=>{
+    const markers=store.prepare('SELECT legacy_id,reason FROM memory_tombstones ORDER BY legacy_id').all()
+    assert.deepEqual(markers.map(r=>[r.legacy_id,r.reason]),[[1,'revoked'],[2,'legacy'],[3,'revoked']])
+    assert.equal(store.prepare('SELECT count(*) n FROM owner_revoked').get().n,3)
+    assert.equal(store.prepare("SELECT count(*) n FROM memories WHERE status='retired' AND content=''").get().n,3)
+    assert.equal(store.prepare('SELECT count(*) n FROM raw_messages WHERE content=?').get(rows[1].text).n,0)
+  }
+  checkMarkers(current)
   assert.deepEqual(read('画海鸥').memories,['我喜欢画海鸥'])
   writer.close()
   assert(transitionOwner(use,old,batch.id,'inspect').changed)
@@ -178,16 +210,33 @@ try {
   assert(copy.changed)
   assert.equal(copy.counts.addedFacts,1)
   assert.equal(copy.counts.tombstones,3)
-  assert.equal(copy.counts.retiredFacts,2)
+  assert.equal(copy.counts.retiredFacts,3)
+  assert.equal(copy.counts.revocations,3)
+  assert.notEqual(copy.digest,prior.digest)
+  assert.deepEqual(verifyOwnerCopy(use,batch.id,prior.file,prior.digest),prior.counts)
+  assert.throws(()=>resumeOwner(use,batch.id,prior),/primary changed after backup/)
+  assert.equal(current.prepare('SELECT state FROM owner_handoff').get().state,'frozen')
+  assert.throws(()=>check(kept),/owner notebook unavailable/)
+  checkMarkers(current)
   assert.throws(()=>openWriter(use),/not active/)
   assert.throws(()=>verifyOwnerCopy(use,batch.id,copy.file,'wrong'),/verification/)
   assert.throws(()=>resumeOwner(use,batch.id,{...copy,file:file(use)}),/independent/)
   const recovered=new DatabaseSync(copy.file,{readOnly:true})
   assert.equal(recovered.prepare("SELECT count(*) n FROM memories WHERE status='active' AND content='我喜欢画海鸥'").get().n,1)
   assert.equal(recovered.prepare("SELECT count(*) n FROM memories WHERE status='active' AND content LIKE '%风筝%'").get().n,0)
+  checkMarkers(recovered)
   recovered.close()
   resumeOwner(use,batch.id,copy)
+  checkMarkers(current)
+  assert.deepEqual(notes().filter(m=>m.source==='native'),native.filter(m=>m.ref===kept))
+  assert.throws(()=>check(revoked),/owner notebook unavailable/)
+  assert.equal(check(kept).counts.facts,1)
   writer=openWriter(use)
+  assert.deepEqual(writer.pending(rows),[])
+  assert.deepEqual(read('画灯塔').memories,[])
+  assert.deepEqual(read('蓝色风筝').memories,[])
+  assert.deepEqual(read('喜欢吃橘子').memories,[])
+  console.log('PASS stale verified backup rejected, revocation and tombstones survive resume, sibling source preserved')
   assert.deepEqual(read('画海鸥').memories,['我喜欢画海鸥'])
   writer.close()
   console.log('PASS frozen native backup reopened and verified, independent snapshot required, original resumed without losing new facts or revocations')

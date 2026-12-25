@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = resolve(process.argv[2] || fileURLToPath(new URL('..', import.meta.url)))
 const load = name => import(pathToFileURL(join(root, 'packages/core-memoryd', name + '.mjs')))
 const { initializeOwnerDb, openWriter, ownerLocation } = await load('owner-writer')
-const { readNotebookIndex, readOwnerImpact } = await load('owner-notebook')
+const { readNotebookIndex, readOwnerImpact, readCorrectionSnapshot } = await load('owner-notebook')
 
 const now = Date.now()
 const secret = randomBytes(32)
@@ -109,6 +109,7 @@ function checkSource(ref, related, source) {
   assert.equal(find(index(), sibling), undefined)
   denied(() => impact(related))
   assert.deepEqual(impact(ref), { counts, related: [], unlisted: true })
+  denied(() => readCorrectionSnapshot(cfg, now, secret, ref))
   evidence.run(null, sibling)
 
   // The displayed fact stays identical, but its confirmed reply is no longer the same.
@@ -120,6 +121,7 @@ function checkSource(ref, related, source) {
   for (const key of [source.input, source.output]) {
     db.prepare('INSERT INTO owner_revoked VALUES(?, ?)').run(key, now)
     denied(() => impact(ref))
+    denied(() => readCorrectionSnapshot(cfg, now, secret, ref))
     assert.equal(find(index(), sibling), undefined)
     db.prepare('DELETE FROM owner_revoked WHERE key=?').run(key)
   }
@@ -155,6 +157,69 @@ function totals() {
   }
 }
 
+function checkSnapshot(ref, related) {
+  const snap = (cfgOverride = cfg, time = now) => readCorrectionSnapshot(cfgOverride, time, secret, ref)
+  const before = readOnly(() => snap())
+  assert.match(before.snapshot, /^[0-9a-f]{64}$/)
+  assert.deepEqual(before, {
+    selected: { text: selected, at: now - 1000, source: 'native', ref },
+    impact: { schema: 1, ref, counts, related: [related], unlisted: false },
+    snapshot: before.snapshot, writerActive: false,
+  })
+  assert.deepEqual(readOnly(() => snap()), before)
+  denied(() => snap(settings({ revision: 'new-revision' })))
+  denied(() => snap(settings({ paused: true })))
+  denied(() => readCorrectionSnapshot(cfg, now, randomBytes(32), ref))
+  const preview = settings({ ownerWriter: 'disabled', deliveryEnabled: false, allowReflection: false })
+  assert.equal(snap(preview).writerActive, false)
+  assert.notEqual(snap(preview).snapshot, before.snapshot)
+
+  // A different connection must not see a partial update. Once committed,
+  // the same number of links no longer means the reviewed state is current.
+  const changeDue = db.prepare('UPDATE open_loops SET due_at=? WHERE title=?')
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    assert.equal(changeDue.run(now + 10000, plan).changes, 1)
+    assert.deepEqual(snap(), before)
+    db.exec('COMMIT')
+  } finally { if (db.isTransaction) db.exec('ROLLBACK') }
+  assert.deepEqual(snap().impact, before.impact)
+  assert.notEqual(snap().snapshot, before.snapshot)
+  changeDue.run(null, plan)
+  changeDue.run(now + 10000, kept)
+  assert.deepEqual(snap(), before, 'another input in the batch is outside this scope')
+  changeDue.run(null, kept)
+  for (const [sql, target] of [
+    ['UPDATE memory_evidence SET note=? WHERE memory_id=(SELECT id FROM memories WHERE content=?)', sibling],
+    ['UPDATE expressions SET meaning=? WHERE content=?', expression],
+    ['UPDATE working_mind SET note=? WHERE content=?', '合成的共同心境，只与前两条输入有关。'],
+  ]) {
+    const update = db.prepare(sql)
+    assert.equal(update.run('仅改内容，数量不变', target).changes, 1)
+    assert.deepEqual(snap().impact, before.impact)
+    assert.notEqual(snap().snapshot, before.snapshot)
+    update.run(null, target)
+    assert.deepEqual(snap(), before)
+  }
+
+  let firstLease
+  withWriter(() => {
+    const held = snap()
+    firstLease = held.snapshot
+    assert.equal(held.writerActive, true)
+    assert.equal(snap(preview).writerActive, false)
+    assert.notEqual(firstLease, before.snapshot)
+    const expiry = db.prepare('SELECT until_ms FROM owner_writer WHERE slot=1').get().until_ms
+    db.prepare('UPDATE owner_writer SET until_ms=until_ms+10 WHERE slot=1').run()
+    assert.deepEqual(snap(), held, 'routine lease renewals are not a new writer')
+    const expired = snap(cfg, expiry + 10)
+    assert.equal(expired.writerActive, false)
+    assert.notEqual(expired.snapshot, firstLease)
+  })
+  withWriter(() => assert.notEqual(snap().snapshot, firstLease, 'new writer acquired a different lease'))
+  assert.deepEqual(readOnly(() => snap()), before)
+}
+
 function compareForget() {
   const list = readOnly(() => index())
   assert.deepEqual(Object.keys(list).sort(), ['memories', 'truncated'])
@@ -186,6 +251,7 @@ function compareForget() {
     return result
   })
 
+  checkSnapshot(ref, related)
   const before = totals()
   withWriter(writer => assert.equal(writer.forget(source.id), true))
   const after = totals()
@@ -196,6 +262,7 @@ function compareForget() {
   readOnly(() => {
     denied(() => impact(ref))
     denied(() => impact(related))
+    denied(() => readCorrectionSnapshot(cfg, now, secret, ref))
     assert.deepEqual(index().memories, list.memories.filter(m => [other, separate].includes(m.text)))
     assert.equal(impact(otherRef).counts.minds, 0)
     assert.equal(impact(independentRef).counts.minds, 1)
@@ -223,6 +290,7 @@ function checkLimit() {
     assert.equal(list.memories.length, 200)
     assert.equal(list.memories.at(-1).ref, first)
     denied(() => impact(beyond))
+    denied(() => readCorrectionSnapshot(cfg, now, secret, first))
     assert.deepEqual(impact(first), {
       counts: { facts: 2, plans: 0, closedPlans: 0, quotes: 2, expressions: 0, minds: 0 },
       related: [], unlisted: true,
@@ -241,6 +309,7 @@ try {
   withWriter(seed)
   compareForget()
   checkLimit()
+  console.log('PASS correction snapshot, hidden links, transaction isolation, same-count changes and writer renewal')
   console.log('PASS owner impact read-only access, source isolation, stale refs, visible limit and writer parity')
 } finally {
   db?.close()

@@ -18,6 +18,7 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
   const diary='今天我看见一只小风车。 <img src=x onerror=alert(1)>'
   const impression='喜欢做纸模型，也愿意慢慢教人。'
   const hidden='这条未获同意的记录不应出现'
+  const proposed='风车移到了向阳的书架上'
   const credential=randomBytes(32).toString('hex')
   const config=structuredClone(cfg)
   const dataDir=join(dir,'book-data')
@@ -72,7 +73,16 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
   const observe=req=>{
     if(req.url().startsWith(base+'/api/agent-soul-runtime/notebook'))requests++
     const payload=decodeURIComponent(req.url())+' '+(req.postData()||'')
-    if(['小风车','窗台边','未获同意','纸模型'].some(word=>payload.includes(word)))leaked.push(req.method())
+    if(['小风车','窗台边','未获同意','纸模型',proposed].some(word=>payload.includes(word)))leaked.push(req.method())
+    if(req.url().startsWith(base+'/api/agent-soul-runtime/notebook/correction')){
+      // Only opaque references may travel to the server, including during the background refresh.
+      const body=req.postDataJSON()
+      const fields=Object.keys(body).sort().join(',')
+      if(req.method()!=='POST' || !req.url().endsWith('/notebook/correction') ||
+         !['key,ref,revision','digest,key,ref,revision'].includes(fields) ||
+         body.key!==credential || body.revision!==status.revision || !/^[0-9a-f]{64}$/.test(body.ref) ||
+         ('digest' in body && !/^[0-9a-f]{64}$/.test(body.digest)))leaked.push('unexpected correction payload')
+    }
   }
   p.on('request',observe)
   const workspace=p.locator('.as-workspace[aria-busy=false]')
@@ -99,13 +109,14 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
       const contents=document.querySelector('#app').textContent
       const fields=Array.from(document.querySelectorAll('input,textarea'),el=>el.value)
       return secrets.every(s=>!contents.includes(s)&&!fields.some(value=>value.includes(s)))
-    },[credential,quote,diary,impression,hidden,'小风车','窗台边','纸模型'])
+    },[credential,quote,diary,impression,hidden,proposed,'小风车','窗台边','纸模型'])
     assert(cleared)
-    assert.equal(await p.locator('.book-entry,.book-search,.book-results,.book-hit').count(),0)
+    assert.equal(await p.locator('.book-entry,.book-search,.book-results,.book-hit,.book-draft,.draft-status').count(),0)
   }
   // Older runtimes still serve a v1 notebook without references or preview controls.
   const oldState={...status}
   delete oldState.notebookImpact
+  delete oldState.notebookCorrection
   const statusPath='**/api/agent-soul-runtime/status'
   const legacyStatus=route=>route.fulfill({json:oldState})
   await p.route(statusPath,legacyStatus)
@@ -200,8 +211,51 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
   assert.deepEqual(await book.locator('[data-count]').allTextContents(),['1','3','1','0','1','1'])
   assert.match(await book.locator('.effect-manual').innerText(),/1 篇日记、1 条人物印象/)
   assert(!(await p.content()).includes(ref))
-  await book.locator('[data-mode=correct]').click()
-  assert.match(await book.locator('.effect-note').innerText(),/逐项核对/)
+  const draft=book.locator('.book-draft')
+  const recheck=book.locator('[data-book=recheck]')
+  const correctionResponse=checking=>p.waitForResponse(r=>r.url().endsWith('/notebook/correction') &&
+    Object.hasOwn(r.request().postDataJSON(),'digest')===checking)
+  async function prepareDraft(){
+    await book.locator('[data-mode=correct]').click()
+    assert.match(await book.locator('.effect-note').innerText(),/逐项核对/)
+    const started=correctionResponse(false)
+    await press('draft')
+    const received=await started
+    assert.equal(received.status(),200)
+    assert.equal(received.headers()['cache-control'],'no-store')
+    assert.equal(received.request().postDataJSON().ref,ref)
+    const fields=draft.locator('input[type=checkbox]')
+    const editor=draft.locator('textarea')
+    await editor.waitFor()
+    assert(await recheck.isDisabled())
+    assert.equal(await draft.locator('input:checked').count(),0)
+    await editor.fill(proposed)
+    const count=await fields.count()
+    assert(count>=2)
+    for(let i=0;i<count;i++){
+      assert(await recheck.isDisabled())
+      await fields.nth(i).check()
+    }
+    assert(await recheck.isEnabled())
+    assert(!(await p.content()).includes(ref))
+    assert(!(await p.evaluate(()=>JSON.stringify([Object.entries(localStorage),Object.entries(sessionStorage)]))).includes(proposed))
+    return (await received.json()).digest
+  }
+  const digest=await prepareDraft()
+  assert.match(digest,/^[0-9a-f]{64}$/)
+  const checked=correctionResponse(true)
+  await press('recheck')
+  const verified=await checked
+  assert.equal(verified.status(),200)
+  assert.equal(verified.request().postDataJSON().digest,digest)
+  await book.locator('.draft-status').filter({hasText:'未写入'}).waitFor()
+  assert(!(await p.content()).includes(digest))
+  await press('lock')
+  await clean()
+  assert.equal((await unlock(credential)).status(),200)
+  assert.equal(await book.locator('.book-quote p').textContent(),quote)
+  await inspect()
+  await book.locator('.effect-grid').waitFor()
   await press('back')
   assert.equal(await book.locator('input[type=date]').inputValue(),day)
   await tab('people')
@@ -241,6 +295,8 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
   await search.fill('窗台边')
   await book.locator('.book-hit .book-preview').click()
   await book.locator('.effect-grid').waitFor()
+  // Revocation while editing must erase both the original quote and its unsent draft.
+  await prepareDraft()
   const revoke=openWriter(admin)
   try {assert(revoke.revokeMessage(msg(9)))} finally {revoke.close()}
   await book.locator('input[type=password]').waitFor({timeout:11000})
@@ -307,5 +363,6 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
   assert.deepEqual(await p.evaluate(()=>[Object.entries(localStorage),Object.entries(sessionStorage)]),[[['agent-soul.cover.v1','portrait']],[]])
   p.off('request',observe)
   assert.deepEqual(leaked,[])
+  console.log('PASS correction draft stays local, explicit checks, authenticated recheck, lock and withdrawal cleanup')
   console.log('PASS DSH home shortcuts, local authorized search and navigation, v1 and v2, impact counts, escaped text, withdrawal lock, late reply, stale review and unmount')
 }

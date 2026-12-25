@@ -175,10 +175,7 @@ const impactSql = `
   GROUP BY category
 `
 
-function impactFor(db, identity, rows, ref) {
-  const requested = Buffer.from(ref, 'hex')
-  const selected = rows.find(row => timingSafeEqual(Buffer.from(row.ref, 'hex'), requested))
-  if (!selected) unavailable()
+function impactFor(db, identity, rows, selected) {
   const { batch, input, output, source, at, processed_at } = selected
   const migrated = source === 'migration'
   const { selfId, ownerId, ownerRef, character } = identity
@@ -198,6 +195,43 @@ function impactFor(db, identity, rows, ref) {
   // Conflicting links suppress the entire aggregate, including the selected fact.
   if (counts.facts < related.length + 1 || counts.quotes < 1) unavailable()
   return { counts, related, unlisted: counts.facts > related.length + 1 }
+}
+
+// Recompute the source, affected records and lease in the same read transaction.
+// Keep raw IDs, lease tokens and non-visible content inside the keyed snapshot.
+function correctionSnapshot(db, c, now, secret, selected, impact) {
+  const { counts, related, unlisted } = impact
+  if (unlisted || counts.facts !== related.length + 1) unavailable()
+  const { text, at, source, ref, batch, input } = selected
+  const { token, until_ms } = db.prepare('SELECT token,until_ms FROM owner_writer WHERE slot=1').get()
+  const lease = nonempty(token) && Number.isSafeInteger(until_ms) && until_ms > now ? token : null
+  // This is an observation only. A future write must prove ownership again.
+  const writerActive = c.ownerWriter === 'agent-soul' && lease !== null
+  const mac = createHmac('sha256', secret)
+  const bind = value => mac.update(JSON.stringify(value)).update('\0')
+  bind(['owner-correction-snapshot-v1', selected, impact, c.ownerWriter, lease])
+  const scope = 'batch=? AND (source=? OR source IS NULL)'
+  for (const link of db.prepare('SELECT * FROM owner_artifact WHERE ' + scope + ' ORDER BY kind,item').iterate(batch, input))
+    bind(['link', link])
+  // Equal counts can mask a changed title, due time, evidence note or shared mood.
+  // Only these fixed tables participate. No table name comes from the request.
+  for (const [kind, table, expected] of [
+    ['fact', 'memories', counts.facts], ['quote', 'raw_messages', counts.quotes],
+    ['plan', 'open_loops', counts.plans + counts.closedPlans], ['expression', 'expressions', counts.expressions],
+    ['mind', 'working_mind', counts.minds], ['fact', 'memory_evidence', counts.facts],
+  ]) {
+    const key = table === 'memory_evidence' ? 'memory_id' : 'id'
+    const query = 'SELECT * FROM ' + table + ' WHERE ' + key +
+      ' IN (SELECT item FROM owner_artifact WHERE ' + scope + ' AND kind=?) ORDER BY id'
+    let seen = 0
+    for (const row of db.prepare(query).iterate(batch, input, kind)) {
+      bind([table, row])
+      seen++
+    }
+    if (seen !== expected) unavailable()
+  }
+  return { selected: { text, at, source, ref }, impact: { schema: 1, ref, ...impact },
+    snapshot: mac.digest('hex'), writerActive }
 }
 
 function readNotebook(cfg, now, index) {
@@ -226,7 +260,13 @@ function readNotebook(cfg, now, index) {
           .update(JSON.stringify(['owner-notebook-v1', binding, c.handoffId, c.sessionId, c.revision, row]))
           .digest('hex')
       }
-      if (impact) return impactFor(db, identity, rows, index.ref)
+      if (impact) {
+        const requested = Buffer.from(index.ref, 'hex')
+        const selected = rows.find(row => timingSafeEqual(Buffer.from(row.ref, 'hex'), requested))
+        if (!selected) unavailable()
+        const result = impactFor(db, identity, rows, selected)
+        return index.correction ? correctionSnapshot(db, c, now, index.secret, selected, result) : result
+      }
     }
     const memories = rows.map(({ text, at, source, ref }) =>
       index ? { text, at, source, ref } : { text, at, source })
@@ -245,6 +285,10 @@ export function readOwnerNotes(cfg, now = Date.now()) {
 
 export function readNotebookIndex(cfg, now, secret) {
   return readNotebook(cfg, now, { secret })
+}
+
+export function readCorrectionSnapshot(cfg, now, secret, ref) {
+  return readNotebook(cfg, now, { secret, ref, correction: true })
 }
 
 export function readOwnerImpact(cfg, now, secret, ref) {

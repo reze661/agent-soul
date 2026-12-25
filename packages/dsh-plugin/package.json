@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-soul",
-  "version": "1.2.0-dev.159",
+  "version": "1.2.0-dev.160",
   "description": "Agent Soul owner-scoped QQ runtime for DeepSeek Harness",
   "type": "module",
   "license": "MIT",

@@ -36,6 +36,7 @@ export function createNotebook(root,api,demo,css) {
     pending=null
     key=''; day=''; tab='diary'; data=null; expires=0
     query=''; limit=batch
+    discardDraft()
     selected=''; impact=null; mode='forget'; scroll=0
     for (const el of panel.querySelectorAll('input')) el.value=''
     panel.replaceChildren()
@@ -191,7 +192,113 @@ export function createNotebook(root,api,demo,css) {
     }
     searchResults()
   }
+  // Only opaque references go to the host. The wording lives in a single textarea.
+  let canDraft=false,draft=null
+  function discardDraft() {
+    const editor=pick('.book-draft textarea')
+    if (editor) editor.value=''
+    for (const check of panel.querySelectorAll('.book-draft input')) check.checked=false
+    draft=null
+  }
+  function draftMatches(v,previous) {
+    return v?.schema===1 && v.kind==='correction-draft' && v.ref===selected &&
+      v.revision===revision && refOK(v.digest) && typeof v.writerActive==='boolean' &&
+      !impact.unlisted && impact.counts.facts===impact.related.length+1 &&
+      JSON.stringify(v.related)===JSON.stringify(impact.related) &&
+      Object.keys(impact.counts).every(k=>v.counts?.[k]===impact.counts[k]) &&
+      v.rechecked===!!previous && (!previous ||
+        (previous.digest===v.digest && previous.writerActive===v.writerActive))
+  }
+  function paintDraft(paper) {
+    const r=data.memories.find(row=>row.ref===selected)
+    const box=add(paper,'section','book-draft','')
+    const top=add(box,'div','effect-head','')
+    add(top,'button','','‹  放弃草稿').dataset.book='discard'
+    add(top,'strong','','纠正草稿')
+    add(top,'small','','仅此窗口')
+    const original=add(box,'div','draft-original','')
+    add(original,'small','',source(r,true))
+    add(original,'p','',r.text)
+    const label=add(box,'label','draft-label','')
+    const row=add(label,'span','draft-title','')
+    add(row,'strong','','我想更正为')
+    const count=add(row,'small','','')
+    const field=add(label,'textarea','','')
+    field.rows=2
+    field.placeholder='写下现在准确的说法，原话会保留'
+    field.autocomplete='off'
+    field.setAttribute('autocorrect','off')
+    field.spellcheck=false
+    field.autocapitalize='off'
+    field.maxLength=240
+    const scope=add(box,'div','draft-checks','')
+    const c=impact.counts
+    const labels=['我已对照原话，核实说话人和时间。']
+    for (const ref of impact.related) {
+      const item=data.memories.find(m=>m.ref===ref)
+      labels.push('保留同源记忆「'+item.text+'」')
+    }
+    const summary=[['plans','条未结约定'],['closedPlans','条已结约定'],['expressions','条表达'],['minds','条心境']]
+      .filter(([k])=>c[k]).map(([k,name])=>c[k]+' '+name).join('、')
+    if (summary) labels.push('我知道还有 '+summary+'，需要另行核对。')
+    if (impact.legacy.configured) labels.push('旧日记和人物印象要单独核对。')
+    labels.push('只核对这份草稿，保留原话和其他记录。')
+    const checks=labels.map(text=>{
+      const line=add(scope,'label','','')
+      const input=add(line,'input','','')
+      input.type='checkbox'
+      input.autocomplete='off'
+      add(line,'span','',text)
+      return input
+    })
+    const foot=add(box,'div','draft-actions','')
+    const status=add(foot,'div','draft-status','')
+    status.setAttribute('role','status')
+    const next=add(foot,'button','primary','复核来源')
+    next.dataset.book='recheck'
+    const message=demo?'离线练习 · 仅使用虚构资料':'草稿文字留在这里，关闭后清空。'
+    function update(edited) {
+      if (edited) for (const check of checks) check.checked=false
+      const value=field.value.trim()
+      count.textContent=field.value.length+' / 240'
+      const same=value===r.text.trim()
+      const invalid=value.length<2 || same || !value.isWellFormed() || /[\p{Cc}\p{Cf}]/u.test(value)
+      next.disabled=invalid || checks.some(check=>!check.checked)
+      status.textContent=same?'请写下与原话不同的内容。':value && invalid?'请填写至少两个字符，使用单行文字。':message
+      status.classList.remove('checked')
+    }
+    field.oninput=()=>update(true)
+    for (const check of checks) check.onchange=()=>update(false)
+    update(false)
+    paper.scrollTop=0
+    field.focus({preventScroll:true})
+  }
+  function checkedDraft() {
+    const status=pick('.draft-status')
+    status.textContent=(demo?'离线复核完成':draft.writerActive?'来源一致，当前写入租约有效':'来源一致，当前为只读模式')+' · 未写入'
+    status.classList.add('checked')
+    pick('[data-book=recheck]').disabled=true
+  }
+  function draftAction(recheck) {
+    if (!canDraft || !selected || mode!=='correct' || !impact || impact.unlisted || recheck!==!!draft) return
+    interrupt()
+    if (demo) {
+      if (recheck) return checkedDraft()
+      draft={writerActive:false}
+      return paint()
+    }
+    if (recheck) {
+      for (const el of panel.querySelectorAll('.book-draft textarea,.book-draft input,[data-book=recheck]')) el.disabled=true
+      pick('.draft-status').textContent='正在复核来源和关联记录…'
+    } else {
+      const trigger=pick('[data-book=draft]')
+      trigger.textContent='正在核对…'
+      trigger.disabled=true
+    }
+    void read(recheck?'recheck':'draft')
+  }
   function paintImpact(paper) {
+    if (draft) return paintDraft(paper)
     const heading=add(paper,'div','effect-head','')
     add(heading,'button','','‹  返回').dataset.book='back'
     add(heading,'strong','','影响预览')
@@ -213,6 +320,14 @@ export function createNotebook(root,api,demo,css) {
       ? '只纠正这条记忆时，需逐项核对同一来源的其他记录。这里不会改写原话，也不会替换其他内容。'
       : '按现有遗忘规则，整条来源消息下的记忆会一起失效。下方统计包含你选中的这一条。'
     add(paper,'p','book-note effect-note',note)
+    if (correcting && canDraft) {
+      const launch=add(paper,'div','draft-launch','')
+      if (impact.unlisted) add(launch,'small','','有同源记忆暂不可见，无法起草。')
+      else {
+        add(launch,'small','','草稿仅在本窗口保留，关闭后清空。')
+        add(launch,'button','primary','起草纠正').dataset.book='draft'
+      }
+    }
     const c=impact.counts
     const grid=add(paper,'dl','effect-grid','')
     for (const [k,label] of [['facts','记忆'],['quotes','原话片段'],['plans','未结约定'],['closedPlans','已结约定'],['expressions','表达习惯'],['minds','心境记录']]) {
@@ -336,7 +451,7 @@ export function createNotebook(root,api,demo,css) {
     pick('[data-book=back]').focus({preventScroll:true})
     if (!demo) void read()
   }
-  async function read() {
+  async function read(action='refresh') {
     if (pending || !panel.open || demo) return
     clearTimeout(poll)
     const req=pending=new AbortController()
@@ -363,7 +478,21 @@ export function createNotebook(root,api,demo,css) {
       }
       if (!current()) return
       if (document.hidden || Date.now()>=expires) return close()
-      if (JSON.stringify(data)!==JSON.stringify(value) || JSON.stringify(impact)!==JSON.stringify(result)) {
+      const changed=JSON.stringify(data)!==JSON.stringify(value) || JSON.stringify(impact)!==JSON.stringify(result)
+      if (draft || action==='draft') {
+        if (changed) throw Error()
+        const previous=draft
+        const check=await post('/correction',{ref:target,...(previous?{digest:previous.digest}:{})})
+        if (!current()) return
+        if (document.hidden || Date.now()>=expires) return close()
+        if (!draftMatches(check,previous)) throw Error()
+        draft=check
+        if (!previous) paint()
+        if (action==='recheck') {
+          for (const el of panel.querySelectorAll('.book-draft textarea,.book-draft input')) el.disabled=false
+          checkedDraft()
+        }
+      } else if (changed) {
         const focus=document.activeElement?.dataset?.book==='back'
         impact=result
         show(value)
@@ -374,11 +503,12 @@ export function createNotebook(root,api,demo,css) {
       if (current()) lock(reason)
     } finally { if (pending===req) pending=null }
   }
-  function open(rev,enabled=false,start='diary') {
+  function open(rev,enabled=false,start='diary',corrections=false) {
     if (panel.open || document.hidden) return
     tab=tabs.includes(start)?start:'diary'
     revision=rev
     schema=enabled?2:1
+    canDraft=enabled && (corrections || !!demo)
     panel.showModal()
     if (demo) show(validate(demo.notebook))
     else lock()
@@ -391,6 +521,15 @@ export function createNotebook(root,api,demo,css) {
     if (!data) return
     if (a==='lock') return lock()
     if (a==='reload') return void read()
+    if (a==='draft' || a==='recheck') return draftAction(a==='recheck')
+    if (a==='discard') {
+      interrupt()
+      discardDraft()
+      paint()
+      pick('[data-book=draft]').focus()
+      if (!demo) void read()
+      return
+    }
     if (a==='clear-search') {
       const input=pick('.book-search')
       input.value=query=''
@@ -409,7 +548,9 @@ export function createNotebook(root,api,demo,css) {
     }
     if (targets.has(el)) return inspect(targets.get(el))
     if (el.dataset.mode && impact) {
+      interrupt()
       mode=el.dataset.mode
+      if (!demo) void read()
       paint()
       pick('[data-mode="'+mode+'"]').focus({preventScroll:true})
       return
@@ -417,6 +558,7 @@ export function createNotebook(root,api,demo,css) {
     const previous=selected
     if (previous) {
       interrupt()
+      discardDraft()
       selected=''; impact=null
     }
     if (a==='back') {
@@ -450,7 +592,7 @@ export function createNotebook(root,api,demo,css) {
   window.addEventListener('pagehide',close)
   return {
     open,
-    sync(s){if (panel.open && (s?.notebook!==true || s.phase!=='running' || s.revision!==revision || (schema===2 && s.notebookImpact!==true))) close()},
+    sync(s){if (panel.open && (s?.notebook!==true || s.phase!=='running' || s.revision!==revision || (schema===2 && s.notebookImpact!==true) || (canDraft && !demo && s.notebookCorrection!==true))) close()},
     dispose(){
       close()
       window.removeEventListener('pagehide',close)
