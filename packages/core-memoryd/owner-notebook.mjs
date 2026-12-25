@@ -1,5 +1,5 @@
 // A notebook read never acquires a writer lease, initializes a schema or opens a legacy file.
-import { createHash } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { lstatSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerLocation } from './owner-writer.mjs'
@@ -31,9 +31,10 @@ function checkAccess(c) {
       c.allowedPrivateUsers[0] !== c.ownerId) unavailable()
 }
 
-function checkHandoff(db, binding, handoffId) {
+function checkHandoff(db, binding, handoffId, impact) {
   const table = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
-  if (!requiredTables.every(name => table.get(name))) unavailable()
+  const tables = impact ? [...requiredTables, 'open_loops', 'expressions', 'working_mind'] : requiredTables
+  if (!tables.every(name => table.get(name))) unavailable()
   const handoff = db.prepare('SELECT id, binding, state FROM owner_handoff WHERE slot=1').get()
   const writer = db.prepare('SELECT binding FROM owner_writer WHERE slot=1').get()
   if (handoff?.state !== 'active' || handoff.id !== handoffId ||
@@ -64,7 +65,9 @@ const factsSql = `
     FROM owner_artifact WHERE kind IN ('fact', 'quote')
     GROUP BY kind, item HAVING count(*) = 1
   )
-  SELECT m.content AS text, r.at,
+  SELECT m.content AS text, r.at, m.id, m.legacy_id, m.created_at, m.t_from, m.evidence,
+    e.id AS evidence_id, e.created_at AS evidence_at, r.id AS message_id,
+    p.batch, p.input, p.output, p.session, p.at AS processed_at,
     CASE m.source_type WHEN 'migration' THEN 'migration' ELSE 'native' END AS source
   FROM single_evidence one
   JOIN memories m ON m.id = one.memory_id
@@ -114,22 +117,96 @@ function readFacts(db, { identity, binding }, handoffId, now) {
   db.function('complete_quote', options, completeQuote)
   db.function('fact_proof', options, (id, text, at, source) =>
     factProof(binding, handoffId, id, text, at, source))
-  const rows = db.prepare(factsSql).iterate({
+  return db.prepare(factsSql).all({
     $channel: ['onebot', selfId, 'private', ownerId].join(':'),
     $owner: ownerRef, $character: character, $now: now, $limit: LIMIT + 1,
   })
-  const memories = []
-  for (const { text, at, source } of rows) {
-    if (memories.length === LIMIT) return { memories, truncated: true }
-    memories.push({ text, at, source })
-  }
-  return { memories, truncated: false }
 }
 
-export function readOwnerNotes(cfg, now = Date.now()) {
+// Match owner-writer's forget -> revoke -> retire. Proof and review markers
+// are metadata, not additional entities. Never follow a link outside this set,
+// even when two inputs in the batch have the same timestamp or identical text.
+const impactSql = `
+  WITH affected AS (
+    SELECT kind, item FROM owner_artifact
+    WHERE batch = $batch AND (source = $input OR source IS NULL)
+      AND kind IN ('fact', 'plan', 'quote', 'expression', 'mind')
+  ), edges(child, child_id, parent, parent_id) AS (
+    SELECT 'fact', memory_id, 'quote', CAST(message_id AS TEXT)
+      FROM memory_evidence WHERE message_id IS NOT NULL
+    UNION ALL SELECT 'plan', id, 'quote', CAST(source_message_id AS TEXT)
+      FROM open_loops WHERE source_message_id IS NOT NULL
+    UNION ALL SELECT 'plan', id, 'fact', source_memory_id
+      FROM open_loops WHERE source_memory_id IS NOT NULL
+    UNION ALL SELECT 'expression', id, 'quote', CAST(source_message_id AS TEXT)
+      FROM expressions WHERE source_message_id IS NOT NULL
+  ), conflicts AS (
+    SELECT 1 FROM owner_processed WHERE output = $input OR input = $output
+    UNION ALL
+    SELECT 1 FROM owner_artifact a JOIN affected s USING (kind, item) WHERE a.batch <> $batch
+    UNION ALL
+    SELECT 1 FROM edges e
+      LEFT JOIN affected c ON c.kind = e.child AND c.item = e.child_id
+      LEFT JOIN affected p ON p.kind = e.parent AND p.item = e.parent_id
+      WHERE (c.item IS NULL) <> (p.item IS NULL)
+  )
+  SELECT CASE
+    WHEN a.kind = 'fact' AND m.character = $character AND m.owner_id = $owner AND m.owner_ref = $owner
+      AND m.source_channel = 'onebot' AND m.source_channel_id = $channel AND m.channel_id = $channel
+      AND m.visibility = 'private' AND m.source_type = $factSource THEN 'facts'
+    WHEN a.kind = 'plan' AND p.source_channel_id = $channel AND p.source = $planSource
+      AND (p.source_message_id IS NOT NULL OR p.source_memory_id IS NOT NULL)
+      THEN CASE p.status WHEN 'open' THEN 'plans' WHEN 'closed' THEN 'closedPlans' END
+    WHEN a.kind = 'quote' AND CAST(r.id AS TEXT) = a.item AND r.at = $at AND r.source = $quoteSource
+      AND r.channel = 'onebot' AND r.channel_id = $channel AND r.who = 'owner' AND r.is_self = 0
+      AND typeof(r.content) = 'text' AND r.content <> '' THEN 'quotes'
+    WHEN a.kind = 'expression' AND x.source_channel_id = $channel AND x.source = 'reflect'
+      AND x.source_message_id IS NOT NULL AND x.status = 'candidate' THEN 'expressions'
+    WHEN a.kind = 'mind' AND CAST(w.id AS TEXT) = a.item AND w.prompt_version = 'owner-v1'
+      AND w.created_at = $processedAt THEN 'minds'
+  END AS category, count(*) AS n
+  FROM affected a
+  LEFT JOIN memories m ON a.kind = 'fact' AND m.id = a.item
+  LEFT JOIN open_loops p ON a.kind = 'plan' AND p.id = a.item
+  LEFT JOIN raw_messages r ON a.kind = 'quote' AND r.id = a.item
+  LEFT JOIN expressions x ON a.kind = 'expression' AND x.id = a.item
+  LEFT JOIN working_mind w ON a.kind = 'mind' AND w.id = a.item
+  WHERE NOT EXISTS (SELECT 1 FROM conflicts)
+  GROUP BY category
+`
+
+function impactFor(db, identity, rows, ref) {
+  const requested = Buffer.from(ref, 'hex')
+  const selected = rows.find(row => timingSafeEqual(Buffer.from(row.ref, 'hex'), requested))
+  if (!selected) unavailable()
+  const { batch, input, output, source, at, processed_at } = selected
+  const migrated = source === 'migration'
+  const { selfId, ownerId, ownerRef, character } = identity
+  const counts = { facts: 0, plans: 0, closedPlans: 0, quotes: 0, expressions: 0, minds: 0 }
+  for (const { category, n } of db.prepare(impactSql).all({
+    $batch: batch, $input: input, $output: output, $at: at, $processedAt: processed_at,
+    $channel: ['onebot', selfId, 'private', ownerId].join(':'), $owner: ownerRef, $character: character,
+    $factSource: migrated ? 'migration' : 'confirmed-owner',
+    $planSource: migrated ? 'migration' : 'reflect', $quoteSource: migrated ? 'migration-span' : 'owner-span',
+  })) {
+    // A missing entity or an out-of-scope artifact has a NULL category.
+    if (!Object.hasOwn(counts, category)) unavailable()
+    counts[category] = n
+  }
+  const related = rows.filter(row => row !== selected && row.batch === batch && row.input === input)
+    .map(row => row.ref)
+  // Conflicting links suppress the entire aggregate, including the selected fact.
+  if (counts.facts < related.length + 1 || counts.quotes < 1) unavailable()
+  return { counts, related, unlisted: counts.facts > related.length + 1 }
+}
+
+function readNotebook(cfg, now, index) {
   let db
   try {
     if (!Number.isSafeInteger(now) || now <= 0) unavailable()
+    const impact = index && Object.hasOwn(index, 'ref')
+    if (index && (!Buffer.isBuffer(index.secret) || index.secret.length !== 32)) unavailable()
+    if (impact && (typeof index.ref !== 'string' || !/^[a-f0-9]{64}$/.test(index.ref))) unavailable()
     const c = cfg?.channels?.onebot
     checkAccess(c)
     // ownerLocation validates both account IDs, their inequality and the absolute data directory.
@@ -138,13 +215,38 @@ export function readOwnerNotes(cfg, now = Date.now()) {
     if (!nonempty(identity.ownerRef) || !nonempty(identity.character) || !lstatSync(path).isFile()) unavailable()
     db = new DatabaseSync(path, { readOnly: true, allowExtension: false })
     db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=80; BEGIN')
-    // Check permission and evidence in one snapshot. Never cache a successful handoff.
-    checkHandoff(db, binding, c.handoffId)
-    return readFacts(db, location, c.handoffId, now)
+    // Check permission, the visible list and all affected rows in one snapshot.
+    checkHandoff(db, binding, c.handoffId, impact)
+    const rows = readFacts(db, location, c.handoffId, now)
+    const truncated = rows.length > LIMIT
+    if (truncated) rows.pop()
+    if (index) {
+      for (const row of rows) {
+        row.ref = createHmac('sha256', index.secret)
+          .update(JSON.stringify(['owner-notebook-v1', binding, c.handoffId, c.sessionId, c.revision, row]))
+          .digest('hex')
+      }
+      if (impact) return impactFor(db, identity, rows, index.ref)
+    }
+    const memories = rows.map(({ text, at, source, ref }) =>
+      index ? { text, at, source, ref } : { text, at, source })
+    return { memories, truncated }
   } catch {
     unavailable()
   } finally {
     try { if (db?.isTransaction) db.exec('ROLLBACK') } catch {}
     try { db?.close() } catch {}
   }
+}
+
+export function readOwnerNotes(cfg, now = Date.now()) {
+  return readNotebook(cfg, now)
+}
+
+export function readNotebookIndex(cfg, now, secret) {
+  return readNotebook(cfg, now, { secret })
+}
+
+export function readOwnerImpact(cfg, now, secret, ref) {
+  return readNotebook(cfg, now, { secret, ref })
 }

@@ -17,11 +17,13 @@ export function createNotebook(root,api,demo,css) {
   const dayOK=d=>typeof d==='string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(d).toISOString().startsWith(d)
   const rowOK=r=>typeof r?.text==='string' && r.text.trim() && Number.isSafeInteger(r.at) && r.at>0 && r.at<8640000000000000-480*60000
   function validate(v) {
-    if (v?.schema!==1 || v.offsetMinutes!==480 || !dayOK(v.today) || typeof v.truncated!=='boolean' ||
+    if (v?.schema!==schema || v.offsetMinutes!==480 || !dayOK(v.today) || typeof v.truncated!=='boolean' ||
         !Array.isArray(v.memories) || v.memories.length>200 ||
         !v.memories.every(r=>rowOK(r) && r.text.length<=240 && ['native','migration'].includes(r.source)) ||
         !Array.isArray(v.diary) || v.diary.length>2000 || !v.diary.every(r=>rowOK(r) && dayOK(r.day) && r.day<=v.today) ||
         !Array.isArray(v.people) || v.people.length>1 || !v.people.every(rowOK)) throw Error()
+    if (schema===2 && (!v.memories.every(r=>refOK(r.ref)) ||
+        new Set(v.memories.map(r=>r.ref)).size!==v.memories.length)) throw Error()
     return v
   }
   let data=null,revision='',key='',tab='diary',day='',expires=0,poll=0,timeout=0,pending=null
@@ -31,6 +33,7 @@ export function createNotebook(root,api,demo,css) {
     pending?.abort()
     pending=null
     key=''; day=''; tab='diary'; data=null; expires=0
+    selected=''; impact=null; mode='forget'; scroll=0
     for (const el of panel.querySelectorAll('input')) el.value=''
     panel.replaceChildren()
   }
@@ -78,10 +81,103 @@ export function createNotebook(root,api,demo,css) {
   function source(r,full) {
     return (full?stamp(r.at):stamp(r.at).slice(11))+' · '+(r.source==='native'?'主人私聊原话':'已核验的迁入原话')
   }
+  // Keep opaque references in memory only. Never put a source ID into the DOM.
+  const targets=new WeakMap()
+  const refOK=s=>typeof s==='string' && /^[0-9a-f]{64}$/.test(s)
+  let schema=1,selected='',impact=null,mode='forget',scroll=0
+  function verifyImpact(result,index,ref) {
+    const count=n=>Number.isSafeInteger(n) && n>=0
+    const c=result?.counts, old=result?.legacy, links=result?.related
+    const visible=new Set(index.memories.map(r=>r.ref))
+    if (result?.schema!==1 || result.ref!==ref || !visible.has(ref) ||
+        !c || !['facts','plans','closedPlans','quotes','expressions','minds'].every(k=>count(c[k])) ||
+        c.facts<1 || c.quotes<1 || typeof result.unlisted!=='boolean' ||
+        !Array.isArray(links) || new Set(links).size!==links.length ||
+        !links.every(item=>item!==ref && visible.has(item)) ||
+        c.facts<links.length+1 || (c.facts>links.length+1)!==result.unlisted ||
+        typeof old?.configured!=='boolean' || old.diary!==index.diary.length || old.people!==index.people.length ||
+        (!old.configured && (old.diary || old.people))) throw Error()
+    return result
+  }
+  function quote(paper,r,full) {
+    const card=entry(paper,source(r,full),r.text,'book-quote')
+    if (schema===2) {
+      const b=add(card,'button','book-preview','预览影响')
+      b.type='button'
+      targets.set(b,r.ref)
+    }
+    if (full) {
+      const b=add(card,'button','','看这一天  ›')
+      b.type='button'
+      b.dataset.day=dayOf(r)
+    }
+  }
+  function paintImpact(paper) {
+    const heading=add(paper,'div','effect-head','')
+    add(heading,'button','','‹  返回').dataset.book='back'
+    add(heading,'strong','','影响预览')
+    add(heading,'small','','只读 · 未改动')
+    if (!impact) {
+      add(paper,'p','book-empty','正在核对原话和关联记录…').setAttribute('role','status')
+      return
+    }
+    const r=data.memories.find(row=>row.ref===selected)
+    entry(paper,source(r,true),r.text,'book-selected')
+    const choices=add(paper,'div','effect-modes','')
+    for (const [id,text] of [['forget','遗忘预览'],['correct','纠正预览']]) {
+      const b=add(choices,'button','',text)
+      b.dataset.mode=id
+      b.setAttribute('aria-pressed',String(mode===id))
+    }
+    const correcting=mode==='correct'
+    const note=correcting
+      ? '只纠正这条记忆时，需逐项核对同一来源的其他记录。这里不会改写原话，也不会替换其他内容。'
+      : '按现有遗忘规则，整条来源消息下的记忆会一起失效。下方统计包含你选中的这一条。'
+    add(paper,'p','book-note effect-note',note)
+    const c=impact.counts
+    const grid=add(paper,'dl','effect-grid','')
+    for (const [k,label] of [['facts','记忆'],['quotes','原话片段'],['plans','未结约定'],['closedPlans','已结约定'],['expressions','表达习惯'],['minds','心境记录']]) {
+      const box=add(grid,'div',c[k]?'affected':'','')
+      add(box,'dt','',label)
+      add(box,'dd','',String(c[k])).dataset.count=k
+    }
+    const effects=[]
+    if (c.plans) effects.push(correcting?'核对约定的内容、时间和跟进意愿。':'未结约定会关闭，不再用于后续跟进。')
+    if (c.closedPlans) effects.push(correcting?'已结约定也需要复核。':'已结约定的标题与摘录也会被清空。')
+    if (c.expressions) effects.push(correcting?'核对原话中学到的表达。':'同源的表达记录会被移除。')
+    if (c.minds) effects.push(correcting?'核对这一批对话共同形成的心境。':'同批对话共同形成的心境也会被移除。')
+    if (!correcting) effects.push('专库里的同源摘录会被清除，平台聊天记录不受影响。')
+    if (effects.length) add(paper,'p','book-note',effects.join(''))
+    if (c.facts>1) {
+      add(paper,'h4','',correcting?'还需核对的同源记忆':'会同时失效的其他记忆')
+      for (const other of data.memories) if (impact.related.includes(other.ref))
+        add(paper,'p','effect-related',other.text)
+      if (impact.unlisted) add(paper,'p','book-note','还有同源记忆不在当前可见列表内，只计入数量。')
+    }
+    const manual=add(paper,'section','effect-manual','')
+    add(manual,'strong','','旧日记与人物印象 · 需人工核对')
+    if (!impact.legacy.configured) {
+      add(manual,'p','','未接入旧资料，无法核对历史引用。')
+      return
+    }
+    // Text matches in already approved records are navigation aids, never proof.
+    const days=[...new Set(data.diary.filter(d=>d.text.includes(r.text)).map(d=>d.day))].sort().reverse()
+    const profile=data.people.some(p=>p.text.includes(r.text))
+    add(manual,'p','','已审核范围内有 '+data.diary.length+' 篇日记、'+data.people.length+' 条人物印象。旧资料缺少来源记录，不计入上方数量。')
+    if (days.length || profile) {
+      add(manual,'p','','以下内容含有相同文字，需自行确认是否相关。')
+      for (const d of days.slice(0,5)) add(manual,'button','','查看 '+d).dataset.day=d
+      if (days.length>5) add(manual,'p','','还有 '+(days.length-5)+' 个日期含有相同文字。')
+      if (profile) add(manual,'button','','查看人物印象').dataset.book='profile'
+    } else if (data.diary.length || data.people.length) {
+      add(manual,'p','','没有找到完全相同的文字，仍可能有转述。')
+    }
+  }
   function paint() {
     const paper=pick('.book-paper')
     paper.replaceChildren()
     for (const el of panel.querySelectorAll('[data-tab]')) el.setAttribute('aria-pressed',String(el.dataset.tab===tab))
+    if (selected) return paintImpact(paper)
     const empty=s=>add(paper,'p','book-empty',s)
     if (tab==='people') {
       add(paper,'h3','','关于主人')
@@ -92,12 +188,7 @@ export function createNotebook(root,api,demo,css) {
       add(paper,'h3','','主人原话')
       add(paper,'p','book-note',data.truncated?'按原话时间排列，仅显示最近 200 条可核验摘录。':'按原话时间排列。每条摘录都能在专库中核对来源。')
       if (!data.memories.length) empty('当前没有可核验的主人原话。')
-      for (const r of data.memories) {
-        const card=entry(paper,source(r,true),r.text,'book-quote')
-        const b=add(card,'button','','看这一天  ›')
-        b.type='button'
-        b.dataset.day=dayOf(r)
-      }
+      for (const r of data.memories) quote(paper,r,true)
     } else {
       const nav=add(paper,'div','book-days','')
       nav.innerHTML='<button data-step="-1" aria-label="前一天">‹</button><input type="date" aria-label="选择日期"><button data-step="1" aria-label="后一天">›</button><button data-book="today">今天</button>'
@@ -121,7 +212,7 @@ export function createNotebook(root,api,demo,css) {
       const notes=data.memories.filter(r=>dayOf(r)===day)
       if (notes.length) {
         add(paper,'h4','','当日原话摘录')
-        for (const r of notes) entry(paper,source(r,false),r.text,'book-quote')
+        for (const r of notes) quote(paper,r,false)
       } else if (data.truncated) add(paper,'p','book-note','此页只包含最近 200 条可核验摘录。')
     }
   }
@@ -139,30 +230,65 @@ export function createNotebook(root,api,demo,css) {
     paint()
     if (first) pick('[data-tab=diary]').focus()
   }
+  function interrupt() {
+    clearTimeout(poll)
+    pending?.abort()
+    pending=null
+  }
+  function inspect(ref) {
+    if (!data?.memories.some(m=>m.ref===ref) || schema!==2) return
+    interrupt()
+    const paper=pick('.book-paper')
+    scroll=paper.scrollTop
+    selected=ref; impact=null; mode='forget'
+    if (demo) impact=verifyImpact(demo.impact(ref),data,ref)
+    paint()
+    paper.scrollTop=0
+    pick('[data-book=back]').focus({preventScroll:true})
+    if (!demo) void read()
+  }
   async function read() {
     if (pending || !panel.open || demo) return
     clearTimeout(poll)
     const req=pending=new AbortController()
+    const target=selected
     let reason='读取失败，已锁定。请核对权限和查看密钥。'
-    try {
-      const r=await fetch(new URL(api+'/notebook',location.origin),{
+    const current=()=>pending===req && panel.open
+    const signal=AbortSignal.any([req.signal,AbortSignal.timeout(4500)])
+    const post=async (suffix,extra)=>{
+      const r=await fetch(new URL(api+'/notebook'+suffix,location.origin),{
         method:'POST',mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',
-        headers:{'content-type':'application/json','x-agent-soul':'panel'},body:JSON.stringify({key,revision}),
-        signal:AbortSignal.any([req.signal,AbortSignal.timeout(4500)])})
+        headers:{'content-type':'application/json','x-agent-soul':'panel'},body:JSON.stringify({key,revision,...extra}),signal})
       if (r.status===409) reason='运行状态或审核资料已变化。请关闭并刷新面板。'
       if (!r.ok) throw Error()
-      const value=validate(await r.json())
-      if (pending!==req || !panel.open) return
+      return r.json()
+    }
+    try {
+      const value=validate(await post('',schema===2?{schema}:{}))
+      if (!current()) return
+      let result=null
+      if (target) {
+        reason='原话或关联记录已变化，请重新解锁核对。'
+        if (!value.memories.some(m=>m.ref===target)) throw Error()
+        result=verifyImpact(await post('/impact',{ref:target}),value,target)
+      }
+      if (!current()) return
       if (document.hidden || Date.now()>=expires) return close()
-      if (JSON.stringify(data)!==JSON.stringify(value)) show(value)
+      if (JSON.stringify(data)!==JSON.stringify(value) || JSON.stringify(impact)!==JSON.stringify(result)) {
+        const focus=document.activeElement?.dataset?.book==='back'
+        impact=result
+        show(value)
+        if (focus && target) pick('[data-book=back]').focus({preventScroll:true})
+      }
       poll=setTimeout(read,5000)
     } catch {
-      if (pending===req && panel.open) lock(reason)
+      if (current()) lock(reason)
     } finally { if (pending===req) pending=null }
   }
-  function open(rev) {
+  function open(rev,enabled=false) {
     if (panel.open || document.hidden) return
     revision=rev
+    schema=enabled?2:1
     panel.showModal()
     if (demo) show(validate(demo.notebook))
     else lock()
@@ -175,13 +301,35 @@ export function createNotebook(root,api,demo,css) {
     if (!data) return
     if (a==='lock') return lock()
     if (a==='reload') return void read()
-    if (el.dataset.tab) tab=el.dataset.tab
+    if (targets.has(el)) return inspect(targets.get(el))
+    if (el.dataset.mode && impact) {
+      mode=el.dataset.mode
+      paint()
+      pick('[data-mode="'+mode+'"]').focus({preventScroll:true})
+      return
+    }
+    const previous=selected
+    if (previous) {
+      interrupt()
+      selected=''; impact=null
+    }
+    if (a==='back') {
+      paint()
+      const paper=pick('.book-paper')
+      paper.scrollTop=scroll
+      Array.from(paper.querySelectorAll('.book-preview')).find(b=>targets.get(b)===previous)?.focus({preventScroll:true})
+      if (!demo) void read()
+      return
+    }
+    if (a==='profile') tab='people'
+    else if (el.dataset.tab) tab=el.dataset.tab
     else if (el.dataset.day) {day=el.dataset.day; tab='diary'}
     else if (a==='today') day=data.today
     else if (el.dataset.step) day=new Date(Date.parse(day)+Number(el.dataset.step)*86400000).toISOString().slice(0,10)
     else return
     paint()
     pick('.book-paper').scrollTop=0
+    if (previous && !demo) void read()
   }
   panel.oncancel=e=>{e.preventDefault();close()}
   panel.onclose=()=>{if (!panel.open) clear()}
@@ -190,7 +338,7 @@ export function createNotebook(root,api,demo,css) {
   window.addEventListener('pagehide',close)
   return {
     open,
-    sync(s){if (panel.open && (s?.notebook!==true || s.phase!=='running' || s.revision!==revision)) close()},
+    sync(s){if (panel.open && (s?.notebook!==true || s.phase!=='running' || s.revision!==revision || (schema===2 && s.notebookImpact!==true))) close()},
     dispose(){
       close()
       window.removeEventListener('pagehide',close)

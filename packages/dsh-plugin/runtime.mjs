@@ -6,7 +6,7 @@ import { lstatSync,existsSync } from 'node:fs'
 import { isStopped,matchStopPhrase,triggerStop } from '../guard-proxy/stop.mjs'
 import { createGuardProxyServer } from '../guard-proxy/server.mjs'
 import { openInboxJournal } from '../channels/onebot-qq/journal.mjs'
-import { readOwnerNotes } from '../core-memoryd/owner-notebook.mjs'
+import { readOwnerNotes, readNotebookIndex, readOwnerImpact } from '../core-memoryd/owner-notebook.mjs'
 import { readReviewedNotebook } from '../core-memoryd/legacy-notebook.mjs'
 import { canHear } from '../channels/onebot-qq/inbound.mjs'
 import { createOneBotAdapterServer } from '../channels/onebot-qq/server.mjs'
@@ -79,7 +79,9 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     }
     const delivery=!!(listening && !stopped && !stale && c.deliveryEnabled && budget==='available')
     const reason=senderLost?'sender_busy':journalFailed?'journal':invalid?'store_inactive':stale?'writer_lost':issue
-    return {version:157,
+    const notebook=ready && !stale && !stopped && active.canNotebook &&
+      active.adapter.orchestrator.ownerContext.store?.authorized?.()===true
+    return {version:157,notebookImpact:notebook,
       ...(ready ? {inbound:{
         quotes:c.inbound.quotes,images:!c.inbound.images?'off':typeof vision==='function'?'configured':'missing',
         records:!c.inbound.records?'off':canHear(voice)?'configured':'missing',
@@ -103,8 +105,7 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       paused:ready?[...active.paused]:[],
       voiceRequested,phase:stopped?'stopped':stale?'blocked':phase,
       issue:reason,delivery,
-      notebook:ready && !stale && !stopped && active.canNotebook &&
-        active.adapter.orchestrator.ownerContext.store?.authorized?.()===true,
+      notebook,
       modules:{listener:ready && active.adapter.listening(),
         guard:ready && active.guard.listening,ownerMemory:ready && !invalid && !!active.adapter.orchestrator.ownerContext.store,
         reflection:writing,persona:ready && !!c.ownerProfilePath,expression:ready && c.expression.enabled===true,
@@ -112,7 +113,7 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
         initiative:ready && active.adapter.initiative?.active() ? c.initiative.mode : 'off',
         group:ready && c.allowedGroups.length>0 && active.adapter.groupReady()}}
   }
-  function notebook(key,revision) {
+  function notebook(key,revision,schema=1,ref=null) {
     const r=active
     if (!r || !status().notebook || typeof key!=='string') return {code:403}
     const supplied=Buffer.from(key), expected=Buffer.from(r.notebookKey)
@@ -123,15 +124,26 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       // Read current owner evidence last, after the slower snapshot checks.
       const now=Date.now()
       const {diary,people}=readReviewedNotebook(r.cfg,now)
-      const {memories,truncated}=readOwnerNotes(r.cfg,now)
+      let data
+      if (ref!==null) {
+        const {counts,related,unlisted}=readOwnerImpact(r.cfg,now,r.referenceKey,ref)
+        // Snapshot totals describe the manual review scope only. Never infer
+        // provenance from matching days, names, text or account identifiers.
+        const configured=!!r.cfg.channels.onebot.notebook.legacyDbPath
+        data={schema:1,ref,counts,related,unlisted,legacy:{configured,diary:diary.length,people:people.length}}
+      } else {
+        const {memories,truncated}=schema===2 ? readNotebookIndex(r.cfg,now,r.referenceKey) : readOwnerNotes(r.cfg,now)
+        const today=new Date(now+480*60000).toISOString().slice(0,10)
+        data={schema,today,offsetMinutes:480,memories,truncated,diary,people}
+      }
       if (r!==active || !status().notebook || revision!==r.revision) return {code:403}
-      const today=new Date(now+480*60000).toISOString().slice(0,10)
-      return {code:200,data:{schema:1,today,offsetMinutes:480,memories,truncated,diary,people}}
+      return {code:200,data}
     } catch { return {code:409} }
   }
   function invalidate(r) {
     if (!r || r.aborted)return
     r.aborted=true
+    r.referenceKey.fill(0)
     r.cfg.channels.onebot.paused=true
     r.cfg.channels.onebot.deliveryEnabled=false
     r.controller.abort()
@@ -195,7 +207,8 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       const canNotebook=cfg.channels.onebot.notebook.enabled && typeof notebookKey==='string' &&
         /^[!-~]{32,128}$/.test(notebookKey) && ![secret,token,key,env[cfg.llm?.apiKeyEnv],
           env[cfg.embedding?.apiKeyEnv]].some(value=>typeof value==='string' && value.trim()===notebookKey)
-      r={cfg,controller,canManage,canNotebook,notebookKey,paused:new Set(),revision:randomBytes(16).toString('hex'),lock:lock(cfg.paths.dataDir)}
+      r={cfg,controller,canManage,canNotebook,notebookKey,referenceKey:randomBytes(32),
+        paused:new Set(),revision:randomBytes(16).toString('hex'),lock:lock(cfg.paths.dataDir)}
       const check=()=>{if(generation!==epoch)throw new ConfigError('cancelled')}
       check()
       if (cfg.channels.onebot.deliveryEnabled) {
@@ -256,6 +269,8 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     if (paused)active.paused.add(module)
     else active.paused.delete(module)
     active.adapter.invalidateModule(module)
+    active.referenceKey.fill(0)
+    active.referenceKey=randomBytes(32)
     active.revision=randomBytes(16).toString('hex')
     return true
   }

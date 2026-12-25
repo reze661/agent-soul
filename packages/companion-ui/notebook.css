@@ -52,3 +52,34 @@
  .as148 button.book-link{padding:13px;gap:8px}
 }
 @media print{.as148 .as-book[open]{display:none!important}}
+
+.as148 .as-book button.book-preview{font-size:13px;background:var(--mint);padding:6px 11px;margin:10px 12px 0 0;min-height:33px}
+.as148 .as-book .book-preview:hover,.as148 .as-book .effect-manual button:hover{background:var(--wash)}
+.as148 .as-book .effect-head,.as148 .as-book .effect-modes{display:flex;align-items:center;gap:10px}
+.as148 .as-book .effect-head{margin:-5px 0 12px;gap:8px}
+.as148 .as-book .effect-head button{color:var(--teal);background:var(--card);border:1px solid var(--line);font-size:13px}
+.as148 .as-book .effect-head strong{font-size:17px;font-weight:600}
+.as148 .as-book .effect-head small{margin-left:auto;color:var(--teal);font-weight:550}
+.as148 .as-book .book-selected{border-left:4px solid var(--teal);padding:11px 16px}
+.as148 .as-book .book-selected p{margin-top:3px;font-weight:550}
+.as148 .as-book .effect-modes{margin-top:16px;gap:0;display:inline-flex;padding:3px;border-radius:12px;background:var(--wash)}
+.as148 .as-book .effect-modes button{padding:5px 17px;min-height:32px;font-weight:550;font-size:13px;color:var(--sub)}
+.as148 .as-book .effect-modes [aria-pressed=true]{background:var(--card);box-shadow:0 1px 4px #17332f14;color:var(--teal)}
+.as148 .as-book .effect-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.as148 .as-book .effect-grid div{display:flex;justify-content:space-between;align-items:center;color:var(--sub);background:var(--card);border:1px solid var(--line);border-radius:11px;padding:10px 14px}
+.as148 .as-book .effect-grid dt{font-size:13px}
+.as148 .as-book .effect-grid dd{margin:0;font-size:21px;line-height:1.25;font-weight:650;overflow-wrap:anywhere}
+.as148 .as-book .effect-grid .affected{background:var(--mint);color:var(--teal);border-color:transparent}
+.as148 .as-book .effect-note{color:var(--ink)}
+.as148 .as-book .effect-related{padding:11px 15px;margin:7px 0;background:var(--card);border:1px solid var(--line);border-radius:10px;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.as148 .as-book .effect-manual{margin-top:18px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:14px 17px}
+.as148 .as-book .effect-manual strong{font-size:14px;color:var(--gold)}
+.as148 .as-book .effect-manual p{font-size:13px;margin:6px 0 0}
+.as148 .as-book .effect-manual button{margin:9px 6px 0 0;background:var(--sand);color:var(--gold);font-size:13px;min-height:32px}
+@media(max-width:540px){
+ .as148 .as-book .effect-head strong{font-size:15px}
+ .as148 .as-book .effect-head button{padding:6px 8px}
+ .as148 .as-book .effect-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .as148 .as-book .effect-grid div{padding:9px 10px}
+ .as148 .as-book .effect-grid dd{font-size:18px}
+}

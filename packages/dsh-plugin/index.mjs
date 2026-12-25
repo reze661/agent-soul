@@ -13,7 +13,7 @@ function sameHost(req) {
       u.origin===h.origin && u.host===h.host
   } catch {return false}
 }
-async function readNotebook(req,runtime) {
+async function readNotebook(req,runtime,impact) {
   if (!sameHost(req) || !runtime.status().notebook) return {code:403}
   if (Number(req.headers['content-length'])>1024) return {code:413}
   let length=0
@@ -24,10 +24,21 @@ async function readNotebook(req,runtime) {
       if (length>1024) return {code:413}
       chunks.push(Buffer.from(chunk))
     }
-    const v=JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    if (!v || typeof v.key!=='string' || typeof v.revision!=='string' ||
-        Object.keys(v).sort().join(',')!=='key,revision') return {code:400}
-    return runtime.notebook(v.key,v.revision)
+    const raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))
+    const v=JSON.parse(raw)
+    if (!v || typeof v.key!=='string' || typeof v.revision!=='string') return {code:400}
+    const fields=Object.keys(v).sort().join(',')
+    // This protocol has only flat primitive fields. Reject duplicate keys,
+    // including escaped names, instead of letting JSON.parse pick a target.
+    const pairs=raw.match(/"(?:[^"\\]|\\.)*"\s*:/g)
+    if (pairs?.length!==Object.keys(v).length) return {code:400}
+    if (impact) {
+      if (fields!=='key,ref,revision' || typeof v.ref!=='string' || !/^[0-9a-f]{64}$/.test(v.ref)) return {code:400}
+      return runtime.notebook(v.key,v.revision,2,v.ref)
+    }
+    if (fields==='key,revision') return runtime.notebook(v.key,v.revision)
+    if (fields==='key,revision,schema' && v.schema===2) return runtime.notebook(v.key,v.revision,2)
+    return {code:400}
   } catch { return {code:400} }
 }
 async function update(req,runtime,secret) {
@@ -84,8 +95,9 @@ export async function apply(ctx,options={}) {
         res.end(code===200?JSON.stringify(runtime.status()):'{"ok":false}')
         return
       }
-      if (!disposed && req.method==='POST' && req.url==='/api/agent-soul-runtime/notebook') {
-        const result=await readNotebook(req,runtime)
+      const impact=req.url==='/api/agent-soul-runtime/notebook/impact'
+      if (!disposed && req.method==='POST' && (impact || req.url==='/api/agent-soul-runtime/notebook')) {
+        const result=await readNotebook(req,runtime,impact)
         res.setHeader('x-content-type-options','nosniff')
         res.writeHead(result.code)
         res.end(result.data ? JSON.stringify(result.data) : '{"ok":false}')

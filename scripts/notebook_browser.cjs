@@ -14,6 +14,7 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
   const spoken=now-86400000
   const day=new Date(spoken+480*60000).toISOString().slice(0,10)
   const quote='我把小风车放在窗台边了'
+  const plan='周六去公园放风车'
   const diary='今天我看见一只小风车。 <img src=x onerror=alert(1)>'
   const impression='喜欢做纸模型，也愿意慢慢教人。'
   const hidden='这条未获同意的记录不应出现'
@@ -29,8 +30,9 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
   const where=ownerLocation(admin), msg=id=>JSON.stringify([c.selfId,'private',c.ownerId,String(id)])
   const writer=openWriter(admin,()=>now)
   try {
-    assert.equal(writer.save([{input:msg(9),output:msg(10),text:quote,at:spoken}],'fixture',
-      {items:[{source:0,kind:'fact',quote}]},()=>true).fact,1)
+    assert.equal(writer.save([{input:msg(9),output:msg(10),text:quote+'，'+plan,at:spoken}],'fixture',
+      {items:[{source:0,kind:'fact',quote},{source:0,kind:'plan',quote:plan},{source:0,kind:'expression',quote}],
+       mind:'这段合成对话与小风车有关。'},()=>true).fact,1)
   } finally {writer.close()}
   c.handoffId=admin.channels.onebot.handoffId='fixture-handoff'
   const db=new DatabaseSync(where.path)
@@ -60,6 +62,7 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
   await host()
   const status=await (await state()).json()
   assert.equal(status.notebook,true,status.issue)
+  assert.equal(status.notebookImpact,true)
   assert.equal(status.checks.memory,'reader')
   assert.equal(status.delivery,false)
   assert.equal((await fetch(base+'/api/agent-soul-runtime/notebook',{method:'POST'})).status,401)
@@ -82,6 +85,25 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
     for (const secret of [credential,quote,diary,impression,hidden]) assert(!visible.includes(secret))
     assert.equal(await p.locator('.book-entry').count(),0)
   }
+  // Older runtimes still serve a v1 notebook without references or preview controls.
+  const oldState={...status}
+  delete oldState.notebookImpact
+  const statusPath='**/api/agent-soul-runtime/status'
+  const legacyStatus=route=>route.fulfill({json:oldState})
+  await p.route(statusPath,legacyStatus)
+  await p.reload()
+  await link.click()
+  const classic=await unlock(credential)
+  assert.deepEqual(Object.keys(classic.request().postDataJSON()).sort(),['key','revision'])
+  const oldView=await classic.json()
+  assert.equal(oldView.schema,1)
+  assert(!('ref' in oldView.memories[0]))
+  await book.locator('.book-quote').waitFor()
+  assert.equal(await book.locator('.book-preview').count(),0)
+  await press('close')
+  await p.unroute(statusPath,legacyStatus)
+  await p.reload()
+  requests=0
   await p.clock.install()
   await link.click()
   await clean()
@@ -98,9 +120,53 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
   assert.equal(await book.locator('img,script,a').count(),0)
   assert.equal(await book.locator('input[type=date]').inputValue(),day)
   assert.equal(await book.locator('.book-quote p').textContent(),quote)
+  const index=JSON.parse(raw)
+  assert.equal(index.schema,2)
+  const ref=index.memories[0].ref
+  assert.match(ref,/^[0-9a-f]{64}$/)
+  const inspect=()=>book.locator('.book-preview').click()
+  const result=p.waitForResponse(r=>r.url().endsWith('/notebook/impact'))
+  await inspect()
+  const response2=await result
+  assert.equal(response2.status(),200)
+  assert.equal(response2.headers()['cache-control'],'no-store')
+  assert.deepEqual(Object.keys(response2.request().postDataJSON()).sort(),['key','ref','revision'])
+  const details=await response2.text()
+  for(const secret of [quote,diary,impression,credential,hidden,plan,where.binding,'synthetic-person'])assert(!details.includes(secret))
+  assert.equal(JSON.parse(details).ref,ref)
+  await book.locator('.effect-grid').waitFor()
+  assert.deepEqual(await book.locator('[data-count]').allTextContents(),['1','3','1','0','1','1'])
+  assert.match(await book.locator('.effect-manual').innerText(),/1 篇日记、1 条人物印象/)
+  assert(!(await p.content()).includes(ref))
+  await book.locator('[data-mode=correct]').click()
+  assert.match(await book.locator('.effect-note').innerText(),/逐项核对/)
+  await press('back')
+  assert.equal(await book.locator('input[type=date]').inputValue(),day)
   await tab('people')
   assert.equal(await book.locator('.book-profile p').textContent(),impression)
   await tab('sources')
+  // Returning to the list must invalidate an in-flight impact reply.
+  {
+    let complete,release,settle
+    const started=new Promise(ok=>complete=ok), gate=new Promise(ok=>release=ok), ended=new Promise(ok=>settle=ok)
+    const path=post+'/impact'
+    const hold=async route=>{
+      const r=await route.fetch()
+      complete()
+      await gate
+      await route.fulfill({response:r}).catch(()=>{})
+      settle()
+    }
+    await p.route(path,hold)
+    try {
+      await inspect()
+      await Promise.race([started,new Promise((_,fail)=>setTimeout(()=>fail(Error('missing impact request')),6000).unref())])
+      await press('back')
+    } finally {release();await p.unroute(path,hold)}
+    await ended
+    await book.locator('[data-day]').waitFor()
+    assert.equal(await book.locator('.effect-grid,.book-selected').count(),0)
+  }
   await book.locator('[data-day]').click()
   await press('today')
   await book.locator('.book-empty').waitFor()
@@ -108,9 +174,16 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
   await book.locator('select').selectOption(day)
   await book.locator('.book-diary').waitFor()
   await p.screenshot({path:join(fixture,'notebook-wide.png')})
+  await inspect()
+  await book.locator('.effect-grid').waitFor()
   const revoke=openWriter(admin)
   try {assert(revoke.revokeMessage(msg(9)))} finally {revoke.close()}
-  await p.waitForFunction(()=>!document.body.innerText.includes('我把小风车放在窗台边了'),null,{timeout:10000})
+  await book.locator('input[type=password]').waitFor({timeout:11000})
+  await clean()
+  assert.equal(await book.locator('.effect-grid,.book-selected').count(),0)
+  assert.equal((await unlock(credential)).status(),200)
+  await book.locator('.book-diary').waitFor()
+  assert.equal(await book.locator('.book-quote').count(),0)
   assert.equal(await book.locator('.book-diary p').textContent(),diary)
   await tab('sources')
   await book.locator('.book-empty').waitFor()
@@ -160,5 +233,5 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
   await clean()
   assert.equal(await p.evaluate(()=>window.shutdown()),0)
   assert.deepEqual(await p.evaluate(()=>[Object.entries(localStorage),Object.entries(sessionStorage)]),[[['agent-soul.cover.v1','portrait']],[]])
-  console.log('PASS notebook in real DSH, reviewed diary and profile, private evidence, escaped text, refresh on withdrawal, lock, late reply, stale review and unmount')
+  console.log('PASS notebook in real DSH, reviewed diary and profile, v1 compatibility, impact counts, escaped text, lock on withdrawal, lock, late reply, stale review and unmount')
 }

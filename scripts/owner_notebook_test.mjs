@@ -1,6 +1,6 @@
 // Offline fixtures only. Exercise the production migration and writer paths.
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -9,14 +9,14 @@ import { DatabaseSync } from 'node:sqlite'
 const root = resolve(process.argv[2] || fileURLToPath(new URL('..', import.meta.url)))
 const load = name => import(pathToFileURL(join(root, 'packages/core-memoryd', name + '.mjs')))
 const { stageOwner, transitionOwner } = await load('owner-migration')
-const { factProof, readOwnerNotes } = await load('owner-notebook')
+const { factProof, readNotebookIndex, readOwnerImpact, readOwnerNotes } = await load('owner-notebook')
 const { openWriter, ownerLocation } = await load('owner-writer')
 const { ensureMemorydSchema } = await load('schema')
 
 const dir = mkdtempSync(join(tmpdir(), 'owner-notebook-157-'))
 const now = Date.now()
 const native = { text: '我喜欢蓝色风筝🪁', at: now - 600, source: 'native' }
-const migrated = { text: '我喜欢清晨散步', at: now - 1000, source: 'migration' }
+const migrated = { text: '明天下午去看电影', at: now - 1000, source: 'migration' }
 const fallback = '我喜欢在树下看书'
 const key = n => JSON.stringify(['2', 'private', '10', String(n)])
 const hash = s => createHash('sha256').update(s).digest('hex')
@@ -68,12 +68,29 @@ function migrateFixture() {
     src.prepare("INSERT INTO qq_turns VALUES('done-3', '10', '78', ?, 3, 'done')").run(migrated.at - 1)
     src.prepare("INSERT INTO qq_turns VALUES('done-4', '10', '79', ?, 4, 'done')").run(migrated.at)
     src.exec("UPDATE memories SET visibility='normal' WHERE legacy_id=4")
+    // A sibling from the very same message lacks private provenance. It can
+    // affect counts but may never appear as a second visible quote.
+    src.prepare(`INSERT INTO memories(id, legacy_id, character, kind, content, owner_ref,
+        source_channel, source_channel_id, visibility, created_at, updated_at)
+        VALUES('hidden-5', 5, 'legacy', 'fact', ?, 'sample', 'qq', 'private:10', 'normal', ?, ?)`)
+      .run(migrated.text, migrated.at, migrated.at)
+    src.prepare(`INSERT INTO memory_evidence(memory_id, message_id, start, end, resolved, relation)
+        VALUES('hidden-5', 1, 0, ?, 1, 'quote')`).run(migrated.text.length)
+    // One plan has its own attested quote, the other only a parent memory.
+    src.prepare(`INSERT INTO ${plans}(id, title, created_at, updated_at, source, source_channel_id,
+        source_message_id, source_memory_id, quote, due_at)
+        VALUES('plan-1', ?, ?, ?, 'reflect', 'private:10', 1, 'original-1', ?, ?)`)
+      .run(migrated.text, migrated.at, migrated.at, migrated.text, now + 86400000)
+    src.prepare(`INSERT INTO ${plans}(id, title, created_at, updated_at, source, source_channel_id, source_memory_id)
+        VALUES('plan-2', '仅有上游事实的合成约定', ?, ?, 'reflect', 'private:10', 'original-1')`)
+      .run(migrated.at, migrated.at)
   } finally {
     src.close()
   }
   const offline = withSettings({ ownerWriter: 'agent-soul', paused: true })
   const stage = stageOwner(offline, old)
-  assert.equal(stage.report.facts, 4)
+  assert.equal(stage.report.facts, 5)
+  assert.equal(stage.report.plans, 2)
   c.handoffId = stage.id
   denied(cfg)
   transitionOwner(offline, old, stage.id, 'activate')
@@ -226,6 +243,27 @@ function checkLimit(writer) {
   assert.equal(limited.truncated, true)
   assert.equal(limited.memories[0].text, '最新的合成事实')
   assert(limited.memories.every(m => m.source === 'native'))
+  // Bring the migration back into view before testing revocation itself.
+  assert(writer.revokeMessage(key(400)))
+}
+
+function checkMigratedImpact(db, writer) {
+  const secret = randomBytes(32)
+  const list = readNotebookIndex(cfg, now, secret)
+  assert.equal(list.truncated, false)
+  const { ref } = list.memories.find(row => row.source === 'migration')
+  const preview = () => readOwnerImpact(cfg, now, secret, ref)
+  const proofs = db.prepare("SELECT count(*) n FROM owner_artifact WHERE kind IN ('fact-proof', 'plan-proof')")
+  assert.equal(proofs.get().n, 2)
+  assert.deepEqual(preview(), {
+    counts: { facts: 2, plans: 2, closedPlans: 0, quotes: 3, expressions: 0, minds: 0 },
+    related: [], unlisted: true,
+  })
+  assert(writer.revokeMessage(key(77)))
+  assert.throws(preview, /^Error: owner notebook unavailable$/)
+  assert.equal(proofs.get().n, 0)
+  assert.equal(db.prepare("SELECT count(*) n FROM open_loops WHERE status='closed' AND title=''").get().n, 2)
+  assert.equal(read().memories.some(row => row.source === 'migration'), false)
 }
 
 let db, writer
@@ -251,9 +289,9 @@ try {
   assert(writer.revokeMessage(key(1)))
   assert.deepEqual(read().memories, [migrated])
   checkLimit(writer)
-  assert(writer.revokeMessage(key(77)))
+  checkMigratedImpact(db, writer)
   assert.equal(read().truncated, false)
-  console.log('PASS owner notebook access, handoff, exact evidence, mapped proof, revocation and limit')
+  console.log('PASS owner notebook access, handoff, exact evidence, mapped proof, migrated impact, revocation and limit')
 } finally {
   writer?.close()
   db?.close()
