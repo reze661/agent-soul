@@ -1,112 +1,78 @@
-# agent-soul
+# Agent Soul
 
-**可搬运、零运行时依赖、宿主无关的 AI Agent 灵魂引擎与轻量外壳。**
+**给 AI 助手一份能带走、能追溯的长期记忆。**
 
-把长期记忆、可编辑自我认同（`core_blocks`）、内在状态与心境（`affect_state` / `working_mind` / `open_loops`）、分级语料与梗百科 RAG（P2）、LLM 安全刹车代理（`guard-proxy`），以及通用 **MCP Server** 与轻量 **消息外壳（WebUI / OneBot 11 QQ / 统一通道协议）** 打包进一个独立仓库。
+Agent Soul 把原话、约定和人物印象留在本地 SQLite 中。你可以从一条记忆回到它的来源，查看还有哪些记录来自同一条消息，再决定该核对什么。它能作为独立服务运行，也能通过 MCP 或 DeepSeek Harness 接入已有助手。
 
-- **零 npm 运行时依赖**：仅依赖 Node.js `>= 22.13.0` 内置模块（`node:sqlite`、`node:http`、`node:crypto`、`node:fs`、`node:readline`、`Intl.Segmenter`）。
-- **宿主无关**：通过标准 **MCP（stdio JSON-RPC 2.0）** 直接接入 Claude Code、Codex、Cursor、OpenCode、DSH 等任意智能体 Harness，或通过 HTTP API 对接自定义应用。
-- **自带轻量外壳**：内置 `channels/core-protocol`、`archive`、`cli-webui`、`onebot-qq`，不绑定任何第三方聊天插件。
-- **默认安全与隐私隔离**：主人/群聊/陌生人记忆隔离、`STOP` 硬急停（零上游 LLM 调用）、`countCachedTokens: false` 预算降级、外部语料与个人经历物理隔离、P2 `clapback`/`edgy`/红线分级门禁。
+[离线体验](#离线体验) · [本地运行](#本地运行) · [DSH 运行插件](docs/DSH_RUNTIME.md) · [本次更新](CHANGELOG.md) · [MIT 许可](LICENSE)
 
-需要由 DeepSeek Harness 统一管理 QQ 入口、私聊记忆和主动联系时，请查看 [DSH 运行插件的构建与交接说明](docs/DSH_RUNTIME.md)。
+![肥鱼的一天，桌面首页、六组导航和晚霞手账。画面来自离线演示。](docs/images/companion-home.png)
 
-### 肥鱼的一天 · 主界面与模块面板
+## 离线体验
 
-[159 插件主界面与复测](docs/RESUME_159.md)沿用 150 的首页、六组导航和双背景。使用 `node scripts/preview_dsh.mjs <新文件的绝对路径.html> --workspace` 生成与插件主入口对应的单文件离线预览。
+准备 Git 和 **Node.js 22.13 或以上版本**，推荐 Node.js 24。生成预览无需安装 npm 依赖、初始化数据库或填写 API 密钥。
 
-查看[项目回顾与六组导航](docs/PROJECT_REVIEW.md)和[离线交互练习](docs/COMPANION_PREVIEW.md)。运行插件中的模块面板位于“系统 → 接入检查”。
-
-[158 纠正与遗忘影响预览](docs/RESUME_158.md) · [日记与人物印象](docs/NOTEBOOK.md) · [157 技术交接](docs/RESUME_157.md) · [156 私聊引用、图片和语音](docs/RESUME_156.md) · [155 深层记忆与旧约定复核](docs/RESUME_155.md) · [154 私聊改口与群聊节奏](docs/RESUME_154.md) · [153 功能移植核对](docs/MIGRATION_138_152.md) · [152 群聊授权与分享](docs/RESUME_152.md) · [151 QQ 接入和重启恢复](docs/RESUME_151.md) · [150 背景选择与离线交互说明](docs/COMPANION_PREVIEW.md) · [31 个旧版子页对照](docs/FEATURE_COVERAGE.md) · [五个平台与公开见闻适配](docs/PLATFORM_ADAPTERS.md)
-
-用 `node scripts/preview_companion.mjs <新文件的绝对路径.html>` 生成可编辑的交互练习。日记练习使用独立样例。主界面和独立模块面板均内置两张背景。浏览器只保存内置背景编号，预览不会接管真实记忆、账号或投递。
-
-## 架构概览
-
-```mermaid
-flowchart LR
-  subgraph Harnesses["任意智能体 Harness"]
-    MCPHost["Claude Code / Codex / Cursor / OpenCode"]
-    DSH["DSH (可选 adapter-dsh)"]
-  end
-
-  subgraph Channels["内置轻量外壳 (packages/channels)"]
-    WebUI["cli-webui :8780"]
-    OneBot["onebot-qq :8800"]
-    Proto["core-protocol Orchestrator"]
-    Archive["archive (chat-archive.db)"]
-    WebUI --> Proto
-    OneBot --> Proto
-    Proto --> Archive
-  end
-
-  subgraph Core["灵魂核心 (零宿主依赖)"]
-    Mem["core-memoryd :8731\n(memoryd.db)"]
-    Guard["guard-proxy :8791\n(STOP / Budget / SSE)"]
-    Tick["state-tick\n(id 游标)"]
-    P2["learning-p2\n(learning_corpus.db 只读)"]
-    Tick --> Mem
-    P2 --> Mem
-  end
-
-  MCPHost -->|stdio JSON-RPC| MCP["adapter-mcp"]
-  MCP -->|HTTP| Mem
-  DSH -->|HTTP| Mem
-  Proto -->|HTTP| Mem
-  Proto -->|OpenAI-compatible| Guard
-  Guard -->|Upstream API| LLM["任意 OpenAI 兼容 LLM"]
-```
-
-## 5 分钟上手
-
-```bash
+```sh
 git clone https://github.com/reze661/agent-soul.git
 cd agent-soul
-npm run init     # 生成 soul.config.json、.env，初始化数据库并导入合成示例语料
-npm start        # 启动 core-memoryd(:8731)、guard-proxy(:8791)、state-tick、灵魂控制台(:8780)
-npm status       # 查看服务健康状态
+node scripts/preview_dsh.mjs agent-soul.html --workspace
 ```
 
-- **独立可视化控制台**：打开 `http://127.0.0.1:8780`（7 个中文管理页：**总览与安全 / 记忆管理 / 人格认同 / 状态与心境 / 语料与梗库 / 宿主接入 / 备份与调试沙盒**）。
-- **DSH 原生插件（推荐优先）**：直接挂载 `packages/adapter-dsh/`，重启 DSH 后在 **「设置 → Agent Soul」** 中打开完整原生中文面板（无需安装 `dsh-fish-soul`）：
-  ```bash
-  dsh plugin --profile desktop add "/path/to/agent-soul/packages/adapter-dsh"
-  ```
-- **一键接入其他 Harness（Claude Code / Cursor / Codex / OpenCode / 通用 MCP）**：
-  ```bash
-  node bin/agent-soul.mjs install claude-code --write   # 自动合并并生成 .bak 备份
-  node bin/agent-soul.mjs install cursor --write
-  node bin/agent-soul.mjs install opencode --write
-  node bin/agent-soul.mjs install codex --dry-run
-  ```
+用浏览器打开仓库目录下的 `agent-soul.html`。页面使用虚构数据，禁止外部网络请求。脚本不会覆盖已有文件，再次生成时请换一个文件名。
 
-运行内置自检（含隐私泄漏扫描 + 全链路隔离冒烟测试）：
+试着按 **Ctrl K** 搜索“薄荷”。你会看到一篇日记和三段原话。打开“窗边的薄荷今天长出了四片新叶”旁的“预览影响”，就能看到另一条同源记忆和可能一起失效的约定。切换到“纠正预览”可以逐项核对，整个过程不会修改或删除记录。
 
-```bash
-npm run check
+<details>
+<summary>查看影响预览和手机菜单</summary>
+
+<p>
+  <img src="docs/images/impact-preview.png" width="74%" alt="只读预览显示两条同源记忆、四个原话片段和关联约定">
+  <img src="docs/images/mobile-menu.png" width="24%" alt="手机左上角展开的六组导航">
+</p>
+
+</details>
+
+## 选择接入方式
+
+| 想做什么 | 使用入口 | 如何开始 |
+| --- | --- | --- |
+| 在浏览器管理本地记忆、人格和语料 | 独立控制台与 CLI · `1.1.0` | [本地运行](#本地运行) |
+| 为已有的智能体提供记忆工具 | MCP · 标准输入输出 | [宿主配置与工具清单](docs/QUICKSTART.md) |
+| 在 DSH 设置里使用已启动的独立服务 | 通用适配器 · `packages/adapter-dsh` | [通用适配器](docs/QUICKSTART.md) |
+| 在 DSH 侧栏使用上图的首页，管理 QQ、记忆与主动联系 | 运行插件 · `dsh-agent-soul@1.2.0-dev.159` | [构建、预览与交接](docs/DSH_RUNTIME.md) |
+
+**运行插件目前是开发版。** 主界面和模块管理已经过隔离宿主验证。实际 QQ 消息桥、模型服务、语音与视觉服务需要在目标环境单独核对。请用完整构建包加载插件，单独复制 `packages/dsh-plugin` 会缺少共享模块。
+
+## 本地运行
+
+从仓库根目录执行以下命令。默认配置使用本机回环地址，首次初始化会创建本地配置、数据库和合成语料。
+
+```sh
+npm run init
+npm start
+npm run status
 ```
 
-## 核心能力矩阵
+打开 [本地控制台](http://127.0.0.1:8780)。没配模型密钥也可以测试检索。在“语料与梗库”里输入“下雨忘带伞站地铁口好纠结”，看看示例风格语料如何命中。默认关闭 OneBot 时，状态中的 `onebot.ok` 可以为 `false`。试用结束后运行 `npm stop`。
 
-| 模块 | 路径 | 职责 |
-|---|---|---|
-| **adapter-dsh** | `packages/adapter-dsh/` | **原生 DSH 插件**：零构建 `__ModuleLoader__` 设置页仪表盘（`/api/agent-soul/*` 同源代理）+ 自动上下文注入 + 4 个灵魂工具 |
-| **Soul Console** | `packages/channels/cli-webui/` | 独立零依赖中文可视化控制台（7 个管理页 + 调试沙盒 + 一键复制接入配置） |
-| **installers** | `packages/shared/installers.mjs` | 一键生成/安全合并 `dsh` / `claude-code` / `cursor` / `codex` / `opencode` / `mcp` 配置 |
-| **core-memoryd** | `packages/core-memoryd/` | 长期记忆（BM25 中文分词 + 可选向量 RRF + 衰减 + 隔离）、`core_blocks` 版本/回滚、`affect_state`、`open_loops`、`working_mind`、`expressions`、`intents`、只读 `/p2/hint`、`/p2/stats`、`/p2/import`、`/memories`、`/backups` |
-| **guard-proxy** | `packages/guard-proxy/` | OpenAI 兼容反向代理、`STOP` 硬急停（`GET/POST /v1/brain/stop`，0 上游请求）、日 token 预算封顶、`/v1/brain/test` 连通测试、JSON/SSE 透传 |
-| **learning-p2** | `packages/learning-p2/` | 隔离的语料管道（`learning_corpus.db`），支持来源溯源、分级门禁（`normal`/`banter`/`clapback`/`edgy`/`knowledge_only`）、红线拦截、A/B 评测与审计 CLI |
-| **adapter-mcp** | `packages/adapter-mcp/` | 零依赖 stdio MCP Server（`soul_recall`、`soul_remember`、`soul_core`、`soul_state_hint`、`soul_mind_hint`、`soul_p2_hint`） |
-| **channels** | `packages/channels/` | 统一协议 `core-protocol`、`archive`、可选 `onebot-qq`（Token 失败关闭 + 白名单） |
+## 记忆与对话
 
-## 文档导航
+| 能力 | 工作方式 |
+| --- | --- |
+| [记忆与来源](docs/NOTEBOOK.md) | 核对主人身份、有效交接和证据，按日期查看获准的旧日记与主人印象。搜索仅处理当前解锁的可见记录。 |
+| [记忆写入与反思](docs/OWNER_WRITER.md) | 根据已确认的私聊回执整理事实和约定，处理撤回并避免重复写入。 |
+| [主动联系](docs/INITIATIVE.md) | 结合安静时段、近期对话、约定和发送结果决定是否接着聊。 |
+| [角色成长](docs/PERSONA.md)与[表达](docs/EXPRESSION.md) | 分开维护公开角色、私人关系、待核对的成长候选、表情和语音。 |
+| [QQ 接入](docs/ONEBOT.md)与[群聊边界](docs/GROUP_SOCIAL.md) | 提供 OneBot HTTP 和正向 WebSocket 两种入口。群聊前文、印象、允许分享与主动转述分别授权。 |
 
-- [快速上手 (docs/QUICKSTART.md)](docs/QUICKSTART.md) — 安装、配置、接入 MCP 与 OneBot 11 QQ
-- [架构与协议 (docs/ARCHITECTURE.md)](docs/ARCHITECTURE.md) — 数据隔离、HTTP/MCP/通道协议、安全刹车与 P2 分级门禁
-- [完整交接与维护指南 (docs/HANDOFF.md)](docs/HANDOFF.md) — 模块地图、全部配置项、数据库迁移、新增适配器/通道、排障与路线图
-- [可选第三方桥接说明 (docs/FISH_SOUL_BRIDGE.md)](docs/FISH_SOUL_BRIDGE.md) — 如何外部对接 `dsh-fish-soul` 而保持零耦合
-- [第三方许可说明 (THIRD_PARTY_NOTICES.md)](THIRD_PARTY_NOTICES.md)
+首页有记忆、角色、日常、平台、模型、系统六组导航，共 29 个子页。部分页面只提供状态和接入说明。记忆改写与遗忘提交、周记和日程编辑、其他平台实际登录与浏览仍待接入。详见[页面能力对照](docs/PROJECT_REVIEW.md)和[平台接入范围](docs/PLATFORM_ADAPTERS.md)。
 
-## License
+## 部署与验证
 
-MIT License — see [LICENSE](LICENSE).
+- 先用隔离目录和虚构账号验证。切换已运行的账号前，按[迁移与回退指南](docs/OWNER_MIGRATION.md)核对备份、回执和唯一写入方，避免两个进程同时收发消息。
+- 私有配置、凭据、聊天记录、审核清单及本地数据库请留在仓库外或受保护的忽略目录中。运行插件默认关闭私人查看，解锁后有 90 秒查看期限。
+- 运行 `npm run check` 执行隐私检查和隔离测试，构建及验包需要系统 `tar`。另用 `node --no-warnings scripts/onebot_ws_test.mjs` 检查 WebSocket。浏览器与宿主复测需要额外测试环境，见 [159 验收步骤](docs/RESUME_159.md)。
+
+[架构与协议](docs/ARCHITECTURE.md) · [维护手册](docs/HANDOFF.md) · [可选外部桥接](docs/FISH_SOUL_BRIDGE.md) · [第三方许可与致谢](THIRD_PARTY_NOTICES.md)
+
+感谢 [Fish Soul](https://github.com/Britneycode/dsh-fish-soul) 等开源项目在记忆检索、宿主接入与界面组织上的启发。项目采用 [MIT 许可证](LICENSE)。

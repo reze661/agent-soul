@@ -32,3 +32,6 @@ owner-profile*.json
 .private/
 reviewed.json
 corrections.json
+
+# Local single-file demonstration from the README
+/agent-soul.html
