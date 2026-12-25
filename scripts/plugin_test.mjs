@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import vm from 'node:vm'
-import { buildDsh } from './build_dsh.mjs'
+import { buildDsh, isOutsideSourceTree } from './build_dsh.mjs'
 
 const root=mkdtempSync(join(tmpdir(),'plugin-'))
 const servers=[],runtimes=[],timers=[]
@@ -30,6 +30,12 @@ const token='SYNTHETIC-ADAPTER-TOKEN',key='SYNTHETIC-LLM-KEY'
 const sends=[],prompts=[]
 let answer='晚上好',onDraft=null
 try {
+  const source=join(root,'source')
+  assert.equal(isOutsideSourceTree(source,root),true)
+  assert.equal(isOutsideSourceTree(source,join(root,'another')),true)
+  assert.equal(isOutsideSourceTree(source,source),false)
+  assert.equal(isOutsideSourceTree(source,join(source,'subdir')),false)
+  assert.equal(isOutsideSourceTree(source,join(source,'..cache')),false)
   const dist=join(root,'dist')
   const built=buildDsh(dist)
   assert.throws(()=>buildDsh(dist))

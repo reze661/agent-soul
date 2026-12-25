@@ -21,11 +21,15 @@ const files=[
   ...['DSH_RUNTIME','NOTEBOOK','INITIATIVE','EXPRESSION','PERSONA','OWNER_MIGRATION','OWNER_CONTEXT','OWNER_WRITER','ONEBOT','GROUP_SOCIAL'].map(n=>'docs/'+n+'.md'),
 ]
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
+// A sibling output has the repository's parent as its own parent (exactly "..").
+export function isOutsideSourceTree(source, parent) {
+  const rel=relative(source,parent)
+  return isAbsolute(rel) || rel==='..' || rel.startsWith('..'+sep)
+}
 export function buildDsh(destination) {
   if(!destination || !isAbsolute(destination) || existsSync(destination))throw Error('new absolute output directory required')
   const parent=realpathSync(dirname(destination))
-  const rel=relative(realpathSync(root),parent)
-  if(!isAbsolute(rel) && !rel.startsWith('..'+sep))throw Error('use a directory outside the source tree')
+  if(!isOutsideSourceTree(realpathSync(root),parent))throw Error('use a directory outside the source tree')
   const dir=join(destination,'package')
   mkdirSync(destination)
   mkdirSync(dir)
