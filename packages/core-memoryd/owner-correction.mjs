@@ -1,5 +1,12 @@
-// Only the opaque fingerprint leaves the host. Draft wording stays in the dialog.
+// Read-only checks use opaque references. Only an explicit write contains the replacement.
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import { unsafe } from './owner-match.mjs'
+
+export function validCorrectionContent(text) {
+  return typeof text === 'string' && text === text.trim() && text.length >= 2 && text.length <= 240 &&
+    text.isWellFormed() && !unsafe.test(text.normalize('NFKC')) &&
+    !/不要记|别记|忘掉|不要保存|不要记录|别保存|不要学|别学/u.test(text)
+}
 
 const hex = v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
 const categories = ['facts','plans','closedPlans','quotes','expressions','minds']

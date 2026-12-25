@@ -47,6 +47,30 @@ async function readNotebook(req,runtime,impact,correction) {
     return {code:400}
   } catch { return {code:400} }
 }
+async function applyCorrection(req,runtime) {
+  if (!sameHost(req) || !runtime.status().notebookApply) return {code:404}
+  if (Number(req.headers['content-length'])>4096) return {code:413}
+  let length=0
+  const chunks=[]
+  try {
+    for await (const chunk of req.iterator({destroyOnReturn:false})) {
+      length+=Buffer.byteLength(chunk)
+      if (length>4096) return {code:413}
+      chunks.push(Buffer.from(chunk))
+    }
+    const raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))
+    const v=JSON.parse(raw)
+    if (!v || typeof v.key!=='string' || typeof v.correctionKey!=='string' || typeof v.revision!=='string' ||
+        typeof v.ref!=='string' || typeof v.digest!=='string' || typeof v.replacement!=='string' || v.confirmed!==true) return {code:400}
+    const fields=Object.keys(v).sort().join(',')
+    if (fields!=='confirmed,correctionKey,digest,key,ref,replacement,revision') return {code:400}
+    const pairs=raw.match(/"(?:[^"\\]|\\.)*"\s*:/g)
+    if (pairs?.length!==Object.keys(v).length) return {code:400}
+    const hex=value=>typeof value==='string' && /^[0-9a-f]{64}$/.test(value)
+    if (!hex(v.ref) || !hex(v.digest)) return {code:400}
+    return runtime.applyCorrection(v)
+  } catch { return {code:400} }
+}
 async function update(req,runtime,secret) {
   if (!runtime.status().control || !sameHost(req) || !secret)return 403
   let length=0
@@ -102,7 +126,15 @@ export async function apply(ctx,options={}) {
         return
       }
       const correction=req.url==='/api/agent-soul-runtime/notebook/correction'
+      const correctionApply=req.url==='/api/agent-soul-runtime/notebook/correction/apply'
       const impact=req.url==='/api/agent-soul-runtime/notebook/impact'
+      if (!disposed && req.method==='POST' && correctionApply) {
+        const result=await applyCorrection(req,runtime)
+        res.setHeader('x-content-type-options','nosniff')
+        res.writeHead(result.code)
+        res.end(result.data ? JSON.stringify(result.data) : '{"ok":false}')
+        return
+      }
       if (!disposed && req.method==='POST' && (impact || correction || req.url==='/api/agent-soul-runtime/notebook')) {
         const result=await readNotebook(req,runtime,impact,correction)
         res.setHeader('x-content-type-options','nosniff')

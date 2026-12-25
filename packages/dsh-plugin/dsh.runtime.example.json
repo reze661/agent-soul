@@ -35,6 +35,7 @@
       "readOwnerStore": false,
       "notebook": {
         "enabled": false,
+        "allowCorrections": false,
         "readOwnerStore": true,
         "legacyDbPath": "",
         "legacyReviewPath": "",

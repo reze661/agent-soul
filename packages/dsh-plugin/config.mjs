@@ -87,10 +87,13 @@ export function readRuntime(path,env=process.env) {
   need(notebook && typeof notebook==='object' && typeof notebook.enabled==='boolean' &&
     typeof notebook.readOwnerStore==='boolean' && typeof notebook.legacyDbPath==='string' &&
     typeof notebook.legacyReviewPath==='string' && typeof notebook.legacyReviewSha256==='string','notebook')
+  if (!Object.hasOwn(notebook,'allowCorrections')) notebook.allowCorrections=false
+  need(typeof notebook.allowCorrections==='boolean' &&
+    (!notebook.allowCorrections || (writer && notebook.enabled && notebook.readOwnerStore)),'notebook')
   if (notebook.enabled) {
     need(c.allowOwnerContext===true && c.readOwnerStore===true && notebook.readOwnerStore===true &&
       c.legacyWriterStopped===true && str(c.handoffId) && (writer || !live),'notebook')
-    need(Object.keys(notebook).sort().join(',')==='enabled,legacyDbPath,legacyReviewPath,legacyReviewSha256,readOwnerStore','notebook')
+    need(Object.keys(notebook).sort().join(',')==='allowCorrections,enabled,legacyDbPath,legacyReviewPath,legacyReviewSha256,readOwnerStore','notebook')
     if (notebook.legacyDbPath || notebook.legacyReviewPath || notebook.legacyReviewSha256) {
       need(/^[0-9a-f]{64}$/i.test(notebook.legacyReviewSha256) &&
         notebook.legacyDbPath!==notebook.legacyReviewPath,'notebook')

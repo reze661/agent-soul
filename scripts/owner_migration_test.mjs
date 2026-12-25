@@ -137,6 +137,10 @@ try {
   const first=stageOwner(clean,old)
   assert.deepEqual(first.report,{facts:2,plans:2,quotes:2,tombstones:1,completed:1,unmappedTurns:0,excludedFacts:2,excludedPlans:2,closed:1})
   db.exec("UPDATE raw_messages SET content='changed foreign row' WHERE id=2")
+  // An empty correction table must not invalidate a staged database from before the extension.
+  const correctionSchema='CREATE TABLE IF NOT EXISTS owner_corrections(memory_id TEXT PRIMARY KEY, content TEXT NOT NULL, created_at INTEGER NOT NULL, version INTEGER NOT NULL)'
+  const unused=new DatabaseSync(file(clean))
+  try { unused.exec(correctionSchema) } finally { unused.close() }
   assert.equal(transitionOwner(clean,old,first.id,'activate').state,'active')
   assert.throws(()=>openWriter(clean),/not active/)
   clean.channels.onebot.handoffId=first.id
@@ -183,6 +187,41 @@ try {
   assert.equal(prior.counts.addedFacts,2)
   assert.throws(()=>check(revoked),/owner notebook unavailable/)
   resumeOwner(use,batch.id,prior)
+  // Model one owner edit directly in the disposable fixture. No credential, live
+  // adapter or private message is needed to exercise the recovery boundary.
+  const revised='我喜欢画港口的白塔'
+  const target=current.prepare('SELECT id FROM memories WHERE content=?').get(rows[1].text).id
+  function mutate(fn) {
+    const store=new DatabaseSync(file(use))
+    try { fn(store) } finally { store.close() }
+  }
+  mutate(store=>{
+    store.exec(correctionSchema)
+    store.prepare('INSERT INTO owner_corrections(memory_id,content,created_at,version) VALUES(?,?,?,1)')
+      .run(target,revised,now)
+    store.prepare("INSERT INTO memory_events(ts,memory_id,action,reason) VALUES(?,?,'correct','owner-correction')")
+      .run(now,target)
+  })
+  const corrected=await preserveOwner(use,batch.id,base)
+  const checkReceipt=receipt=>{
+    const report=readFileSync(join(receipt.folder,'verification.json'),'utf8')
+    assert.deepEqual(JSON.parse(report),{version:1,id:batch.id,digest:receipt.digest,counts:receipt.counts})
+    for(const value of [revised,rows[1].text,target]) {
+      assert(!report.includes(value))
+      assert(!JSON.stringify(receipt).includes(value))
+    }
+  }
+  checkReceipt(corrected)
+  // Edit only the correction body. Counts, original quote, audit and version stay the same.
+  const setText=text=>mutate(store=>{
+    assert.equal(store.prepare('UPDATE owner_corrections SET content=? WHERE memory_id=?').run(text,target).changes,1)
+  })
+  setText('合成修改仅用于验证摘要')
+  assert.throws(()=>resumeOwner(use,batch.id,corrected),/primary changed after backup/)
+  assert.equal(current.prepare('SELECT state FROM owner_handoff').get().state,'frozen')
+  setText(revised)
+  resumeOwner(use,batch.id,corrected)
+  assert.equal(current.prepare('SELECT content FROM owner_corrections WHERE memory_id=?').get(target).content,revised)
   writer=openWriter(use)
   assert(writer.revokeMessage(rows[1].output))
   assert.throws(()=>check(revoked),/owner notebook unavailable/)
@@ -194,6 +233,10 @@ try {
   assert(writer.forget(fruit))
   assert.equal(current.prepare('SELECT count(*) n FROM memory_tombstones').get().n,3)
   const checkMarkers=store=>{
+    assert.equal(store.prepare('SELECT count(*) n FROM owner_corrections').get().n,0)
+    const events=store.prepare('SELECT action,reason,meta FROM memory_events WHERE memory_id=?').all(target)
+    assert(events.some(row=>row.action==='correct'))
+    assert(!JSON.stringify(events).includes(revised))
     const markers=store.prepare('SELECT legacy_id,reason FROM memory_tombstones ORDER BY legacy_id').all()
     assert.deepEqual(markers.map(r=>[r.legacy_id,r.reason]),[[1,'revoked'],[2,'legacy'],[3,'revoked']])
     assert.equal(store.prepare('SELECT count(*) n FROM owner_revoked').get().n,3)
@@ -213,6 +256,9 @@ try {
   assert.equal(copy.counts.retiredFacts,3)
   assert.equal(copy.counts.revocations,3)
   assert.notEqual(copy.digest,prior.digest)
+  checkReceipt(copy)
+  assert.deepEqual(verifyOwnerCopy(use,batch.id,corrected.file,corrected.digest),corrected.counts)
+  assert.throws(()=>resumeOwner(use,batch.id,corrected),/primary changed after backup/)
   assert.deepEqual(verifyOwnerCopy(use,batch.id,prior.file,prior.digest),prior.counts)
   assert.throws(()=>resumeOwner(use,batch.id,prior),/primary changed after backup/)
   assert.equal(current.prepare('SELECT state FROM owner_handoff').get().state,'frozen')
@@ -234,6 +280,8 @@ try {
   writer=openWriter(use)
   assert.deepEqual(writer.pending(rows),[])
   assert.deepEqual(read('画灯塔').memories,[])
+  assert.deepEqual(read('港口的白塔').memories,[])
+  console.log('PASS correction recovery binds content, keeps receipts text-free and rejects pre-revocation backups')
   assert.deepEqual(read('蓝色风筝').memories,[])
   assert.deepEqual(read('喜欢吃橘子').memories,[])
   console.log('PASS stale verified backup rejected, revocation and tombstones survive resume, sibling source preserved')

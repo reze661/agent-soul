@@ -3,6 +3,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { lstatSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerLocation } from './owner-writer.mjs'
+import { validCorrectionContent } from './owner-correction.mjs'
 
 const LIMIT = 200
 const requiredTables = [
@@ -234,6 +235,61 @@ function correctionSnapshot(db, c, now, secret, selected, impact) {
     snapshot: mac.digest('hex'), writerActive }
 }
 
+function notebookSelection(db, location, c, now, index) {
+  // Check permission, the visible list and all affected rows in one snapshot.
+  const { binding, identity } = location
+  const impact = index && Object.hasOwn(index, 'ref')
+  checkHandoff(db, binding, c.handoffId, impact)
+  const rows = readFacts(db, location, c.handoffId, now)
+  const truncated = rows.length > LIMIT
+  if (truncated) rows.pop()
+  if (index) {
+    // Look up revisions only for already visible, verified facts. Older stores
+    // have no correction table until their first accepted manual correction.
+    const corrections = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_corrections'").get()
+      ? db.prepare('SELECT content,created_at,version FROM owner_corrections WHERE memory_id=?') : null
+    for (const row of rows) {
+      const revision = corrections?.get(row.id)
+      if (revision) {
+        if (revision.version !== 1 || !validCorrectionContent(revision.content) ||
+            !Number.isSafeInteger(revision.created_at) || revision.created_at < row.created_at ||
+            revision.created_at > now) unavailable()
+        row.correction = { text: revision.content, at: revision.created_at }
+      }
+      row.ref = createHmac('sha256', index.secret)
+        .update(JSON.stringify(['owner-notebook-v1', binding, c.handoffId, c.sessionId, c.revision, row]))
+        .digest('hex')
+    }
+    if (impact) {
+      const requested = Buffer.from(index.ref, 'hex')
+      const selected = rows.find(row => timingSafeEqual(Buffer.from(row.ref, 'hex'), requested))
+      if (!selected) unavailable()
+      const result = impactFor(db, identity, rows, selected)
+      if (!index.correction) return result
+      const evidence = correctionSnapshot(db, c, now, index.secret, selected, result)
+      if (!index.target) return evidence
+      if (selected.correction) unavailable()
+      return { memoryId: selected.id, evidence }
+    }
+  }
+  const memories = rows.map(({ text, at, source, ref, correction }) => {
+    if (!index) return { text, at, source }
+    return index.corrections && correction ? { text, at, source, ref, correction } : { text, at, source, ref }
+  })
+  return { memories, truncated }
+}
+
+// Only the active writer receives the private ID, using its own locked connection.
+// No second connection or gap between verifying the source and recording the edit.
+export function correctionTarget(db, cfg, now, secret, ref) {
+  const c = cfg?.channels?.onebot
+  checkAccess(c)
+  if (!db.isTransaction || !Number.isSafeInteger(now) || now <= 0 ||
+      !Buffer.isBuffer(secret) || secret.length !== 32 || typeof ref !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(ref)) unavailable()
+  return notebookSelection(db, ownerLocation(cfg), c, now, { secret, ref, correction: true, target: true })
+}
+
 function readNotebook(cfg, now, index) {
   let db
   try {
@@ -245,32 +301,11 @@ function readNotebook(cfg, now, index) {
     checkAccess(c)
     // ownerLocation validates both account IDs, their inequality and the absolute data directory.
     const location = ownerLocation(cfg)
-    const { path, binding, identity } = location
+    const { path, identity } = location
     if (!nonempty(identity.ownerRef) || !nonempty(identity.character) || !lstatSync(path).isFile()) unavailable()
     db = new DatabaseSync(path, { readOnly: true, allowExtension: false })
     db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=80; BEGIN')
-    // Check permission, the visible list and all affected rows in one snapshot.
-    checkHandoff(db, binding, c.handoffId, impact)
-    const rows = readFacts(db, location, c.handoffId, now)
-    const truncated = rows.length > LIMIT
-    if (truncated) rows.pop()
-    if (index) {
-      for (const row of rows) {
-        row.ref = createHmac('sha256', index.secret)
-          .update(JSON.stringify(['owner-notebook-v1', binding, c.handoffId, c.sessionId, c.revision, row]))
-          .digest('hex')
-      }
-      if (impact) {
-        const requested = Buffer.from(index.ref, 'hex')
-        const selected = rows.find(row => timingSafeEqual(Buffer.from(row.ref, 'hex'), requested))
-        if (!selected) unavailable()
-        const result = impactFor(db, identity, rows, selected)
-        return index.correction ? correctionSnapshot(db, c, now, index.secret, selected, result) : result
-      }
-    }
-    const memories = rows.map(({ text, at, source, ref }) =>
-      index ? { text, at, source, ref } : { text, at, source })
-    return { memories, truncated }
+    return notebookSelection(db, location, c, now, index)
   } catch {
     unavailable()
   } finally {
@@ -283,8 +318,8 @@ export function readOwnerNotes(cfg, now = Date.now()) {
   return readNotebook(cfg, now)
 }
 
-export function readNotebookIndex(cfg, now, secret) {
-  return readNotebook(cfg, now, { secret })
+export function readNotebookIndex(cfg, now, secret, corrections = false) {
+  return readNotebook(cfg, now, { secret, corrections: corrections === true })
 }
 
 export function readCorrectionSnapshot(cfg, now, secret, ref) {

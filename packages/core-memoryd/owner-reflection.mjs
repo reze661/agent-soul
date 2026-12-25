@@ -111,6 +111,15 @@ export function startReflection(app,{now=Date.now,generate=guardedReflection,aut
       try {return writer.revokeMessage(key)}
       catch {stop();return false}
     },
+    correct(request,valid){
+      const current=binding(cfg)
+      const ready=()=>enabled() && !busy && binding(cfg)===current && valid()===true
+      if (!ready()) throw Error('writer unavailable')
+      const receipt=writer.correct(request,ready)
+      // Invalidate stale answers and any cached owner context after COMMIT.
+      context.reset()
+      return receipt
+    },
     forget(id){
       if(!enabled())return false
       const changed=writer.forget(id)

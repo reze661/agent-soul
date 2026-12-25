@@ -82,7 +82,8 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     const reason=senderLost?'sender_busy':journalFailed?'journal':invalid?'store_inactive':stale?'writer_lost':issue
     const notebook=ready && !stale && !stopped && active.canNotebook &&
       active.adapter.orchestrator.ownerContext.store?.authorized?.()===true
-    return {version:157,notebookImpact:notebook,notebookCorrection:notebook,
+    const notebookApply=notebook && active.canCorrect && !!active.adapter.reflection?.active()
+    return {version:161,notebookImpact:notebook,notebookCorrection:notebook,notebookApply,
       ...(ready ? {inbound:{
         quotes:c.inbound.quotes,images:!c.inbound.images?'off':typeof vision==='function'?'configured':'missing',
         records:!c.inbound.records?'off':canHear(voice)?'configured':'missing',
@@ -130,6 +131,8 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
         const evidence=readCorrectionSnapshot(r.cfg,Date.now(),r.referenceKey,ref)
         if (evidence.writerActive!==status().modules.reflection) return {code:409}
         data=checkCorrectionSnapshot(r.referenceKey,revision,evidence,{diary,people},digest)
+        if (data.rechecked) r.correctionReceipt={revision,ref,digest,at:Date.now(),reference:Buffer.from(r.referenceKey)}
+        else r.correctionReceipt=null
       } else if (ref!==null) {
         const {counts,related,unlisted}=readOwnerImpact(r.cfg,now,r.referenceKey,ref)
         // Snapshot totals describe the manual review scope only. Never infer
@@ -137,7 +140,7 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
         const configured=!!r.cfg.channels.onebot.notebook.legacyDbPath
         data={schema:1,ref,counts,related,unlisted,legacy:{configured,diary:diary.length,people:people.length}}
       } else {
-        const {memories,truncated}=schema===2 ? readNotebookIndex(r.cfg,now,r.referenceKey) : readOwnerNotes(r.cfg,now)
+        const {memories,truncated}=schema===2 ? readNotebookIndex(r.cfg,now,r.referenceKey,true) : readOwnerNotes(r.cfg,now)
         const today=new Date(now+480*60000).toISOString().slice(0,10)
         data={schema,today,offsetMinutes:480,memories,truncated,diary,people}
       }
@@ -145,9 +148,40 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       return {code:200,data}
     } catch { return {code:409} }
   }
+  function applyCorrection({key,correctionKey,revision,ref,digest,replacement,confirmed}={}) {
+    const r=active
+    if (!r || !status().notebookApply || typeof key!=='string' || typeof correctionKey!=='string') return {code:404}
+    const notebook=Buffer.from(key), expectedNotebook=Buffer.from(r.notebookKey)
+    if (notebook.length!==expectedNotebook.length || !timingSafeEqual(notebook,expectedNotebook)) return {code:403}
+    const supplied=Buffer.from(correctionKey), expected=Buffer.from(r.correctionKey)
+    if (supplied.length!==expected.length || !timingSafeEqual(supplied,expected)) return {code:403}
+    if (revision!==r.revision || confirmed!==true) return {code:409}
+    const reference=Buffer.from(r.referenceKey)
+    const receipt=r.correctionReceipt
+    if (!receipt || receipt.revision!==revision || receipt.ref!==ref || receipt.digest!==digest ||
+        !Number.isSafeInteger(receipt.at) || Date.now()-receipt.at>120000 || receipt.reference.length!==reference.length ||
+        !timingSafeEqual(receipt.reference,reference)) return {code:409}
+    r.correctionReceipt=null
+    try {
+      const now=Date.now()
+      const {diary,people}=readReviewedNotebook(r.cfg,now)
+      const evidence=readCorrectionSnapshot(r.cfg,Date.now(),r.referenceKey,ref)
+      if (evidence.writerActive!==status().modules.reflection) return {code:409}
+      checkCorrectionSnapshot(r.referenceKey,revision,evidence,{diary,people},digest)
+      const valid=()=>{
+        if (r!==active || revision!==r.revision || !status().notebookApply) return false
+        const current=Buffer.from(r.referenceKey)
+        return current.length===reference.length && timingSafeEqual(current,reference)
+      }
+      const receipt=r.adapter.reflection.correct({secret:r.referenceKey,revision,ref,digest,content:replacement,
+        legacy:{diary,people},confirmed:true},valid)
+      return {code:200,data:receipt}
+    } catch { return {code:409} }
+  }
   function invalidate(r) {
     if (!r || r.aborted)return
     r.aborted=true
+    r.correctionReceipt=null
     r.referenceKey.fill(0)
     r.cfg.channels.onebot.paused=true
     r.cfg.channels.onebot.deliveryEnabled=false
@@ -212,7 +246,11 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       const canNotebook=cfg.channels.onebot.notebook.enabled && typeof notebookKey==='string' &&
         /^[!-~]{32,128}$/.test(notebookKey) && ![secret,token,key,env[cfg.llm?.apiKeyEnv],
           env[cfg.embedding?.apiKeyEnv]].some(value=>typeof value==='string' && value.trim()===notebookKey)
-      r={cfg,controller,canManage,canNotebook,notebookKey,referenceKey:randomBytes(32),
+      const correctionKey=env.AGENT_SOUL_CORRECTION_KEY
+      const canCorrect=cfg.channels.onebot.notebook.allowCorrections===true && typeof correctionKey==='string' &&
+        /^[!-~]{32,128}$/.test(correctionKey) && ![secret,token,key,notebookKey,env[cfg.llm?.apiKeyEnv],
+          env[cfg.embedding?.apiKeyEnv]].some(value=>typeof value==='string' && value.trim()===correctionKey)
+      r={cfg,controller,canManage,canNotebook,canCorrect,notebookKey,correctionKey,correctionReceipt:null,referenceKey:randomBytes(32),
         paused:new Set(),revision:randomBytes(16).toString('hex'),lock:lock(cfg.paths.dataDir)}
       const check=()=>{if(generation!==epoch)throw new ConfigError('cancelled')}
       check()
@@ -274,10 +312,11 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     if (paused)active.paused.add(module)
     else active.paused.delete(module)
     active.adapter.invalidateModule(module)
+    active.correctionReceipt=null
     active.referenceKey.fill(0)
     active.referenceKey=randomBytes(32)
     active.revision=randomBytes(16).toString('hex')
     return true
   }
-  return Object.freeze({start,stop,status,change,notebook})
+  return Object.freeze({start,stop,status,change,notebook,applyCorrection})
 }

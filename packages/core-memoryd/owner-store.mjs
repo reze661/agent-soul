@@ -6,6 +6,7 @@ import { dirname, isAbsolute } from 'node:path'
 
 import { rank, unsafe } from './owner-match.mjs'
 import { reviewState } from './owner-plan-proof.mjs'
+import { validCorrectionContent } from './owner-correction.mjs'
 
 const privateId = n => typeof n === 'string' && /^[1-9]\d{0,15}$/.test(n) && Number.isSafeInteger(Number(n))
 
@@ -68,11 +69,20 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
     ].join(' ')
     const verified = native ?
       "(m.source_type NOT IN ('migration','confirmed-owner') OR e.ok=1) AND (m.source_type!='confirmed-owner' OR e.weak=0)" : "1"
+    const hasCorrections = native && !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_corrections'").get()
+    const correctionJoin = hasCorrections
+      ? ' LEFT JOIN owner_corrections oc ON oc.memory_id=m.id'
+      : ''
+    const correctionText = hasCorrections ? 'coalesce(oc.content,m.content)' : 'm.content'
+    const correctionColumn = hasCorrections
+      ? ',oc.memory_id AS correction_id,oc.content AS correction_text,oc.version AS correction_version,oc.created_at AS correction_at'
+      : ',NULL AS correction_id,NULL AS correction_text,NULL AS correction_version,NULL AS correction_at'
     const facts = db.prepare([evidence,
-      `SELECT m.id,m.content AS text,m.created_at AS at,coalesce(e.weak,${native?0:1}) AS weak`,
-      'FROM memories m LEFT JOIN evidence e ON e.memory_id=m.id WHERE '+active,
+      `SELECT m.id,${correctionText} AS text,m.created_at AS at,`,
+      `coalesce(e.weak,${native?0:1}) AS weak${correctionColumn}`,
+      'FROM memories m LEFT JOIN evidence e ON e.memory_id=m.id'+correctionJoin+' WHERE '+active,
       'AND coalesce(e.ok,1)=1 AND '+verified,
-      'AND length(m.content) BETWEEN 2 AND 240',
+      'AND length('+correctionText+') BETWEEN 2 AND 240',
     ].join(' '))
     const base = [
       'SELECT p.id,p.title AS text,p.due_at AS due,coalesce(p.last_touched_at,p.updated_at,p.created_at) AS at',
@@ -125,7 +135,23 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
           db.exec('BEGIN')
           try {
             if (!authorized()) throw Error('inactive handoff')
-            const matches = rank(facts.iterate(params), query, false, now)
+            function* correctedFacts() {
+              for (const row of facts.iterate(params)) {
+                if (row.correction_id!==null) {
+                  if (row.correction_version!==1 || !validCorrectionContent(row.correction_text) ||
+                      !Number.isSafeInteger(row.correction_at) || row.correction_at<row.at || row.correction_at>now) continue
+                  row.text=row.correction_text
+                  row.weak=1
+                  row.corrected=true
+                }
+                delete row.correction_id
+                delete row.correction_text
+                delete row.correction_version
+                delete row.correction_at
+                yield row
+              }
+            }
+            const matches = rank(correctedFacts(), query, false, now)
             const pending = rank(topics.iterate(params), query, true, now)
             const fingerprint = createHash('sha256').update(JSON.stringify([matches,pending])).digest('hex')
             return { revision, fingerprint, uncertain:matches.flatMap((r,i)=>r.weak?[i]:[]), selected:[...matches,...pending].map(r=>JSON.stringify(r)), memories:matches.map(r=>r.text), plans:pending.map(r=>r.text) }

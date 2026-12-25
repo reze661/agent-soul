@@ -7,6 +7,8 @@ import { ensureMemorydSchema } from './schema.mjs'
 import { tokenizeForBm25 } from './segment.js'
 import { createOpenLoop, closeOpenLoop, insertWorkingMind, upsertExpression, expressionDedupeKey } from './mind.mjs'
 import { openOwnerStore } from './owner-store.mjs'
+import { correctionTarget } from './owner-notebook.mjs'
+import { checkCorrectionSnapshot, validCorrectionContent } from './owner-correction.mjs'
 
 const digest = s => createHash('sha256').update(s).digest('hex')
 const clean = (s,min=2,max=240) => typeof s==='string' && s.trim().length>=min && s.length<=max &&
@@ -17,6 +19,7 @@ const schema = [
  'CREATE TABLE IF NOT EXISTS owner_processed (input TEXT PRIMARY KEY, output TEXT UNIQUE NOT NULL, batch TEXT NOT NULL, session TEXT NOT NULL, at INTEGER NOT NULL)',
  'CREATE TABLE IF NOT EXISTS owner_revoked (key TEXT PRIMARY KEY, at INTEGER NOT NULL)',
  'CREATE TABLE IF NOT EXISTS owner_artifact (batch TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL, source TEXT, PRIMARY KEY(batch,kind,item))',
+ 'CREATE TABLE IF NOT EXISTS owner_corrections (memory_id TEXT PRIMARY KEY NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, version INTEGER NOT NULL)',
  'CREATE INDEX IF NOT EXISTS owner_batch ON owner_processed(batch)',
 ].join(';\n')
 
@@ -97,6 +100,9 @@ export function openWriter(cfg, now=Date.now) {
         error.retryMs=Math.min(leaseMs,Math.max(250,s.until_ms-now()+50))
         throw error
       }
+      // Upgrade an existing dedicated store only after handoff, binding and
+      // lease checks have passed. DDL stays inside the owner transaction.
+      if(tables.length) db.exec(schema)
       db.prepare('UPDATE owner_writer SET token=?,until_ms=? WHERE slot=1').run(token,now()+leaseMs)
     })
     reader=openOwnerStore({...ident,path,format:'native',handoff:{binding,id:handoffId??''}})
@@ -108,8 +114,11 @@ export function openWriter(cfg, now=Date.now) {
   function transaction(fn) { return atomic(db,()=>{check();const value=fn();check();return value}) }
   function retire(batch,t,source) {
     // Invalidate every derivative, including summaries using several messages.
+    const dropCorrection = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_corrections'").get()
+      ? db.prepare('DELETE FROM owner_corrections WHERE memory_id=?') : null
     for(const {kind,item} of db.prepare('SELECT kind,item FROM owner_artifact WHERE batch=? AND (source=? OR source IS NULL)').all(batch,source)){
       if(kind==='fact') {
+        dropCorrection?.run(item)
         db.prepare("UPDATE memories SET status='retired',content='',keywords='',t_to=?,updated_at=?,invalid_reason='revoked' WHERE id=?").run(t,t,item)
         db.prepare("INSERT OR IGNORE INTO memory_tombstones(legacy_id,memory_id,created_at,reason) SELECT legacy_id,id,?,'revoked' FROM memories WHERE id=? AND legacy_id IS NOT NULL").run(t,item)
         db.prepare('DELETE FROM memory_evidence WHERE memory_id=?').run(item)
@@ -130,6 +139,25 @@ export function openWriter(cfg, now=Date.now) {
       const hit=db.prepare('SELECT batch,input FROM owner_processed WHERE input=? OR output=?').get(key,key)
       if(hit) retire(hit.batch,t,hit.input)
       return !!hit
+    })
+  }
+  function correct({secret,revision,ref,digest:reviewed,content,legacy,confirmed},valid) {
+    const authorized=()=>typeof valid==='function' && valid()===true &&
+      cfg.channels.onebot.notebook?.allowCorrections===true
+    return transaction(()=>{
+      if(!authorized() || confirmed!==true || !validCorrectionContent(content)) throw Error('correction rejected')
+      const t=now()
+      const {memoryId,evidence}=correctionTarget(db,cfg,t,secret,ref)
+      const result=checkCorrectionSnapshot(secret,revision,evidence,legacy,reviewed)
+      if(!result.writerActive || !result.rechecked || content===evidence.selected.text) throw Error('correction rejected')
+      // A correction is an owner's separate assertion, never a new chat quote.
+      // The primary key also rejects a second edit of the same source.
+      db.prepare('INSERT INTO owner_corrections(memory_id,content,created_at,version) VALUES(?,?,?,1)')
+        .run(memoryId,content,t)
+      db.prepare("INSERT INTO memory_events(ts,memory_id,action,reason) VALUES(?,?,'correct','manual-correction')")
+        .run(t,memoryId)
+      if(!authorized()) throw Error('correction rejected')
+      return {schema:1,kind:'correction-committed',ok:true}
     })
   }
   function pending(rows) {
@@ -218,7 +246,7 @@ export function openWriter(cfg, now=Date.now) {
       check()
       return db.prepare("SELECT title FROM open_loops WHERE status='open' AND source_channel_id=? ORDER BY updated_at DESC LIMIT 20").all(channel).map(r=>r.title).filter(title=>rows.some(row=>row.text.includes(title)))
     },
-    pending, save, timing:()=>{check();const s=state();return {last:s.last_run,retry:s.retry_at}},
+    pending, save, correct, timing:()=>{check();const s=state();return {last:s.last_run,retry:s.retry_at}},
     cooldown:()=>transaction(()=>db.prepare('UPDATE owner_writer SET retry_at=? WHERE slot=1').run(now()+300000)),
     revokeMessage(k) {
       if(!inScope(k))return false

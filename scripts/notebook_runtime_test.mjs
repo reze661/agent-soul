@@ -160,9 +160,10 @@ async function api(method, path, status, body, overrides = {}) {
 async function status() {
   const info = await api('GET', '/status', 200)
   assert.doesNotMatch(JSON.stringify(info), /"(ownerId|selfId|sessionId|handoffId|memories|diary|people|key|ref|counts|related)":/)
-  assert.equal(info.version, 157)
+  assert.equal(info.version, 161)
   assert.equal(info.notebookImpact, info.notebook)
   assert.equal(info.notebookCorrection, info.notebook)
+  assert.equal(info.notebookApply, false)
   return info
 }
 const post = (code, body, headers) => api('POST', '/notebook', code, body, headers)

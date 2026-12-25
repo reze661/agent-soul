@@ -81,8 +81,15 @@ function inputHash(db,p){
     ['SELECT turn_key,message_id,user_raw_id,user_at,status FROM qq_turns WHERE user_id=? ORDER BY turn_key',[p.i.ownerId]],
   ])
 }
-const outputHash=db=>fingerprint(db,['memories','memory_tombstones','memory_evidence','memory_events','raw_messages',
-  'open_loops','working_mind','expressions','owner_processed','owner_revoked','owner_artifact','memory_vectors'])
+function outputHash(db) {
+  const tables=['memories','memory_tombstones','memory_evidence','memory_events','raw_messages',
+    'open_loops','working_mind','expressions','owner_processed','owner_revoked','owner_artifact','memory_vectors']
+  // Preserve the original digest for older databases and an unused extension.
+  // After the last correction is removed, memory_events still covers its audit trail.
+  if (has(db,'owner_corrections') && db.prepare('SELECT 1 FROM owner_corrections LIMIT 1').get())
+    tables.push(['SELECT * FROM owner_corrections ORDER BY memory_id',[]])
+  return fingerprint(db,tables)
+}
 function getPending(db,p){
   return db.prepare("SELECT count(*) n FROM qq_turns WHERE user_id=? AND coalesce(status,'')<>'done'").get(p.i.ownerId).n
 }
