@@ -65,7 +65,7 @@ function shell(){
  $('#side').innerHTML=`<div class="brand"><span class="sign">${ic('star',21)}<i></i></span>Agent Soul</div>
  <button class="profile" data-do="tab:character:1"><span class="avatar"></span><span><strong>肥鱼</strong><small>查看角色</small></span>${ic('arrow',15)}</button>
  <nav aria-label="主要栏目">${Object.entries(nav).map(([key,[title]])=>btn('nav:'+key,ic(key)+'<span>'+title+'</span>',page===key?'current':'')).join('')}</nav>
- <footer>${btn('about',ic('star',16)+' 离线原型 · 150','footlink')}<small>示例资料，不连接真实账号</small></footer>`
+ <footer>${btn('about',ic('star',16)+' 离线原型 · 158.1','footlink')}<small>示例资料，不连接真实账号</small></footer>`
  $('#bar').innerHTML=btn('menu',ic('menu'),'mobile','打开菜单')+`<strong>${nav[page][0]}</strong><span class="crumb">${page==='home'?'':ic('arrow',14)+nav[page][subs[page]]}</span><div class="space"></div>`+btn('search',ic('search',17)+'<span>搜索记忆、人物和日记</span><kbd>Ctrl K</kbd>','quick','搜索全部')+btn('about','<i></i> 离线演示','demo')
 }
 function timeline(){
@@ -76,7 +76,7 @@ function home(){
  const today=state.diary[24]
  return `<div class="cover"><div class="daymark">${ic('sun',18)} 12 月 24 日　星期四 </div><h1>肥鱼的一天 <em>✦</em></h1><p>${esc(father)}，快看窗外！<br>今天的晚霞好像橘子汽水啊。</p><div class="coverActions">${btn('date:24',ic('memory',17)+' 读今天的日记','primary')}${btn('mood',ic('heart',16)+esc(state.mood),'mood')}</div><button type="button" class="coverEdit" data-bg-open data-do="portrait" aria-haspopup="dialog" aria-label="选择背景">${ic('photo',16)}<span>换背景</span></button></div>
  <div class="duo">${panel('今天的足迹',timeline(),go('tab:daily:2','全部动态'))}
- <section class="paper"><div class="line"><h2>${ic('pen',18)} 日记一角</h2><span>12 / 24</span></div><div class="papertext">${esc(today[1].split('\n')[0])}</div>${go('date:24','翻开这一天')}</section></div>
+ <section class="paper"><div class="line"><h2>${ic('pen',18)} 日记一角</h2><span>12 / 24</span></div><div class="papertext">${esc(today[1].split('\n')[0])}</div><div class="journal-links">${go('date:24','翻开这一天')}${go('book:sources','原话与影响预览')}</div></section></div>
  <section class="recent"><div class="line"><h2>记在心里的事</h2>${go('tab:memory:1','查看记忆')}</div>
  <div class="tiles">${live().slice().sort((a,b)=>Number(b.pin)-Number(a.pin)).slice(0,3).map((m,i)=>btn('mem:'+m.id,`<span class="line">${tag(m.type,['coral','lav','green'][i])}${ic(m.pin?'pin':'arrow',16)}</span><strong>${esc(m.title)}</strong><small>${esc(m.who)} · ${m.space} · ${esc(m.date.split('  ')[0])}</small>`,'tile')).join('')||empty('暂时没有可见的记忆。')}</div></section>`
 }
@@ -90,12 +90,26 @@ const pre=(s)=>'<p class="prose">'+esc(s)+'</p>'
 const change=(k,label,desc)=>row(label,desc,'toggle:'+k,`<span class="switch ${state.settings[k]?'on':''}">${state.settings[k]?'开':'关'}</span>`)
 const weeks=['日','一','二','三','四','五','六']
 const memoryList=()=>live().filter(m=>(scope==='全部'||scope===m.space||scope==='置顶'&&m.pin)&&(!person||m.who===person)&&(!query||[m.title,m.who,m.type,...(m.changes.length?[]:[m.source])].join(' ').includes(query)))
+const bookLink=(tab,label)=>btn('book:'+tab,
+ '<span>'+ic('memory',17)+esc(label)+'</span><small>薄荷日记 · 独立只读示例</small>'+ic('arrow',15),'source-link')
+// Use the same bundled panel as System. Only its dialog is shown here, so
+// closing a preview leaves the caller's day, filters and scroll position intact.
+function openBook(tab){
+ const root=document.createElement('div')
+ root.className='book-only'
+ document.body.append(root)
+ const dispose=mountRuntime(root)
+ const book=root.querySelector('dialog.as-book')
+ book.addEventListener('close',()=>{dispose();root.remove()},{once:true})
+ root.querySelector('[data-act=notebook]').click()
+ if(tab!=='diary')book.querySelector('[data-tab="'+tab+'"]').click()
+}
 function memoryResults(){return memoryList().map(mrow).join('')||empty('没有匹配的记忆，试试别的关键词。')}
 function memory(){
  switch(subs.memory){
- case 1:return panel('记忆内容',`<div class="filters"><label class="search">${ic('search',17)}<input aria-label="搜索记忆" id="filter" placeholder="搜索当前内容或人物" value="${esc(query)}"></label><div class="pills">${['全部','私聊','群聊','置顶'].map(s=>btn('scope:'+s,s,scope===s?'picked':'')).join('')}</div></div>${person?btn('clearPerson',esc(person)+ic('close',15),'tint'):''}<div id="results">${memoryResults()}</div>`,btn('add',ic('plus',16)+'新增记忆','primary'))+note('选择一条记忆可查看出处、纠正内容或移入已遗忘。所有操作只影响当前演示。')
- case 2:return panel('人物与关系',people().map(p=>row(p.name,p.role+' · '+p.scope,'who:'+p.name,tag(p.count+' 条记忆'),'people')).join(''))+note('私聊与每个群分开查看。这里展示的群友和经历均为虚构样例，未从 QQ 导入。')+buttons(go('storyPreview','群里的趣事，能说给你听吗？'))
- case 3:return panel('检索测试',pre('用同一句话切换场景，看看哪些记忆可以用在这次聊天里。')+`<form id="recall" class="filters"><label class="search">${ic('search',17)}<input id="recallQuery" aria-label="检索词" maxlength="50" value="${esc(lastSearch)}" required></label><button class="primary">试一下</button></form><div class="pills">${['私聊','群聊'].map(s=>btn('recall:'+s,s,recallScope===s?'picked':'')).join('')}</div>`+recallResults()+note('本页只做样例关键词匹配，展示可见范围。148 的群聊仍只读取当前直接提及，群友记忆待接回。'))
+ case 1:return panel('记忆内容',`${bookLink('sources','原话与影响预览')}<div class="filters"><label class="search">${ic('search',17)}<input aria-label="搜索记忆" id="filter" placeholder="搜索当前内容或人物" value="${esc(query)}"></label><div class="pills">${['全部','私聊','群聊','置顶'].map(s=>btn('scope:'+s,s,scope===s?'picked':'')).join('')}</div></div>${person?btn('clearPerson',esc(person)+ic('close',15),'tint'):''}<div id="results">${memoryResults()}</div>`,btn('add',ic('plus',16)+'新增记忆','primary'))+note('选择一条记忆可查看出处、纠正内容或移入已遗忘。所有操作只影响当前演示。')
+ case 2:return panel('人物与关系',bookLink('people','查看已审核的人物印象')+people().map(p=>row(p.name,p.role+' · '+p.scope,'who:'+p.name,tag(p.count+' 条记忆'),'people')).join(''))+note('私聊与每个群分开查看。这里展示的群友和经历均为虚构样例，未从 QQ 导入。')+buttons(go('storyPreview','群里的趣事，能说给你听吗？'))
+ case 3:return panel('检索测试',pre('用同一句话切换场景，看看哪些记忆可以用在这次聊天里。')+`<form id="recall" class="filters"><label class="search">${ic('search',17)}<input id="recallQuery" aria-label="检索词" maxlength="50" value="${esc(lastSearch)}" required></label><button class="primary">试一下</button></form><div class="pills">${['私聊','群聊'].map(s=>btn('recall:'+s,s,recallScope===s?'picked':'')).join('')}</div>`+recallResults()+note('本页只做样例关键词匹配，展示可见范围。运行插件里的群聊前文、印象和跨场合分享各有独立授权，默认都关闭。'))
  case 4:return panel('这周的小事',pre('12 月 20 日 — 12 月 24 日')+Object.entries(state.diary).reverse().map(([d,r])=>row('12 月 '+d+' 日　'+r[0],r[1].split('\n')[0],'date:'+d,tag(r[2],'coral'))).join(''))
  case 5:return panel('已遗忘',state.memories.filter(m=>m.forgotten).map(m=>row(m.title,'已从检索与记忆列表中移除','restore:'+m.id,tag('恢复'))).join('')||empty('还没有移入这里的样例记忆。'))+panel('备份与恢复',note('导出只包含本页的示例与临时改动，不会访问真实数据库。恢复会替换当前页面的演示内容。')+buttons(btn('backup','导出演示副本','tint'),btn('import','导入副本','plain')))
  }
@@ -121,7 +135,7 @@ function character(){
 }
 function diary(){
  const e=state.diary[day],days=Object.keys(state.diary).map(Number)
- return `<div class="journal"><aside class="calendar box"><div class="line"><h2>2026 年 12 月</h2>${btn('date:24','今天','tint')}</div><div class="days">${weeks.map(w=>'<small>'+w+'</small>').join('')}<i></i><i></i>${Array.from({length:31},(_,i)=>btn('date:'+(i+1),i+1,(day===i+1?'selected ':'')+(days.includes(i+1)?'written':''),'12 月 '+(i+1)+' 日')).join('')}</div><small>带圆点的日期有日记</small></aside><section class="box entry"><div class="line"><span>12 月 ${day} 日　星期${weeks[(day+1)%7]}</span>${e?tag(e[2],'coral'):''}</div>
+ return `<div class="journal"><aside class="calendar box"><div class="line"><h2>2026 年 12 月</h2>${btn('date:24','今天','tint')}</div><div class="days">${weeks.map(w=>'<small>'+w+'</small>').join('')}<i></i><i></i>${Array.from({length:31},(_,i)=>btn('date:'+(i+1),i+1,(day===i+1?'selected ':'')+(days.includes(i+1)?'written':''),'12 月 '+(i+1)+' 日')).join('')}</div><small>带圆点的日期有日记</small>${bookLink('diary','查看已审核的日记')}</aside><section class="box entry"><div class="line"><span>12 月 ${day} 日　星期${weeks[(day+1)%7]}</span>${e?tag(e[2],'coral'):''}</div>
  ${e?'<h2>'+esc(e[0])+'</h2>'+pre(e[1])+'<div class="minor"><b>相关记忆</b></div>'+(e[3].map(get).filter(m=>m&&!m.forgotten).map(mrow).join('')||empty('暂无可见记忆。')):empty('这天还没有留下日记。')}${buttons(btn('write',ic('pen',16)+(e?'编辑日记':'写一篇日记'),'tint'),go('tab:memory:4','本周回顾'))}</section></div>`
 }
 const stickers=['( ˶˙ᵕ˙˶ )','(｡•́︿•̀｡)','٩(ˊᗜˋ*)و','(・・？)']
@@ -137,7 +151,7 @@ function daily(){
 }
 
 const channels=[
- ['QQ','适配待交接','OneBot HTTP 已实现，旧入口使用正向 WebSocket。','私聊和明确提及已有处理逻辑。需要核对原收发桥、回执和唯一发送方。','补回群友本人授权的短期记忆与逐条复核的群经历，未获许可不进私聊。'],
+  ['QQ','待实机核对','已在隔离环境验证 OneBot HTTP 和正向 WebSocket 两种入口。','私聊、明确提及、撤回和重启去重已做模拟验证。主人私聊的引用、图片和语音识别默认关闭。','仍需核对实际消息桥、唯一收发方、回执和媒体服务。群聊上下文、印象、分享和主动转述须分别授权。'],
  ['微信','旧通道待迁移','旧插件留有微信消息入口和回复通道。','可研究独立适配，尚未在 Agent Soul 完成联调。','旧版会把微信私聊直接并入 QQ 主人会话。这里要求另行确认身份，默认分开。'],
  ['抖音','独立插件待接入','本机有抖音浏览插件，已完成公开视频候选的离线转换。','仅接收外部工具已经提供的公开视频摘要，不启动浏览器。','私信、转发、评论和代发均未接入。'],
  ['贴吧','独立插件待接入','本机有贴吧只读插件，已完成公开主题候选的离线转换。','只选取复核过的主题条目，保留必要的来源信息。','不保存整页、楼层和账号信息，不执行发帖。'],
@@ -161,7 +175,7 @@ function system(){
  switch(subs.system){
  case 1:return '<div id="runtime"></div>'
  case 2:return panel('界面',row('首页背景','内置 Q 版和拟人版，也可临时预览本机图片。','portrait','','photo')+row('恢复演示','恢复内置样例，保留已选的内置背景。','reset','','restore'))
- case 3:return panel('关于这次预览',pre('Agent Soul 150 · 离线交互原型')+pre('主页面、人物、日记、聊天证据与用量都是示例。没有读取在线资料或现有记忆。平台页按旧版源码盘点，不能说明账号正在运行。')+pre('刷新或关闭页面后只保留内置背景选择。可以从记忆页导出演示副本，之后再导入。角色配图不包含在副本内。')+go('tab:memory:5','打开存档与备份'))
+ case 3:return panel('关于这次预览',pre('Agent Soul 158.1 · 肥鱼的一天')+pre('首页和六组栏目沿用 150 的设计。这里的日记、人物、平台和用量都是虚构示例，不连接真实账号。系统里的接入检查使用 158 的模块面板。')+pre('“原话与影响预览”单独使用一组只读的薄荷日记样例。编辑、遗忘和恢复只改变当前页面的练习内容，不会改动这组样例。')+pre('刷新或关闭页面后只保留内置背景选择。可以从记忆页导出演示副本，之后再导入。角色配图不包含在副本内。')+go('tab:memory:5','打开存档与备份'))
  }
 }
 function draw(top=false){
@@ -232,7 +246,7 @@ function chooseImage(){
 }
 function backup(){
  const blob=new Blob([JSON.stringify({format:'soul-demo-149',state},null,2)],{type:'application/json'})
- const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='Agent-Soul-150-demo.json';a.click()
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='Agent-Soul-158.1-demo.json';a.click()
  setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 
@@ -285,6 +299,7 @@ function sharing(kind){
 function act(action){
  const [a,x,y]=action.split(':'),n=Number(x),m=get(n)
  switch(a){
+ case 'book':openBook(x);break
  case 'menu':document.body.classList.toggle('open');break
  case 'nav':navTo(x);break
  case 'tab':navTo(x,y);break

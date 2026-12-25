@@ -1,6 +1,7 @@
 // Standalone, offline preview. Only the built-in background ID persists. No credentials or network.
 import {readFileSync,writeFileSync,existsSync} from 'node:fs'
 import {buildClient} from './build_client.mjs'
+import {notebookExample} from './notebook_example.mjs'
 import {fileURLToPath} from 'node:url'
 import {resolve,dirname,isAbsolute} from 'node:path'
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..')
@@ -15,13 +16,18 @@ window.__ModuleLoader__={load(def){hostPanel=def.factory(()=>({}))}}
 ${runtime}
 delete window.__ModuleLoader__
 const sample={family:${JSON.stringify(family)}}
-const initial={version:157,phase:'running',issue:'',control:true,delivery:false,paused:[],revision:'demo',voiceRequested:true,
+const initial={version:157,notebook:true,notebookImpact:true,
+transport:{kind:'ws',link:'ready',model:'untried',receipt:'none',journal:'ready'},
+inbound:{quotes:true,images:'off',records:'off'},
+social:{state:'off',context:false,impression:false,share:false,proactive:false},
+phase:'running',issue:'',control:true,delivery:false,paused:[],revision:'demo',voiceRequested:true,
 checks:{configuration:'loaded',ingress:'listening',model:'skipped',memory:'reader',voice:'missing',budget:'available',delivery:'preview'},
 modules:{listener:true,guard:true,ownerMemory:true,reflection:false,persona:true,expression:true,stickers:true,voice:false,initiative:'off',group:true}}
 let current=structuredClone(initial)
 const resetRuntime=()=>{current=structuredClone(initial)}
 const mountRuntime=root=>hostPanel.mount(root,{
   embedded:true,
+  ...(${notebookExample.toString()})(),
   read(reset){if(reset)resetRuntime();return structuredClone(current)},
   write({module,paused}){
     if(!['group','stickers'].includes(module))throw Error()

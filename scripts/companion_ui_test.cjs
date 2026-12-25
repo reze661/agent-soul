@@ -1,5 +1,10 @@
 const {chromium}=require('playwright-core'),assert=require('node:assert/strict'),{pathToFileURL}=require('node:url'),{join}=require('node:path')
 ;(async()=>{
+// Check the exact file being handed to the user. A standalone module panel
+// also has a header and notebook, but cannot stand in for the home page.
+const html=require('node:fs').readFileSync(process.argv[2],'utf8')
+assert(html.includes('id="side"')&&html.includes('肥鱼的一天')&&html.includes('id="page"'),
+ 'Expected the full companion homepage, not the standalone module panel')
 const browser=await chromium.launch({executablePath:process.argv[3],headless:true,args:['--disable-background-networking','--disable-sync','--disable-extensions','--disable-default-apps','--no-first-run','--disable-component-update']})
 try{
  const errors=[],requests=[],folder=process.argv[4]
@@ -16,15 +21,59 @@ try{
    assert(sizes[0]<=sizes[1],width+' '+label+' overflow: '+sizes)
   }
   await p.waitForSelector('.cover')
+  assert.equal(await p.locator('#side').evaluate(node=>node.getBoundingClientRect().left>=0),width>900)
+  if(width===390) {
+   await el('menu').click()
+   await p.locator('#side nav').waitFor()
+   if(folder)await p.screenshot({path:join(folder,'side-mobile.png'),animations:'disabled'})
+   await p.keyboard.press('Escape')
+  }
   await check('home')
   assert.notEqual(await p.locator('.cover').evaluate(el=>getComputedStyle(el).backgroundSize),'auto')
   assert(await p.locator('.cover').evaluate(el=>getComputedStyle(el).backgroundImage.startsWith('url("data:image/png')))
   await p.evaluate(async()=>{const img=new Image();img.src=getComputedStyle(document.querySelector('.avatar')).backgroundImage.slice(5,-2);await img.decode()})
   if(folder)await p.screenshot({path:join(folder,'home-'+width+'.png'),fullPage:true})
+  // Pin the accepted companion navigation independently of the runtime tabs.
+  const expected={
+   memory:['记忆内容','人物与关系','检索测试','周记','存档与备份'],
+   character:['人格卡','成长','说话习惯','世界书','群设定'],
+   daily:['日记','最近动态','主动开口','日程','表情包','学到的说法'],
+   platform:['总览','QQ','微信','抖音','贴吧','B站'],
+   model:['功能分配','语音与视觉','用量','联网搜索'],
+   system:['接入检查','界面','原型说明']
+  }
+  assert.deepEqual(await p.locator('#side nav button span').allTextContents(),['首页','记忆','角色','日常','平台','模型','系统'])
+  const book=p.locator('dialog.as-book[open]')
+  async function readSample(tab){
+   await click('book:'+tab)
+   await book.locator('[data-tab='+tab+'][aria-pressed=true]').waitFor()
+   assert.equal(await book.locator('input[type=password]').count(),0)
+   assert.match(await book.innerText(),/离线示例/)
+  }
+  async function backToPage(){
+   await p.keyboard.press('Escape')
+   await p.locator('.book-only').waitFor({state:'detached'})
+   assert.equal(await p.locator('.book-selected,.book-entry,.as-book').count(),0)
+  }
+  await readSample('sources')
+  await book.locator('.book-preview').first().click()
+  assert.deepEqual(await book.locator('[data-count]').allTextContents(),['2','4','1','0','1','1'])
+  assert(await book.evaluate(el=>[el,...el.querySelectorAll('.book-paper,.effect-grid')].every(x=>x.scrollWidth<=x.clientWidth+1)),'preview overflow '+width)
+  if(folder&&width===1366)await p.screenshot({path:join(folder,'home-impact.png')})
+  await book.locator('[data-mode=correct]').click()
+  assert.match(await book.innerText(),/还需核对的同源记忆/)
+  await book.locator('.effect-manual [data-day]').click()
+  await book.locator('.book-diary').waitFor()
+  await backToPage()
+  await p.locator('.cover').waitFor()
   await click('date:24')
   await check('diary')
   if(folder && width===1366)await p.screenshot({path:join(folder,'diary.png'),fullPage:true})
   await click('date:23')
+  await readSample('diary')
+  assert.match(await book.innerText(),/薄荷/)
+  await backToPage()
+  assert.equal(await el('date:23').getAttribute('class'),'selected written')
   await click('mem:2')
   await click('fix:2')
   await p.locator('#editForm textarea').fill('想把橘粉色的晚霞画下来')
@@ -33,6 +82,12 @@ try{
   await click('close')
   await click('nav:memory')
   await p.locator('#filter').fill('画下来')
+  assert.equal(await p.locator('#results .item').count(),1)
+  await readSample('sources')
+  await book.locator('.book-preview').last().click()
+  assert.equal(await book.locator('[data-count=facts]').innerText(),'1')
+  await backToPage()
+  assert.equal(await p.locator('#filter').inputValue(),'画下来')
   assert.equal(await p.locator('#results .item').count(),1)
   await click('mem:2')
   await click('forget:2')
@@ -50,6 +105,9 @@ try{
    await p.locator('#recall button').click()
    assert.match(await p.locator('#page').innerText(),/私聊可用 · 0/)
    await click('tab:memory:2')
+   await readSample('people')
+   assert.match(await book.innerText(),/照料植物/)
+   await backToPage()
    await click('storyPreview')
    assert.equal(await p.locator('#dialog .bubble').count(),0)
    await click('shareDemo:allowed')
@@ -71,16 +129,25 @@ try{
    await p.locator('#recallQuery').fill('自助')
    await p.locator('#recall button').click()
    assert.match(await p.locator('#page').innerText(),/群聊可用 · 0/)
-   for(const key of ['memory','character','daily','platform','model','system']){
-    await click('nav:'+key)
-    for(const a of await p.locator('.heading .tabs button[data-do]').evaluateAll(rows=>rows.map(b=>b.dataset.do))){
-     await click(a);await check(a)
-     if(width===1366 && folder && a==='tab:platform:1')await p.screenshot({path:join(folder,'platforms.png'),fullPage:true})
-    }
+  }
+  for(const key of ['memory','character','daily','platform','model','system']){
+   await click('nav:'+key)
+   assert.deepEqual(await p.locator('.heading .tabs button').allTextContents(),expected[key])
+   for(const a of await p.locator('.heading .tabs button[data-do]').evaluateAll(rows=>rows.map(b=>b.dataset.do))){
+    await click(a);await check(a)
+    assert.equal(await p.locator('.heading .tabs .picked').getAttribute('data-do'),a)
+    if(width===1366 && folder && a==='tab:platform:1')await p.screenshot({path:join(folder,'platforms.png'),fullPage:true})
    }
-   await click('tab:system:1')
-   await p.locator('[data-act=checks]').click()
-   assert.equal(await p.locator('.checkline').count(),8)
+  }
+  await click('tab:system:1')
+  await p.locator('[data-act=checks]').click()
+  assert.equal(await p.locator('.checkline').count(),12)
+  await p.locator('#runtime [data-act=notebook]').click()
+  await book.locator('.book-diary').waitFor()
+  await book.locator('[data-book=close]').click()
+  await book.waitFor({state:'hidden'})
+  assert.equal(await p.locator('#runtime .book-entry').count(),0)
+  if(width===1366 || width===320){
    await click('nav:daily')
    await click('tab:daily:5')
    await click('sticker:0')
@@ -128,7 +195,7 @@ try{
    await click('tab:memory:1')
    assert.match(await p.locator('#results').innerText(),/喜欢傍晚的天空/)
   }
-  console.log('PASS '+width+'px diary, journal correction, restore, context check, navigation')
+  console.log('PASS '+width+'px companion, source preview, date and filter retention, correction, restore and all 29 subpages')
   await p.close()
  }
  assert.deepEqual(errors,[]);assert.deepEqual(requests,[])

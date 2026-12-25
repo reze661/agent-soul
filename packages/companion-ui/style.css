@@ -38,10 +38,21 @@ main{margin-left:var(--rail)}#bar,#page{max-width:1300px;margin:auto;padding:0 v
 @media(min-width:481px){.soul-diary .coverEdit{top:15px;bottom:auto;right:15px}}
 @media(max-width:480px){
   .soul-diary:not(.custom) .cover p{width:49%;text-wrap:pretty}
-  .soul-diary:not(.custom) .cover:before{background:linear-gradient(0deg,#fff0db 0%,#fff0db 18%,#fff0db00 47%),linear-gradient(90deg,#fff3dff5,#fff3dfcd 35%,transparent 68%)}
+  .soul-diary:not(.custom) .cover:before{background:linear-gradient(0deg,#fff0db 0%,#fff0db 18%,#fff0db00 47%),linear-gradient(90deg,#fff3dff5,#fff3dfe3 39%,transparent 66%)}
 }
 .soul-diary[data-bg-current=portrait] .avatar{background-position:79% 21%;background-size:auto 163%}
 .soul-diary .coverEdit{font-size:13px;gap:6px;padding:7px 12px;border-radius:11px;box-shadow:0 2px 9px #583b2621}
 body.soul-diary.custom[data-bg-current] :is(.cover,.avatar){background-image:var(--portrait)}
 body.soul-diary.custom[data-bg-current] .avatar{background-size:cover;background-position:center}
 @media(max-width:480px){.soul-diary .coverEdit{font-size:12px;min-height:33px;padding:6px 10px}.soul-diary .coverEdit span{display:none}}
+.journal-links{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;justify-content:space-between;margin-top:auto}
+.source-link{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;width:100%;padding:12px 15px;gap:6px 12px;border:1px solid var(--border);color:var(--purple);background:var(--bg);border-radius:13px;text-align:left;margin-bottom:16px}
+.source-link:hover{background:var(--lav)}
+.source-link span{display:flex;align-items:center;gap:8px;font-weight:600}
+.source-link small{color:var(--hint);font-size:12px;margin-left:auto}
+.calendar .source-link{margin:18px 0 0}
+.calendar .source-link small{order:3;width:100%;margin:0;text-align:left}
+.calendar .source-link>svg{margin-left:auto}
+.soul-diary .book-only{height:0;min-height:0}
+.soul-diary .book-only>.wrap{display:none}
+@media(max-width:600px){.source-link small{order:3;width:100%;margin:0}.source-link>svg{margin-left:auto}}
