@@ -71,6 +71,8 @@ export function readRuntime(path,env=process.env) {
     (c.initiative.mode==='off' || live) && (!c.initiative.plans || c.readOwnerStore===true),'initiative')
   need(typeof c.initiative.reviewedPlans==='boolean' && (!c.initiative.reviewedPlans ||
     (c.initiative.plans===true && c.readOwnerStore===true && writer && str(c.handoffId))),'initiative')
+  need(c.inbound && Object.keys(c.inbound).sort().join(',')==='images,quotes,records' &&
+    Object.values(c.inbound).every(v=>typeof v==='boolean'),'inbound')
   need(['never','requested','sometimes'].includes(c.expression?.voice),'voice')
   need(Number.isInteger(cfg.guard.dailyTokenCap) && cfg.guard.dailyTokenCap>0 &&
     Number.isFinite(cfg.guard.outboundCooldownMs) && cfg.guard.outboundCooldownMs>=0 &&

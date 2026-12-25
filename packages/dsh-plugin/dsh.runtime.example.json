@@ -37,6 +37,11 @@
       "allowReflection": false,
       "handoffId": "",
       "ownerProfilePath": "",
+      "inbound": {
+        "quotes": false,
+        "images": false,
+        "records": false
+      },
       "expression": {
         "enabled": false,
         "packDir": "",

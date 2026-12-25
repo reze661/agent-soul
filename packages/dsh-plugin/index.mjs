@@ -40,7 +40,8 @@ export async function apply(ctx,options={}) {
   if (typeof ctx?.effect!=='function' || typeof ctx.webServer?.register!=='function')throw Error('missing plugin lifecycle')
   // Never auto-activate from the standalone CLI config or an existing preset.
   const configPath=options.configPath ?? process.env.AGENT_SOUL_DSH_CONFIG ?? ''
-  const runtime=createRuntime({configPath,voice:options.voiceService ?? null})
+  const runtime=createRuntime({configPath,voice:options.voiceService ?? null,
+    vision:options.visionService ?? null,mediaSource:options.mediaSource ?? null})
   const secret=process.env.AGENT_SOUL_PANEL_KEY
   let disposed=false, unregister=null
   const entry={ready:null}

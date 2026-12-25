@@ -6,6 +6,8 @@ const ok = r => r?.status === 'ok' && r.retcode === 0
 const account = value => (typeof value === 'string' || Number.isSafeInteger(value)) &&
   /^[1-9]\d{0,15}$/.test(value) && Number.isSafeInteger(Number(value)) ? String(value) : ''
 const defer = (fn, ms) => setTimeout(fn, ms).unref()
+const fileId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,159}(?:\.[a-zA-Z0-9]{1,10})?$/
+const maxFrame = 64 * 1024, maxMedia = 12 * 1024 * 1024
 
 export function createForward({ url, token, selfId, onEvent, invalidate, Socket = WebSocket }) {
   let current = null, stopped = false, state = 'inactive', retry, failures = 0
@@ -15,27 +17,38 @@ export function createForward({ url, token, selfId, onEvent, invalidate, Socket 
     state = stopped ? 'inactive' : reason
     clearTimeout(conn.openTimer)
     clearTimeout(conn.probeTimer)
-    for (const complete of conn.pending.values()) complete(null)
+    for (const { complete } of conn.pending.values()) complete(null)
     if (conn.ready) invalidate()
     try { conn.socket?.close() } catch {}
     if (stopped || reason === 'mismatch') return
     const delay = Math.min(10000, 500 * 2 ** Math.min(failures++, 5))
     retry = defer(connect, delay)
   }
-  function request(conn, action, params) {
-    if (!conn || conn !== current || conn.socket.readyState !== 1 || conn.pending.size >= 128) return Promise.resolve(null)
+  function request(conn, action, params, media = false, signal) {
+    if (signal?.aborted || !conn || conn !== current || conn.socket.readyState !== 1 || conn.pending.size >= 128) return Promise.resolve(null)
     return new Promise(resolve => {
       const echo = randomUUID()
+      const abort = () => complete(null)
       const complete = value => {
         clearTimeout(timer)
+        signal?.removeEventListener('abort', abort)
         conn.pending.delete(echo)
         resolve(value)
       }
       const timer = defer(() => complete(null), 5000)
-      conn.pending.set(echo, complete)
+      conn.pending.set(echo, { complete, media })
+      signal?.addEventListener('abort', abort, { once: true })
       try { conn.socket.send(JSON.stringify({ action, params, echo })) }
-      catch { lost(conn) }
+      catch { if (media) complete(null); else lost(conn) }
     })
+  }
+  async function media(action, params, signal) {
+    const conn = current, file = params?.file
+    if (!conn?.ready || !['get_image', 'get_record'].includes(action) ||
+        typeof file !== 'string' || !fileId.test(file)) return null
+    const fields = action === 'get_record' ? { file, out_format: 'mp3' } : { file }
+    const result = await request(conn, action, fields, true, signal)
+    return conn.live() && !signal?.aborted ? result : null
   }
   async function verify(conn) {
     const login = await request(conn, 'get_login_info', {})
@@ -73,12 +86,27 @@ export function createForward({ url, token, selfId, onEvent, invalidate, Socket 
         void verify(conn)
       }
       ws.onmessage = ({ data }) => {
-        if (conn !== current || typeof data !== 'string' || Buffer.byteLength(data) > 65536) return
+        if (conn !== current || typeof data !== 'string' || data.length > maxMedia) return
+        const bytes = Buffer.byteLength(data)
+        if (bytes > maxMedia) return
+        // Check the live echo before parsing a large body. The parsed envelope
+        // must independently match that same request and cannot be an event.
+        let largeEcho
+        if (bytes > maxFrame) {
+          if (!conn.ready || !conn.pending.size) return
+          largeEcho = /"echo"\s*:\s*"([a-f0-9-]{36})"/.exec(data)?.[1]
+          if (!conn.pending.get(largeEcho)?.media || /"post_type"\s*:/.test(data)) return
+        }
         let event
         try { event = JSON.parse(data) } catch { return }
         if (!event || typeof event !== 'object' || Array.isArray(event)) return
+        if (largeEcho && event.echo !== largeEcho) return
         if ('echo' in event) {
-          if (!('post_type' in event) && typeof event.echo === 'string') conn.pending.get(event.echo)?.(event)
+          if ('post_type' in event || typeof event.echo !== 'string') return
+          const pending = conn.pending.get(event.echo)
+          if (pending?.media && (typeof event.status !== 'string' || !Number.isSafeInteger(event.retcode) ||
+              !('data' in event) || ('self_id' in event && account(event.self_id) !== selfId))) return pending.complete(null)
+          pending?.complete(event)
           return
         }
         const id = account(event.self_id)
@@ -103,6 +131,7 @@ export function createForward({ url, token, selfId, onEvent, invalidate, Socket 
   }
   return {
     start: connect,
+    media,
     ready: () => state === 'ready' && current?.socket.readyState === 1,
     link: () => state,
     send: (action, params) => current?.ready ? request(current, action, params) : Promise.resolve(null),

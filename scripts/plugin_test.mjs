@@ -138,6 +138,8 @@ try {
   assert.equal((await off.start()).phase,'off')
   const broken=spin()
   for(const [change,issue] of [
+    [v=>v.inbound={images:'false'},'inbound'],[v=>v.inbound={records:1},'inbound'],
+    [v=>v.inbound={quotes:null},'inbound'],[v=>v.inbound={unknown:true},'inbound'],
     [v=>v.initiative.reviewedPlans=true,'initiative'],[v=>v.initiative.reviewedPlans='false','initiative'],
     [v=>v.quickFollow='true','group_consent'],[v=>v.legacyWriterStopped=false,'handoff'],[v=>v.participantsInformed=false,'group_consent'],
     [v=>v.allowedPrivateUsers=['99'],'owner_binding'],[v=>v.ownerProfilePath=join(root,'missing'),'profile'],

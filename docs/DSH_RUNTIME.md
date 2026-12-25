@@ -8,7 +8,7 @@
 
 ```sh
 npm run build:dsh -- <新目录>
-node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.155.tgz
+node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.156.tgz
 ```
 
 构建器按文件清单导出 `package/` 和压缩包，在旁边生成 `SHA256SUMS` 与逐文件摘要 `contents.json`。宿主应加载完整的构建包。源码里的 `packages/dsh-plugin` 依赖同级模块，单独复制会缺文件。测试会解压本地构建包，使用模拟宿主、本机回环服务、虚构账号和临时 SQLite 库，不需要真实 QQ 或模型凭证。只把可信的本地构建产物传给测试脚本。
@@ -30,6 +30,7 @@ node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.
 - 确认旧发送方和写入器确已停用后才可设置 `legacyWriterStopped=true`。这个声明由运维人员核实。只允许一个真实回调目标。设置 `llm.baseURL`、`llm.model`，从宿主注入 `LLM_API_KEY`，HTTP 投递另需 `ONEBOT_SEND_URL`。模型使用 HTTPS 或本机回环，发送服务仅限回环。真实投递需要显式设置 `deliveryEnabled=true`。
 - [私聊记忆](OWNER_CONTEXT.md) 默认关闭。只读接入要求 `readOwnerStore=true` 且账号专库已存在。[自动反思](OWNER_WRITER.md) 另需 `ownerWriter="agent-soul"` 和 `allowReflection=true`，仅在允许真实投递时启用。写入权失效会停止投递。不要与另一个写入器共用该目录。
 - [关系卡](PERSONA.md) 通过 `ownerProfilePath` 指定。[表达](EXPRESSION.md) 由 `expression.enabled`、`packDir` 和 `voice` 控制。资源需在本机另行绑定。语音依赖宿主注入可用的 `voiceService`，缺少时退回文字。包内不提供私人内容或语音引擎。
+- [主人私聊引用、图片理解、语音转写](ONEBOT.md) 通过 `inbound.quotes`、`inbound.images`、`inbound.records` 分别设置，三项默认关闭。QQ 消息入口详情只读显示开关和宿主服务配置。识图和转写须由宿主注入获准使用的识别服务，无法从旧插件的私有配置直接恢复。
 - [主动联系](INITIATIVE.md) 默认 off。shadow 只观察主动联系机会，deliver 才允许主动发出。普通回复与主动消息均受预算和急停约束，主动消息另受冷却限制。迁入的旧约定默认只供查询，`initiative.reviewedPlans` 默认关闭，须在本机逐条复核后才有机会参与事后回访。
 - [群聊](ONEBOT.md) 默认关闭。只有明确授权的群可以加入 `allowedGroups`，并须同时确认 `participantsInformed` 和 `allowModelProcessing`。群聊使用公开提示，无法调用私聊关系卡和私聊记忆。
 - 152 的[群聊前文、兴趣与转述](GROUP_SOCIAL.md)默认关闭。`socialPolicyPath` 为空时不授予任何额外能力。临时暂停群聊也会阻止转述。
@@ -42,7 +43,7 @@ node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.
 
 ## 管理面板
 
-155 的主面板与设置页沿用[两张内置背景](COMPANION_PREVIEW.md)。请用构建脚本生成安装包，构建时将选择器与两张 PNG 原样嵌入单个客户端文件。仅在本地浏览器记录背景编号，切换不需要管理密钥，不触发暂停或恢复操作。运行状态接口继续使用 148 版协议，兼容 `transport` 和 `social` 字段。群聊详情汇总四项可选授权。154 另在限频库故障时显示“限频异常”。群频率、可选快速追问和恢复条件见 [OneBot 接入说明](ONEBOT.md)。
+156 的主面板与设置页沿用[两张内置背景](COMPANION_PREVIEW.md)。请用构建脚本生成安装包，构建时将选择器与两张 PNG 原样嵌入单个客户端文件。仅在本地浏览器记录背景编号，切换不需要管理密钥，不触发暂停或恢复操作。运行状态接口继续使用 148 版协议，兼容 `transport`、`social` 和可选的 `inbound` 字段。群聊详情汇总四项可选授权。154 另在限频库故障时显示“限频异常”。群频率、可选快速追问和恢复条件见 [OneBot 接入说明](ONEBOT.md)。
 
 面板展示互动、记忆与人格、接入与保护三组模块。没有主面板插槽的宿主仍可使用设置页。需要生成独立离线演示时运行 `node scripts/preview_dsh.mjs <新文件.html>`。演示只使用内置样例，页面禁止网络请求，刷新会重置样例。
 

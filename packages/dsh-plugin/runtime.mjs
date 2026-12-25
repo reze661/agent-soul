@@ -6,6 +6,7 @@ import { lstatSync,existsSync } from 'node:fs'
 import { isStopped,matchStopPhrase,triggerStop } from '../guard-proxy/stop.mjs'
 import { createGuardProxyServer } from '../guard-proxy/server.mjs'
 import { openInboxJournal } from '../channels/onebot-qq/journal.mjs'
+import { canHear } from '../channels/onebot-qq/inbound.mjs'
 import { createOneBotAdapterServer } from '../channels/onebot-qq/server.mjs'
 import { ConfigError,readRuntime } from './config.mjs'
 
@@ -54,7 +55,7 @@ async function claimSender(selfId) {
 }
 
 // DSH owns a single lifecycle. No detached CLI processes or global agent hooks.
-export function createRuntime({configPath='',env=process.env,voice=null}={}) {
+export function createRuntime({configPath='',env=process.env,voice=null,vision=null,mediaSource=null}={}) {
   let phase='off', issue='', active=null, starting=null, stopping=null, waiting=null, epoch=0
   const status=()=>{
     const c=active?.cfg.channels.onebot, ready=phase==='running' && !!c
@@ -77,6 +78,10 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
     const delivery=!!(listening && !stopped && !stale && c.deliveryEnabled && budget==='available')
     const reason=senderLost?'sender_busy':journalFailed?'journal':invalid?'store_inactive':stale?'writer_lost':issue
     return {version:148,
+      ...(ready ? {inbound:{
+        quotes:c.inbound.quotes,images:!c.inbound.images?'off':typeof vision==='function'?'configured':'missing',
+        records:!c.inbound.records?'off':canHear(voice)?'configured':'missing',
+      }} : {}),
       ...(ready ? {transport:{...active.adapter.transport(),model:active.modelResult()}} : {}),
       social:ready && active.adapter.social ? active.adapter.social.status() :
         {state:'off',context:false,impression:false,share:false,proactive:false},
@@ -190,7 +195,7 @@ export function createRuntime({configPath='',env=process.env,voice=null}={}) {
         }
         return true
       }
-      r.options={token,sendUrl,wsUrl,guardUrl,voice,emergencyStop,handoff,paused:r.paused,journal:r.journal,
+      r.options={token,sendUrl,wsUrl,guardUrl,voice,vision,mediaSource,budgetBlocked:r.budgetBlocked,emergencyStop,handoff,paused:r.paused,journal:r.journal,
         ownsAccount:()=>r.sender?.listening!==false}
       return attach(r,generation)
     } catch(error) {

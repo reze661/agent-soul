@@ -42,18 +42,37 @@ export function admit(e, cfg, now = Date.now()) {
       at > now + 5000 || now - at > 90000) return deny('stale')
   const parts = !group && typeof e.message === 'string' ? [{ type: 'text', data: { text: e.message } }] : e.message
   if (!Array.isArray(parts) || !parts.length || parts.length > 12) return deny('segments')
-  let mentions = 0, text = '', correctionRef = ''
+  const incoming=!group && typeof cfg.sessionId==='string' && cfg.sessionId.trim() ? cfg.inbound : null
+  const attachments=[]
+  let mentions = 0, text = '', correctionRef = '', replyRef = ''
   for (const part of parts) {
-    if (!group && cfg.expression?.enabled===true && cfg.expression.packDir && !correctionRef &&
-        part===parts[0] && part?.type==='reply' && mid(part.data?.id) &&
-        Object.keys(part.data).every(k=>k==='id')) { correctionRef=mid(part.data.id); continue }
+    if (!group && !replyRef && !correctionRef && part===parts[0] && part?.type==='reply' &&
+        mid(part.data?.id) && Object.keys(part.data).every(k=>k==='id')) {
+      if (incoming?.quotes===true) replyRef=mid(part.data.id)
+      if (cfg.expression?.enabled===true && cfg.expression.packDir) correctionRef=mid(part.data.id)
+      if (replyRef || correctionRef) continue
+    }
+    if ((part?.type==='image' && incoming?.images===true) || (part?.type==='record' && incoming?.records===true)) {
+      // Only opaque QQ resource names are usable. No file paths, URLs, codec
+      // hints, transcripts, inline bytes or sender-supplied descriptions.
+      const file=part.data?.file
+      if (typeof file!=='string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,159}(?:\.[a-zA-Z0-9]{1,10})?$/.test(file) ||
+          attachments.length>=4 || (part.type==='record' && attachments.filter(x=>x.kind==='record').length>=2))
+        return deny('unsupported')
+      attachments.push(Object.freeze({kind:part.type,file,offset:text.length}))
+      continue
+    }
     if (group && part?.type === 'at' && id(part.data?.qq) === self) { mentions++; continue }
     if (part?.type !== 'text' || typeof part.data?.text !== 'string') return deny('unsupported')
     text += part.data.text
     if (text.length > (group ? 500 : 4000)) return deny('length')
   }
   if ((group && mentions !== 1) || /\[CQ:|[\u0000-\u0008\u200B-\u200F\u202A-\u202E\u2066-\u2069]/iu.test(text)) return deny('indirect')
-  const bare = !text.trim()
+  if (attachments.length || text.length>84) {
+    if (correctionRef && !replyRef) return deny('not_direct')
+    correctionRef=''
+  }
+  const bare = !text.trim() && !attachments.length
   if (bare && (!group || !/^[ \t\r\n\u00a0\u3000]*$/u.test(text))) return deny('empty')
   if (group && !bare && !safePublicText(text.trim())) return deny('sensitive')
   if (!group && cfg.allowOwnerContext !== true) return deny('no_consent')
@@ -61,6 +80,9 @@ export function admit(e, cfg, now = Date.now()) {
   const kind = e.message_type
   return Object.freeze({
     key: key(self, kind, target, mid(e.message_id)), target, revision: cfg.revision, bare, ...(correctionRef?{correctionRef}:{}),
+    ...(replyRef?{replyRef}:{}),
+    ...(attachments.length ? {attachments:Object.freeze(attachments.map(a=>Object.freeze({...a,
+      offset:Math.max(0,Math.min(text.trim().length,a.offset-(text.length-text.trimStart().length)))})))} : {}),
     event: Object.freeze({ channel: 'onebot', channelId: ['onebot', self, kind, target].join(':'),
       userId: ['onebot', self, kind, target, uid].join(':'), isGroup: group, text: text.trim(), at }),
   })
@@ -88,7 +110,7 @@ export function createInbox({ now = Date.now, capacity = 2048, journal = null, o
   return function receive(e, readConfig, live = () => true, since = 0, signal = undefined) {
     const start = now(), cfg = readConfig(), recall = recallKey(e, cfg)
     const delivery = cfg?.deliveryEnabled, cfgQuick = cfg?.quickFollow
-    const pin = c => JSON.stringify([c?.sessionId,c?.initiative,c?.expression,c?.ownerProfilePath,c?.readOwnerStore,c?.allowReflection,c?.ownerWriter,c?.legacyWriterStopped])
+    const pin = c => JSON.stringify([c?.sessionId,c?.initiative,c?.expression,c?.inbound,c?.ownerProfilePath,c?.readOwnerStore,c?.allowReflection,c?.ownerWriter,c?.legacyWriterStopped])
     const session = pin(cfg)
     if (recall) {
       if (journal) {
@@ -112,7 +134,9 @@ export function createInbox({ now = Date.now, capacity = 2048, journal = null, o
     const matches = config => {
       if ((turn.event.isGroup && cfgQuick !== config?.quickFollow) || delivery !== config?.deliveryEnabled || (!turn.event.isGroup && pin(config) !== session)) return false
       const current = admit(e, config, now())
-      return current.key === turn.key && current.correctionRef === turn.correctionRef && current.revision === turn.revision && current.event.userId === turn.event.userId && current.event.text === turn.event.text
+      return current.key === turn.key && current.correctionRef === turn.correctionRef &&
+        current.replyRef === turn.replyRef && JSON.stringify(current.attachments)===JSON.stringify(turn.attachments) &&
+        current.revision === turn.revision && current.event.userId === turn.event.userId && current.event.text === turn.event.text
     }
     const valid = () => {
       const t = now()

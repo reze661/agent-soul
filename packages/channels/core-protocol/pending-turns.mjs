@@ -23,7 +23,7 @@ export function openPendingTurns(now=Date.now) {
     active.delete(t)
     job.controller.abort()
   }
-  function start(t,controller,reserveGroup) {
+  function start(t,controller,reserveGroup,sticker=!!t.correctionRef,reference=null) {
     if (!t.valid()) return false
     const {channelId,userId,at,text,isGroup}=t.event, time=now()
     const correction=!isGroup && !mediaOnly.test(text) && !discussing.test(text) && (cancelOnly.test(text) || repair.test(text))
@@ -33,7 +33,7 @@ export function openPendingTurns(now=Date.now) {
       if (isGroup) {
         // A submitted greeting keeps its receipt. Queue the real question behind it.
         if (!old.bare || t.bare || old.event.userId!==userId || old.event.at>at) return false
-      } else if (job.submitted || t.correctionRef || old.correctionRef || old.event.userId!==userId ||
+      } else if (job.submitted || sticker || job.sticker || old.event.userId!==userId ||
           old.revision!==t.revision || old.event.at>at || time<job.time || (!correction && time-job.time>=30000)) continue
       previous={old,age:time-job.time}
       if (correction) cancel(old)
@@ -41,9 +41,9 @@ export function openPendingTurns(now=Date.now) {
     if (isGroup) {
       if (!reserveGroup()) return false
       if (previous) cancel(previous.old)
-    } else if (!t.correctionRef) {
+    } else if (!sticker) {
       if (cancelOnly.test(text)) return false
-      if (previous && !correction) {
+      if (previous && !correction && !t.replyRef && !t.attachments && !previous.old.replyRef && !previous.old.attachments) {
         const {old,age}=previous, prefix=old.event.text
         if (prefix.length<=32 && (fragment.test(prefix) || (age<=6000 && reaction.test(prefix) && emoji.test(text)))) {
           // Only a short, narrowly classified prefix may accompany the new
@@ -53,7 +53,7 @@ export function openPendingTurns(now=Date.now) {
         }
       }
     }
-    active.set(t,{controller,time,submitted:false})
+    active.set(t,{controller,time,submitted:false,sticker,reference})
     return true
   }
   return {
@@ -61,14 +61,18 @@ export function openPendingTurns(now=Date.now) {
     async settle(t) {
       // Only an unfinished opener gets a brief opportunity to be completed.
       const job=active.get(t)
-      if (job && !t.event.isGroup && !t.correctionRef && t.event.text.length<=32 && fragment.test(t.event.text)) {
+      if (job && !t.event.isGroup && !t.correctionRef && !t.attachments && !t.replyRef && t.event.text.length<=32 && fragment.test(t.event.text)) {
         const remaining=job.time+800-now()
         if (remaining>0) await sleep(remaining,undefined,{signal:job.controller.signal}).catch(()=>{})
       }
     },
     submit(t) { const job=active.get(t); if (job) job.submitted=true },
     finish(t) { active.delete(t) },
-    recall(key) { for (const t of active.keys()) if (t.key===key || joined.get(t)?.key===key) cancel(t) },
+    recall(key) {
+      // The owner window has already removed recalled sources and dependants.
+      for (const [t,job] of active) if (t.key===key || joined.get(t)?.key===key ||
+          (job.reference && !job.reference.valid())) cancel(t)
+    },
     reset() { for (const t of active.keys()) cancel(t); active.clear() },
   }
 }

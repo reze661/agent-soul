@@ -17,6 +17,9 @@ const token = 'SYNTHETIC-ONEBOT-WS-TOKEN', key = 'SYNTHETIC-WS-MODEL-KEY'
 const home = mkdtempSync(join(tmpdir(), 'soul-ws-'))
 const configPath = join(home, 'runtime.json'), dataDir = join(home, 'data')
 const prompts = [], sends = [], sessions = []
+const mediaReads = [], visionCalls = [], sentVia = []
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='
+const image = file => ({ type: 'image', data: { file } })
 let rt, fixtureError, login = 0, held, delayReceipt = false, receiptId = 500, withdrawAtLogin = false
 const barriers = new Map()
 const listen = (server, port = 0) => new Promise((done, fail) => {
@@ -116,9 +119,16 @@ wss.on('connection', (ws, req) => {
         return ok(session, echo, { online: true, good: true })
       }
       assert(session.login && session.status && login === 2, 'unverified sender')
+      if (action === 'get_image') {
+        assert.equal(session, current(), 'media reads use the verified current socket')
+        assert.deepEqual(params, { file: mediaReads.length ? 'ordered.png' : 'pending.png' })
+        mediaReads.push({ session, echo })
+        return
+      }
       assert(['send_private_msg', 'send_group_msg'].includes(action), action)
       assert.equal(Number(params[action === 'send_private_msg' ? 'user_id' : 'group_id']), action==='send_group_msg' && sends.length===2 ? 12 : 10)
       assert.equal(params.auto_escape, true)
+      sentVia.push(session)
       sends.push({ action, message: params.message })
       if (delayReceipt) {
         delayReceipt = false
@@ -158,7 +168,8 @@ try {
       allowedPrivateUsers: ['10'], allowOwnerContext: true, allowedGroups: ['10','12'],
       participantsInformed: true, allowModelProcessing: true, deliveryEnabled: true,
       legacyWriterStopped: true, ownerWriter: 'disabled', readOwnerStore: false,
-      allowReflection: false, initiative: { mode: 'off' }
+      allowReflection: false, initiative: { mode: 'off' },
+      inbound: { images: true, quotes: true, records: false }
     } }
   }
   const scope = { context:true, impression:true, share:false, proactive:false }
@@ -171,7 +182,11 @@ try {
   }))
   writeFileSync(configPath, JSON.stringify(config))
   const env = { TEST_ADAPTER: token, TEST_KEY: key, TEST_WS: 'ws://' + loop + ':' + wsPort + '/' }
-  rt = createRuntime({ configPath, env })
+  const vision = async (prompt, images, { signal }) => {
+    visionCalls.push({ prompt, images, aborted: signal.aborted })
+    return '一个红色像素'
+  }
+  rt = createRuntime({ configPath, env, vision })
   const initial = await rt.start()
   assert.equal(initial.transport?.kind, 'ws', initial.issue)
   assert.equal(initial.transport.model, 'untried')
@@ -318,6 +333,39 @@ try {
   await confirmed(12,'send_group_msg','回答你还记得我喜欢什么吗')
   assert.doesNotMatch(JSON.stringify(prompts.at(-1)),/摄影|猫猫/)
   console.log('PASS WS group recall cancels in-flight use, member departure during login removes the old scope')
+  const priorPrompts = prompts.length, previousSocket = current()
+  post(dm(25, [text('断线前'), image('pending.png')]))
+  await until(() => mediaReads.length === 1, 'first get_image')
+  assert.equal(mediaReads[0].session, previousSocket)
+  previousSocket.ws.terminate()
+  await ready(previousSocket)
+  const liveSocket = current()
+  post(dm(26, [text('看这里'), image('ordered.png'), text('是什么？')]))
+  await until(() => mediaReads.length === 2, 'new connection get_image')
+  assert.equal(mediaReads[1].session, liveSocket)
+  assert.notEqual(mediaReads[0].echo, mediaReads[1].echo)
+  // A stale response on the new socket must not complete either request.
+  ok(liveSocket, mediaReads[0].echo, { base64: 'invalid' })
+  let crossed = false
+  liveSocket.ws.once('pong', () => { crossed = true })
+  liveSocket.ws.ping()
+  await until(() => crossed, 'stale media echo barrier')
+  assert.equal(prompts.length, priorPrompts)
+  assert.equal(visionCalls.length, 0)
+  assert.equal(sends.length, 12)
+  ok(liveSocket, mediaReads[1].echo, { base64: png })
+  const evidence = JSON.stringify({ 本次消息: [{ 文字: '看这里' }, { 图片描述: '一个红色像素' }, { 文字: '是什么？' }] })
+  await confirmed(13, 'send_private_msg', '回答' + evidence)
+  assert.equal(sentVia.at(-1), liveSocket)
+  assert.equal(mediaReads.length, 2)
+  assert.equal(visionCalls.length, 1)
+  assert.equal(visionCalls[0].aborted, false)
+  assert.equal(typeof visionCalls[0].prompt, 'string')
+  assert.deepEqual(visionCalls[0].images, [{ data: png, mediaType: 'image/png' }])
+  assert.deepEqual(questions().slice(priorPrompts), [evidence])
+  assert(!JSON.stringify(prompts.at(-1)).includes('断线前'))
+  console.log('PASS authenticated WS image fetch, ordered text and image evidence, no replay or late cross-connection delivery')
+
   const count = sessions.length
   await rt.stop()
   await until(() => wss.clients.size === 0, 'unload closes all sockets')

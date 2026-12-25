@@ -7,10 +7,10 @@ import { buildClient } from './build_client.mjs'
 import { createHash } from 'node:crypto'
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..')
 const files=[
-  'LICENSE','soul.config.example.json',
+  'LICENSE','THIRD_PARTY_NOTICES.md','soul.config.example.json',
   ...['index.mjs','runtime.mjs','config.mjs'].map(n=>'packages/dsh-plugin/'+n),
   'packages/shared/config.mjs','packages/channels/archive/index.mjs',
-  ...['server','delivery','forward','journal','social','social-store','social-policy','group-pacing','public-reply'].map(n=>'packages/channels/onebot-qq/'+n+'.mjs'),
+  ...['server','delivery','forward','inbound','recognize','journal','social','social-store','social-policy','group-pacing','public-reply'].map(n=>'packages/channels/onebot-qq/'+n+'.mjs'),
   ...['index','ingress','owner-context','pending-turns'].map(n=>'packages/channels/core-protocol/'+n+'.mjs'),
   ...['core.js','mind.mjs','owner-migration.mjs','owner-reflection.mjs','owner-store.mjs','owner-writer.mjs','owner-match.mjs','owner-plan-proof.mjs','owner-plan-review.mjs',
       'p2_style.mjs','schema.mjs','segment.js','state_hint.js','state_tick.mjs'].map(n=>'packages/core-memoryd/'+n),

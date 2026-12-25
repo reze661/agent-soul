@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
       ['listener','QQ 消息入口',3,'接收通过本机校验的消息。','HTTP 只显示本机监听状态。WebSocket 连接后还需核对登录账号。','仅在本地配置中管理账号、回调地址和令牌。'],
       ['guard','预算与急停',3,'控制模型用量，保留紧急暂停能力。','启用投递后，绑定账号可以私聊发送“急停”。重载不会清除急停标记。','请在本机确认暂停原因。管理页无法清除急停或扩大投递权限。']
     ]
-    const issues={authorization:'宿主尚未授权。请从已登录的宿主内打开管理台。',unavailable:'宿主服务暂未就绪，请稍后刷新。',version:'管理页和插件版本不匹配，请重新加载同一版插件。',model_url:'请核对模型地址。',send_url:'请使用本机回环发送地址。',listener:'请核对 QQ 启用状态、监听地址和回填开关。',transport:'请核对本地配置中的 QQ 接入方式。',ws_url:'请使用本机回环 WebSocket 地址。',journal:'本地去重库不可用，请检查数据目录。',writer_busy:'原实例的写入租约尚未释放，正在自动等待。',port:'请检查 QQ 监听端口。',config_file:'请检查配置文件。',guard:'请核对预算和急停设置。',writer:'请核对专库写入权限。',sender_busy:'无法独占此账号的发送权，请核对是否有其他插件实例运行。',already_running:'数据目录正被另一个实例使用。',port_busy:'QQ 入口端口已被占用。',handoff:'请核对旧发送方的交接状态。',group_consent:'群聊授权不完整。',owner_binding:'请核对私聊账号绑定。',profile:'请核对私人关系卡。',pack:'请核对表情图库。',writer_lost:'记忆写入权已失效。',model:'模型配置不完整。',adapter_token:'请检查入口令牌。',missing_store:'缺少已交接的记忆库。',store_inactive:'记忆库未激活或已回退。',not_enabled:'本地配置尚未启用。',stop_file:'急停标记写入失败，投递已暂停。'}
+    const issues={inbound:'请检查私聊引用、图片理解和语音转写三个开关。',authorization:'宿主尚未授权。请从已登录的宿主内打开管理台。',unavailable:'宿主服务暂未就绪，请稍后刷新。',version:'管理页和插件版本不匹配，请重新加载同一版插件。',model_url:'请核对模型地址。',send_url:'请使用本机回环发送地址。',listener:'请核对 QQ 启用状态、监听地址和回填开关。',transport:'请核对本地配置中的 QQ 接入方式。',ws_url:'请使用本机回环 WebSocket 地址。',journal:'本地去重库不可用，请检查数据目录。',writer_busy:'原实例的写入租约尚未释放，正在自动等待。',port:'请检查 QQ 监听端口。',config_file:'请检查配置文件。',guard:'请核对预算和急停设置。',writer:'请核对专库写入权限。',sender_busy:'无法独占此账号的发送权，请核对是否有其他插件实例运行。',already_running:'数据目录正被另一个实例使用。',port_busy:'QQ 入口端口已被占用。',handoff:'请核对旧发送方的交接状态。',group_consent:'群聊授权不完整。',owner_binding:'请核对私聊账号绑定。',profile:'请核对私人关系卡。',pack:'请核对表情图库。',writer_lost:'记忆写入权已失效。',model:'模型配置不完整。',adapter_token:'请检查入口令牌。',missing_store:'缺少已交接的记忆库。',store_inactive:'记忆库未激活或已回退。',not_enabled:'本地配置尚未启用。',stop_file:'急停标记写入失败，投递已暂停。'}
     const backgrounds=/* EMBED_GALLERY */ null
     const css=`
     .as148{--ink:#203832;--sub:#63746f;--muted:#73857f;--line:#e1e8e4;--teal:#146d62;--mint:#e4f3ed;--card:#fff;--bg:#f6f8f6;--wash:#edf2ef;--gold:#925a20;--sand:#fff0dd;container:agent / inline-size;display:block;color:var(--ink);background:var(--bg);font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;letter-spacing:0;text-align:left;color-scheme:light;min-height:100%;isolation:isolate}
@@ -114,6 +114,15 @@ window.__ModuleLoader__.load({
       const glyph=(row,n=20)=>'<span class="glyph g'+row[2]+'">'+icon(row[0],n)+'</span>'
       const controllable=k=>['group','initiative','voice','stickers'].includes(k) && (usable(k)||paused(k))
       const can=k=>controllable(k) && data.control && (demo||local) && data.phase==='running'
+      function inboundScope(){
+        const s=data.inbound
+        if(!s)return ''
+        const label=v=>v==='missing'?'服务不可用':v==='configured'?'已配置':v==='off'?'未开启':'未检查'
+        return '<section class="section social inbound" aria-label="私聊输入"><div class="social-head"><strong>'+(demo?'示例 · ':'')+'主人私聊输入</strong></div><dl>'+
+          '<dt>引用近期文字</dt><dd>'+(s.quotes===true?'已开启':s.quotes===false?'未开启':'未检查')+'</dd>'+
+          '<dt>图片理解</dt><dd>'+label(s.images)+'</dd><dt>语音转写</dt><dd>'+label(s.records)+'</dd></dl>'+
+          '<p>只在本轮使用，回复为文字。已配置表示宿主提供了识别接口，实际读取还需要消息桥交付文件内容。</p></section>'
+      }
       function socialScope(){
         const s=data.social
         const hold=data.transport?.pacing==='failed'?'限频异常':paused('group') || s?.state==='paused'?'已暂停':
@@ -143,14 +152,14 @@ window.__ModuleLoader__.load({
         else if(controllable(k) && !can(k))tip='当前为只读模式。临时控制需要本机面板和单独的管理密钥。'
         else if(can(k))tip=demo?'演示操作只在本页生效，关闭页面即恢复。':'临时调整只在本次运行期间生效，重载后恢复本地配置。'
         const summary=k==='group'?'<p>'+brief+scope+'</p>'+socialScope():
-          '<p>'+brief+'</p><div class="section"><strong>生效范围</strong><p>'+scope+'</p></div>'
+          '<p>'+brief+'</p><div class="section"><strong>生效范围</strong><p>'+scope+'</p></div>'+(k==='listener'?inboundScope():'')
         return '<section class="detail" aria-label="模块详情"><div class="line">'+glyph(row,25)+tag(k)+'</div><h3>'+label+'</h3>'+summary+'<div class="section"><strong>管理说明</strong><p>'+effect+'</p></div>'+
           (can(k)?'<button class="primary wide" data-act="change">'+icon(paused(k)?'play':'pause',16)+(paused(k)?'恢复':'暂停')+label+'</button>':'')+
           (tip?'<div class="hint">'+icon('info',16)+'<span>'+tip+'</span></div>':'')+'<div class="flash" role="status"></div></section>'
       }
       const logo='<span class="logo" aria-hidden="true"></span>'
       root.classList.add('as148')
-      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v155</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
+      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v156</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
       const body=root.querySelector('.body'), dialog=root.querySelector('dialog')
       const gallery=demo?.embedded?null:backgrounds?.(root)
       const picker=gallery?'<button type="button" class="as-art-open" data-bg-open aria-haspopup="dialog"><svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 6-5 3 2 4-5 4 5"/></svg>换背景</button>':''

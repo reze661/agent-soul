@@ -198,12 +198,21 @@ export function createGuardProxyServer(cfg = null, embedded = null) {
       if (!payload.model && appCfg.llm?.model) payload.model = appCfg.llm.model
       if (payload.stream) payload.stream_options = { ...(payload.stream_options || {}), include_usage: true }
 
+      // The embedded adapter can cancel a private, ephemeral request during
+      // recognition or generation. Forward cancellation, never this local header.
+      const ephemeral=embedded && req.headers['x-soul-ephemeral']==='1' && !payload.stream
+      const gone=ephemeral ? new AbortController() : null
+      if (gone) {
+        if (res.destroyed) return
+        res.once('close',()=>{if (!res.writableEnded) gone.abort()})
+      }
       try {
+        const deadline=timeout(Number(appCfg.llm?.timeoutMs || 120_000))
         const upRes = await fetch(`${upstreamBase}/chat/completions`, {
           method: 'POST',
           headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
           body: JSON.stringify(payload),
-          signal: timeout(Number(appCfg.llm?.timeoutMs || 120_000)), redirect:'error',
+          signal: gone ? AbortSignal.any([deadline,gone.signal]) : deadline, redirect:'error',
         })
         if (payload.stream && upRes.ok && upRes.body) {
           res.writeHead(upRes.status, { ...CORS, 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' })
@@ -231,7 +240,7 @@ export function createGuardProxyServer(cfg = null, embedded = null) {
           return
         }
         const data = await upRes.json().catch(() => null)
-        if (embedded?.signal.aborted) return
+        if (embedded?.signal.aborted || gone?.signal.aborted) return
         const message = data?.choices?.[0]?.message
         modelResult = upRes.ok && message?.role === 'assistant' && typeof message.content === 'string' &&
           message.content.trim() ? 'responded' : 'failed'
@@ -243,7 +252,7 @@ export function createGuardProxyServer(cfg = null, embedded = null) {
         served++
         return sendJson(res, upRes.status, data ?? { error: { message: 'empty upstream body' } })
       } catch (err) {
-        if (embedded?.signal.aborted) return
+        if (embedded?.signal.aborted || gone?.signal.aborted) return
         modelResult = 'failed'
         logRow({ event: 'upstream_error' })
         return sendJson(res, 502, { error: { message: String(err?.message || err), type: 'upstream_error' } })

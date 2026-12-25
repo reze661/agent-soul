@@ -4,6 +4,7 @@ import { isTicket, validReceipt } from './ingress.mjs'
 import { readProfile, ownerPersona } from '../../persona/profile.mjs'
 import { toneFor } from '../../persona/tone.mjs'
 const ttl = 20 * 60 * 1000
+const historyLimit = 900
 const empty = () => ({ memories:[], plans:[], valid:()=>true })
 function scope(cfg) {
   const c = cfg.channels?.onebot
@@ -13,7 +14,7 @@ function scope(cfg) {
       ![c.sessionId,c.revision,c.ownerId,c.selfId].every(s=>typeof s==='string' && s.trim())) return ''
   return JSON.stringify([c.selfId,c.ownerId,c.sessionId,c.revision,c.deliveryEnabled,c.allowReflection === true,
     cfg.persona?.ownerId,cfg.persona?.characterId,c.readOwnerStore === true,c.ownerWriter,c.legacyWriterStopped,
-    c.ownerProfilePath,c.initiative,c.expression,cfg.persona?.rolePrompt,cfg.persona?.timezoneOffsetHours])
+    c.ownerProfilePath,c.initiative,c.expression,c.inbound,cfg.persona?.rolePrompt,cfg.persona?.timezoneOffsetHours])
 }
 
 export class OwnerContext {
@@ -63,6 +64,33 @@ export class OwnerContext {
     const i = this.#rows.findIndex(r=>r.input===key || r.output===key || r.dependencies?.includes(key))
     if (i >= 0) { this.#rows=this.#rows.slice(0,i); this.#generation++ }
   }
+  // An ID reused on either side of a pair is ambiguous even after the older
+  // row rolls off. Keep that decision on the affected rows, never in an archive.
+  #claimQuoteId(key) {
+    let unique=!this.#extra?.keys.includes(key)
+    for (const row of this.#rows) {
+      if (row.dependencies.includes(key)) unique=false
+      if (row.input===key) { row.quoteInput=false; unique=false }
+      if (row.output===key) { row.quoteOutput=false; unique=false }
+    }
+    return unique
+  }
+  reference(ticket) {
+    if (!isTicket(ticket,ticket?.event) || ticket.event.isGroup ||
+        typeof ticket.replyRef!=='string' || !validReceipt(ticket.replyRef)) return null
+    const key=this.#refresh(), cfg=this.config.channels?.onebot
+    if (!key || cfg.inbound?.quotes!==true) return null
+    const target=JSON.stringify([cfg.selfId,'private',cfg.ownerId,ticket.replyRef])
+    if (target===ticket.key) return null
+    const row=this.#rows.find(r=>r.input===target || r.output===target)
+    if (!row || row.control) return null
+    const user=row.input===target
+    const current=()=>(user ? row.quoteInput : row.quoteOutput) &&
+      ticket.valid() && ticket.matches(this.config.channels?.onebot) &&
+      ![row.input,row.output,...row.dependencies].some(ticket.wasRecalled)
+    const valid=()=>this.#refresh()===key && this.#rows.includes(row) && current()
+    return current() ? {role:user?'user':'assistant',text:user?row.user:row.assistant,valid} : null
+  }
   begin(ticket) {
     const ev = ticket?.event, cfg = this.config.channels?.onebot
     if (!isTicket(ticket,ev) || ev.isGroup || !ticket.valid() || !ticket.matches(cfg)) throw Error('unbound turn')
@@ -99,23 +127,28 @@ export class OwnerContext {
   }
   local(ticket) { return this.valid(ticket) ? this.#leases.get(ticket).local : null }
   valid(ticket) { return this.#leases.get(ticket)?.valid() === true }
-  confirm(ticket, answer, receiptId, wasRecalled) {
+  confirm(ticket, answer, receiptId, wasRecalled, textOutput=true) {
     if (!this.valid(ticket) || typeof answer !== 'string' || !answer.trim() || !validReceipt(receiptId)) return false
     const {sourceValid,tone,affect,local} = this.#leases.get(ticket)
     this.#leases.delete(ticket)
     if (!this.#scope) return false
     const cfg = this.config.channels.onebot
     const output = JSON.stringify([cfg.selfId,'private',cfg.ownerId,String(receiptId)])
-    if (wasRecalled(output) || this.#rows.some(r=>r.input===ticket.key || r.output===output)) return false
-    const extra=this.#extra, prefix=joinedInput(ticket)
+    if (wasRecalled(output)) return false
+    const input=ticket.key, extra=this.#extra, prefix=joinedInput(ticket)
+    const quoteInput=this.#claimQuoteId(input) && input!==output && ticket.event.text.length<=historyLimit
+    const quoteOutput=this.#claimQuoteId(output) && input!==output && prefix?.key!==output && textOutput && answer.length<=historyLimit
+    if (this.#rows.some(r=>r.input===input || r.output===output)) return false
     const dependencies=extra && !local ? [...extra.keys] : []
     if (prefix && !local) {
       if (wasRecalled(prefix.key)) return false
+      this.#claimQuoteId(prefix.key)
       dependencies.push(prefix.key)
     }
     if (!local) this.#extra=null
     this.#rows.push({sourceValid:extra && !local ? ()=>extra.valid() && sourceValid() : sourceValid,
-      dependencies,tone,affect,control:!!local,input:ticket.key,output,at:this.now(),user:ticket.event.text.slice(0,900),assistant:answer.slice(0,900)})
+      dependencies,tone,affect,control:!!local,input,output,at:this.now(),quoteInput,quoteOutput,
+      user:ticket.event.text.slice(0,historyLimit),assistant:answer.slice(0,historyLimit)})
     this.#rows=this.#rows.slice(-4)
     this.#schedule()
     this.#generation++
@@ -134,7 +167,9 @@ export class OwnerContext {
         if (!valid() || !validReceipt(id)) return false
         const c=this.config.channels.onebot
         const output=JSON.stringify([c.selfId,'private',c.ownerId,String(id)])
-        if (ticket.wasRecalled(output) || keys.includes(output))return false
+        if (ticket.wasRecalled(output)) return false
+        this.#claimQuoteId(output)
+        if (keys.includes(output)) return false
         this.#extra={text,at:this.now(),keys:[...keys,output],valid:sourceValid}
         this.#generation++; this.#schedule(); return true
       }}

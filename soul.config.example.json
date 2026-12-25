@@ -65,6 +65,7 @@
       "ownerId": "",
       "allowOwnerContext": false,
       "ownerProfilePath": "",
+      "inbound": { "quotes": false, "images": false, "records": false },
       "initiative": { "mode": "off", "follow": true, "plans": false, "reviewedPlans": false, "discoveryDir": "" },
       "expression": { "enabled": false, "packDir": "", "voice": "never" },
       "sessionId": "",
