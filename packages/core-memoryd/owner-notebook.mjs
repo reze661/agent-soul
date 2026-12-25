@@ -1,0 +1,150 @@
+// A notebook read never acquires a writer lease, initializes a schema or opens a legacy file.
+import { createHash } from 'node:crypto'
+import { lstatSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { ownerLocation } from './owner-writer.mjs'
+
+const LIMIT = 200
+const requiredTables = [
+  'memories', 'memory_evidence', 'memory_tombstones', 'raw_messages',
+  'owner_writer', 'owner_handoff', 'owner_processed', 'owner_artifact', 'owner_revoked',
+]
+
+function unavailable() {
+  throw Error('owner notebook unavailable')
+}
+
+const nonempty = value => typeof value === 'string' && !!value.trim()
+
+function checkAccess(c) {
+  const preview = c?.ownerWriter === 'disabled' &&
+    c.deliveryEnabled === false && c.allowReflection === false
+  const live = c?.ownerWriter === 'agent-soul' &&
+    c.deliveryEnabled === true && c.allowReflection === true
+  if (!preview && !live) unavailable()
+
+  if (c.enabled !== true || c.paused !== false || c.backfill !== false ||
+      c.allowOwnerContext !== true || c.legacyWriterStopped !== true ||
+      c.readOwnerStore !== true || c.notebook?.enabled !== true || c.notebook.readOwnerStore !== true ||
+      !nonempty(c.handoffId) || !nonempty(c.sessionId) || !nonempty(c.revision) ||
+      !Array.isArray(c.allowedPrivateUsers) || c.allowedPrivateUsers.length !== 1 ||
+      c.allowedPrivateUsers[0] !== c.ownerId) unavailable()
+}
+
+function checkHandoff(db, binding, handoffId) {
+  const table = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+  if (!requiredTables.every(name => table.get(name))) unavailable()
+  const handoff = db.prepare('SELECT id, binding, state FROM owner_handoff WHERE slot=1').get()
+  const writer = db.prepare('SELECT binding FROM owner_writer WHERE slot=1').get()
+  if (handoff?.state !== 'active' || handoff.id !== handoffId ||
+      handoff.binding !== binding || writer?.binding !== binding) unavailable()
+}
+
+// The writer stores offsets in UTF-16 units. SQLite length() counts code points.
+function completeQuote(text, end) {
+  return Number(typeof text === 'string' && text.length >= 2 && text.length <= 240 &&
+    text.length === end && !!text.trim() && text.isWellFormed())
+}
+
+// Both a mapped turn and a synthetic local fallback can have a full quote.
+// Only the importer sees the original turn mapping. Bind its attestation to the
+// new memory ID and the exact owner input, quote, timestamp and handoff.
+export function factProof(binding, handoffId, id, text, at, source) {
+  return createHash('sha256')
+    .update(JSON.stringify([binding, handoffId, id, text, at, source]))
+    .digest('hex')
+}
+
+const factsSql = `
+  WITH single_evidence AS (
+    SELECT memory_id, min(id) AS id FROM memory_evidence
+    GROUP BY memory_id HAVING count(*) = 1
+  ), links AS (
+    SELECT kind, item, min(batch) AS batch, min(source) AS source
+    FROM owner_artifact WHERE kind IN ('fact', 'quote')
+    GROUP BY kind, item HAVING count(*) = 1
+  )
+  SELECT m.content AS text, r.at,
+    CASE m.source_type WHEN 'migration' THEN 'migration' ELSE 'native' END AS source
+  FROM single_evidence one
+  JOIN memories m ON m.id = one.memory_id
+  JOIN memory_evidence e ON e.id = one.id
+  JOIN raw_messages r ON r.id = e.message_id
+  JOIN links f ON f.kind = 'fact' AND f.item = m.id
+  JOIN links q ON q.kind = 'quote' AND q.item = CAST(r.id AS TEXT)
+    AND q.batch = f.batch AND q.source = f.source
+  JOIN owner_processed p ON p.batch = f.batch AND p.input = f.source
+  WHERE m.kind = 'fact'
+    AND m.status = 'active' AND m.t_to IS NULL AND m.superseded_by IS NULL AND m.invalid_reason IS NULL
+    AND m.character = $character AND m.owner_id = $owner AND m.owner_ref = $owner
+    AND m.source_channel = 'onebot' AND m.source_channel_id = $channel AND m.channel_id = $channel
+    AND m.visibility = 'private' AND typeof(m.created_at) = 'integer' AND m.created_at BETWEEN 1 AND $now
+    AND (m.t_from IS NULL OR m.t_from <= $now)
+    AND m.id NOT IN (SELECT memory_id FROM memory_tombstones WHERE memory_id IS NOT NULL)
+    AND e.relation = 'quote' AND e.resolved = 1 AND e.start = 0
+    AND r.channel = 'onebot' AND r.channel_id = $channel
+    AND r.who = 'owner' AND r.is_self = 0 AND typeof(r.at) = 'integer' AND r.at BETWEEN 1 AND $now
+    AND r.content = m.content AND instr(m.content, char(0)) = 0 AND complete_quote(m.content, e.end)
+    AND (m.evidence IS NULL OR m.evidence = '' OR m.evidence = m.content)
+    AND p.input <> p.output
+    AND (
+      (m.source_type = 'confirmed-owner' AND m.legacy_id IS NULL
+        AND r.source = 'owner-span' AND p.session <> 'migration')
+      OR
+      (m.source_type = 'migration' AND r.source = 'migration-span' AND p.session = 'migration'
+        AND p.at = r.at AND typeof(m.legacy_id) = 'integer' AND m.legacy_id BETWEEN 1 AND 9007199254740991
+        AND m.legacy_id NOT IN (SELECT legacy_id FROM memory_tombstones WHERE legacy_id IS NOT NULL)
+        AND m.legacy_id NOT IN (
+          SELECT legacy_id FROM memories WHERE legacy_id IS NOT NULL AND status IN ('retired', 'forgotten')
+        )
+        AND EXISTS (
+          SELECT 1 FROM owner_artifact proof
+          WHERE proof.batch = f.batch AND proof.source = f.source AND proof.kind = 'fact-proof'
+            AND proof.item = fact_proof(m.id, m.content, r.at, f.source)
+        ))
+    )
+    AND NOT EXISTS (SELECT 1 FROM owner_revoked v WHERE v.key IN (p.input, p.output))
+  ORDER BY r.at DESC, m.content, m.id
+  LIMIT $limit
+`
+
+function readFacts(db, { identity, binding }, handoffId, now) {
+  const { selfId, ownerId, ownerRef, character } = identity
+  const options = { deterministic: true, directOnly: true }
+  db.function('complete_quote', options, completeQuote)
+  db.function('fact_proof', options, (id, text, at, source) =>
+    factProof(binding, handoffId, id, text, at, source))
+  const rows = db.prepare(factsSql).iterate({
+    $channel: ['onebot', selfId, 'private', ownerId].join(':'),
+    $owner: ownerRef, $character: character, $now: now, $limit: LIMIT + 1,
+  })
+  const memories = []
+  for (const { text, at, source } of rows) {
+    if (memories.length === LIMIT) return { memories, truncated: true }
+    memories.push({ text, at, source })
+  }
+  return { memories, truncated: false }
+}
+
+export function readOwnerNotes(cfg, now = Date.now()) {
+  let db
+  try {
+    if (!Number.isSafeInteger(now) || now <= 0) unavailable()
+    const c = cfg?.channels?.onebot
+    checkAccess(c)
+    // ownerLocation validates both account IDs, their inequality and the absolute data directory.
+    const location = ownerLocation(cfg)
+    const { path, binding, identity } = location
+    if (!nonempty(identity.ownerRef) || !nonempty(identity.character) || !lstatSync(path).isFile()) unavailable()
+    db = new DatabaseSync(path, { readOnly: true, allowExtension: false })
+    db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=80; BEGIN')
+    // Check permission and evidence in one snapshot. Never cache a successful handoff.
+    checkHandoff(db, binding, c.handoffId)
+    return readFacts(db, location, c.handoffId, now)
+  } catch {
+    unavailable()
+  } finally {
+    try { if (db?.isTransaction) db.exec('ROLLBACK') } catch {}
+    try { db?.close() } catch {}
+  }
+}

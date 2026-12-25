@@ -15,7 +15,7 @@ window.__ModuleLoader__={load(def){hostPanel=def.factory(()=>({}))}}
 ${runtime}
 delete window.__ModuleLoader__
 const sample={family:${JSON.stringify(family)}}
-const initial={version:148,phase:'running',issue:'',control:true,delivery:false,paused:[],revision:'demo',voiceRequested:true,
+const initial={version:157,phase:'running',issue:'',control:true,delivery:false,paused:[],revision:'demo',voiceRequested:true,
 checks:{configuration:'loaded',ingress:'listening',model:'skipped',memory:'reader',voice:'missing',budget:'available',delivery:'preview'},
 modules:{listener:true,guard:true,ownerMemory:true,reflection:false,persona:true,expression:true,stickers:true,voice:false,initiative:'off',group:true}}
 let current=structuredClone(initial)

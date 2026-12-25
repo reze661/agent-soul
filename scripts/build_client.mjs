@@ -1,5 +1,6 @@
 // DSH serves a single JS entry. Keep the exact same pictures and picker in the offline previews.
 import {readFileSync,lstatSync} from 'node:fs'
+import {createNotebook} from '../packages/companion-ui/notebook.mjs'
 import {createGallery} from '../packages/companion-ui/backgrounds.mjs'
 function read(name,encoding) {
   const url=new URL('../packages/'+name,import.meta.url)
@@ -7,7 +8,11 @@ function read(name,encoding) {
   return readFileSync(url,encoding)
 }
 export function buildClient(){
-  const src=read('dsh-plugin/client.js','utf8')
+  const client=read('dsh-plugin/client.js','utf8')
+  const mark='/* EMBED_NOTEBOOK */ null'
+  if(client.split(mark).length!==2)throw Error('check notebook insertion point')
+  const bookCss=read('companion-ui/notebook.css','utf8')
+  const src=client.replace(mark,()=>'(root,api,demo)=>('+createNotebook.toString()+')(root,api,demo,'+JSON.stringify(bookCss)+')')
   const marker='/* EMBED_GALLERY */ null'
   if(src.split(marker).length!==2)throw Error('check gallery insertion point')
   const images={}

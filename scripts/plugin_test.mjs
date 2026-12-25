@@ -173,7 +173,7 @@ try {
   assert.deepEqual(first,second)
   assert.equal(first.phase,'running')
   for(const k of ['listener','guard','ownerMemory','reflection','persona','expression','stickers','group'])assert(first.modules[k],k)
-  assert.equal(first.version,148)
+  assert.equal(first.version,157)
   assert.deepEqual(first.checks,{configuration:'loaded',ingress:'listening',model:'configured',memory:'writer',voice:'missing',budget:'available',delivery:'permitted'})
   assert.equal(first.control,false)
   assert.equal(rt.change({revision:first.revision,module:'group',paused:true}),false)

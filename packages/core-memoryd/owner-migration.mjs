@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, openSync, statSync, lstatSync, realpathSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { initializeOwnerDb, ownerLocation } from './owner-writer.mjs'
+import { factProof } from './owner-notebook.mjs'
 import { canProve, planProof, generation } from './owner-plan-proof.mjs'
 import { createOpenLoop } from './mind.mjs'
 import { tokenizeForBm25 } from './segment.js'
@@ -144,6 +145,7 @@ function transfer(src,dst,p) {
     stats.quotes++
     return Number(q.lastInsertRowid)
   }
+  const sameTime=dst.prepare("SELECT 1 FROM owner_processed WHERE input=? AND session='migration' AND at=?")
   const legacyIds=new Set()
   for(const m of all.iterate(...args)){
     if(m.status!=='active'||m.invalid_reason!=null||m.superseded_by!=null||m.t_to!=null||
@@ -177,6 +179,14 @@ function transfer(src,dst,p) {
       .run(id,m.legacy_id,i.character,m.kind,m.content,tokenizeForBm25(m.content),i.ownerRef,i.ownerRef,target,target,
         m.importance??0.5,m.importance_raw??2,m.valence??0,m.t_from,m.created_at,m.updated_at??m.created_at)
     link(ref,'fact',id)
+    // Only the source database can distinguish a completed platform turn
+    // from a local fallback batch. Never backfill proof from a sliced quote.
+    if (m.kind==='fact' && m.visibility==='private' && positive(m.legacy_id) &&
+        evidence.length===1 && spans.length===1 &&
+        turns.has(spans[0].id) && spans[0].text===m.content && positive(spans[0].at) &&
+        sameTime.get(ref.input,spans[0].at)) {
+      link(ref,'fact-proof',factProof(binding,handoff.id,id,m.content,spans[0].at,ref.input))
+    }
     for(const span of spans){
       const q=quote(ref,span.text,span.at)
       dst.prepare("INSERT INTO memory_evidence(memory_id,message_id,relation,resolved,start,end,created_at) VALUES(?,?,'quote',1,0,?,?)").run(id,q,span.text.length,span.at)

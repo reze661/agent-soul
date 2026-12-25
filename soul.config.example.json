@@ -70,6 +70,13 @@
       "expression": { "enabled": false, "packDir": "", "voice": "never" },
       "sessionId": "",
       "readOwnerStore": false,
+      "notebook": {
+        "enabled": false,
+        "readOwnerStore": true,
+        "legacyDbPath": "",
+        "legacyReviewPath": "",
+        "legacyReviewSha256": ""
+      },
       "allowReflection": false,
       "ownerWriter": "disabled",
       "legacyWriterStopped": false,

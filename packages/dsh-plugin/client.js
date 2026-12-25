@@ -5,6 +5,7 @@ window.__ModuleLoader__.load({
     const React=require('react'), h=React.createElement
     const id='dsh-agent-soul', api='/api/agent-soul-runtime'
     const icons={
+      book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
       initiative:'M3 12 21 3l-6 18-4-7-8-2Zm8 2L21 3',
       group:'M14 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M12 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 4a4 4 0 0 1 0 7m1 3a5 5 0 0 1 5 5',
       stickers:'M20 13V8a5 5 0 0 0-5-5H8a5 5 0 0 0-5 5v8a5 5 0 0 0 5 5h5l7-8Zm-7 8v-4a4 4 0 0 1 4-4h3 M8 9h.1m5 0h.1M7 13q2 2 4 1',
@@ -32,7 +33,8 @@ window.__ModuleLoader__.load({
       ['listener','QQ 消息入口',3,'接收通过本机校验的消息。','HTTP 只显示本机监听状态。WebSocket 连接后还需核对登录账号。','仅在本地配置中管理账号、回调地址和令牌。'],
       ['guard','预算与急停',3,'控制模型用量，保留紧急暂停能力。','启用投递后，绑定账号可以私聊发送“急停”。重载不会清除急停标记。','请在本机确认暂停原因。管理页无法清除急停或扩大投递权限。']
     ]
-    const issues={inbound:'请检查私聊引用、图片理解和语音转写三个开关。',authorization:'宿主尚未授权。请从已登录的宿主内打开管理台。',unavailable:'宿主服务暂未就绪，请稍后刷新。',version:'管理页和插件版本不匹配，请重新加载同一版插件。',model_url:'请核对模型地址。',send_url:'请使用本机回环发送地址。',listener:'请核对 QQ 启用状态、监听地址和回填开关。',transport:'请核对本地配置中的 QQ 接入方式。',ws_url:'请使用本机回环 WebSocket 地址。',journal:'本地去重库不可用，请检查数据目录。',writer_busy:'原实例的写入租约尚未释放，正在自动等待。',port:'请检查 QQ 监听端口。',config_file:'请检查配置文件。',guard:'请核对预算和急停设置。',writer:'请核对专库写入权限。',sender_busy:'无法独占此账号的发送权，请核对是否有其他插件实例运行。',already_running:'数据目录正被另一个实例使用。',port_busy:'QQ 入口端口已被占用。',handoff:'请核对旧发送方的交接状态。',group_consent:'群聊授权不完整。',owner_binding:'请核对私聊账号绑定。',profile:'请核对私人关系卡。',pack:'请核对表情图库。',writer_lost:'记忆写入权已失效。',model:'模型配置不完整。',adapter_token:'请检查入口令牌。',missing_store:'缺少已交接的记忆库。',store_inactive:'记忆库未激活或已回退。',not_enabled:'本地配置尚未启用。',stop_file:'急停标记写入失败，投递已暂停。'}
+    const issues={notebook:'请核对专库交接、只读权限和旧资料审核设置。',inbound:'请检查私聊引用、图片理解和语音转写三个开关。',authorization:'宿主尚未授权。请从已登录的宿主内打开管理台。',unavailable:'宿主服务暂未就绪，请稍后刷新。',version:'管理页和插件版本不匹配，请重新加载同一版插件。',model_url:'请核对模型地址。',send_url:'请使用本机回环发送地址。',listener:'请核对 QQ 启用状态、监听地址和回填开关。',transport:'请核对本地配置中的 QQ 接入方式。',ws_url:'请使用本机回环 WebSocket 地址。',journal:'本地去重库不可用，请检查数据目录。',writer_busy:'原实例的写入租约尚未释放，正在自动等待。',port:'请检查 QQ 监听端口。',config_file:'请检查配置文件。',guard:'请核对预算和急停设置。',writer:'请核对专库写入权限。',sender_busy:'无法独占此账号的发送权，请核对是否有其他插件实例运行。',already_running:'数据目录正被另一个实例使用。',port_busy:'QQ 入口端口已被占用。',handoff:'请核对旧发送方的交接状态。',group_consent:'群聊授权不完整。',owner_binding:'请核对私聊账号绑定。',profile:'请核对私人关系卡。',pack:'请核对表情图库。',writer_lost:'记忆写入权已失效。',model:'模型配置不完整。',adapter_token:'请检查入口令牌。',missing_store:'缺少已交接的记忆库。',store_inactive:'记忆库未激活或已回退。',not_enabled:'本地配置尚未启用。',stop_file:'急停标记写入失败，投递已暂停。'}
+    const mountNotebook=/* EMBED_NOTEBOOK */ null
     const backgrounds=/* EMBED_GALLERY */ null
     const css=`
     .as148{--ink:#203832;--sub:#63746f;--muted:#73857f;--line:#e1e8e4;--teal:#146d62;--mint:#e4f3ed;--card:#fff;--bg:#f6f8f6;--wash:#edf2ef;--gold:#925a20;--sand:#fff0dd;container:agent / inline-size;display:block;color:var(--ink);background:var(--bg);font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;letter-spacing:0;text-align:left;color-scheme:light;min-height:100%;isolation:isolate}
@@ -159,10 +161,17 @@ window.__ModuleLoader__.load({
       }
       const logo='<span class="logo" aria-hidden="true"></span>'
       root.classList.add('as148')
-      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v156</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
+      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v157.1</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
       const body=root.querySelector('.body'), dialog=root.querySelector('dialog')
       const gallery=demo?.embedded?null:backgrounds?.(root)
       const picker=gallery?'<button type="button" class="as-art-open" data-bg-open aria-haspopup="dialog"><svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 6-5 3 2 4-5 4 5"/></svg>换背景</button>':''
+      const notebook=mountNotebook?.(root,api,demo)
+      function entry(){
+        if (!notebook || data?.version!==157 || data.phase!=='running' || data.notebook!==true ||
+            (demo ? !demo.notebook : !local)) return ''
+        return '<button type="button" aria-haspopup="dialog" class="book-link" data-act="notebook">'+
+          icon('book',21)+'<b>日记与人物印象</b><small>'+(demo?'离线示例':'本机只读')+'</small>'+icon('arrow',15)+'</button>'
+      }
       function diagnostics(){
         const c=data.checks||{}
         const t=['http','ws'].includes(data.transport?.kind)?data.transport:null
@@ -203,7 +212,7 @@ window.__ModuleLoader__.load({
             listening:['已就绪','通过 WebSocket 接收 OneBot 事件，未开启 HTTP 回调监听。'],
             unavailable:['未就绪','连接与账号核验完成后才能接收事件。']
           }:{listening:['监听中','QQ 入口与模型代理已在本机监听，外部连通性尚未验证。'],unavailable:['未监听','检查端口占用与插件运行状态。',1]}],
-          ['model','模型配置','guard',{configured:['配置齐全','启动时已核对模型与凭证配置，未向服务发送探测请求。'],skipped:['预览跳过','预览模式不会读取模型密钥或向模型发消息。']}],
+          ['model','模型配置','guard',{configured:['配置齐全','启动时已核对模型与凭证配置，未向服务发送探测请求。'],skipped:['预览跳过','预览模式不会向模型发消息。']}],
           ...transport,
           ['memory','私聊记忆','ownerMemory',{writer:['可读写','已取得专库写入权，自动反思仅处理 OneBot 确认发送的私聊。'],reader:['只读','允许读取专库，自动反思没有写入权。'],lost:['写入权失效','请核对是否有别的实例在写入，确认交接后再恢复。',1],inactive:['交接失效','请核对交接编号、账号绑定与回退状态。',1],disabled:['未启用','尚未接入专库，不影响普通文字对话。']}],
           ['voice','语音服务','voice',{ready:['服务就绪','语音服务已就绪，本次检查没有生成音频。'],missing:['暂不可用','请检查语音服务、朗读开关和剩余额度。暂时使用文字回复。',1],disabled:['未启用','当前配置不使用语音。']}],
@@ -224,6 +233,7 @@ window.__ModuleLoader__.load({
       }
       function render(focus){
         if(disposed || !data)return
+        notebook?.sync(data)
         const selectedRow=rows.find(r=>r[0]===selected)
         const count=rows.filter(r=>usable(r[0]) && !paused(r[0])).length
         const running=data.phase==='running'
@@ -234,9 +244,9 @@ window.__ModuleLoader__.load({
         const details=detail(selectedRow)
         body.innerHTML='<div class="hero">'+picker+'<div class="heroCopy"><div class="kicker"><i class="dot '+(running?'':'warn')+'"></i>'+(demo?'模拟状态':'本机插件')+' · '+hint+'</div><h1>'+headline+'</h1><div class="metrics"><span><b>'+rows.length+'</b> 个模块</span><span><b>'+(loaded()?count:'—')+'</b> 已接入</span><span><b>'+(loaded()?data.paused.length:'—')+'</b> 已暂停</span></div></div></div>'+
           (warning?'<div class="notice" role="alert">'+warning+'</div>':'')+
-          diagnostics()+'<div class="title"><h2>模块管理</h2><small>'+(demo?'示例数据 · 不连接 QQ':data.control && local?'临时控制已开放':'只读状态')+'</small></div><nav class="tabs" aria-label="筛选模块">'+tabs.map((t,i)=>'<button data-act="tab'+i+'" aria-pressed="'+(tab===i)+'">'+t+'</button>').join('')+'</nav>'+
+          entry()+diagnostics()+'<div class="title"><h2>模块管理</h2><small>'+(demo?'示例数据 · 不连接 QQ':data.control && local?'临时控制已开放':'只读状态')+'</small></div><nav class="tabs" aria-label="筛选模块">'+tabs.map((t,i)=>'<button data-act="tab'+i+'" aria-pressed="'+(tab===i)+'">'+t+'</button>').join('')+'</nav>'+
           '<div class="columns"><div class="list">'+show.map(r=>'<button class="row" data-act="'+r[0]+'" aria-pressed="'+(selected===r[0])+'">'+glyph(r)+'<span class="label">'+r[1]+'</span>'+tag(r[0])+icon('arrow',15)+'</button>'+(selected===r[0]?'<div class="inline">'+details+'</div>':'')).join('')+'</div><div class="side">'+details+'</div></div>'+
-          '<div class="foot"><span>'+(demo?'此处的状态和操作均为模拟。':'仅显示模块状态，不读取聊天内容。')+'</span><span>'+(demo?'刷新可重置演示':'每 10 秒自动更新')+'</span></div>'
+          '<div class="foot"><span>'+(demo?'此处的状态和操作均为模拟。':'状态页不展示私聊原文。')+'</span><span>'+(demo?'刷新可重置演示':'每 10 秒自动更新')+'</span></div>'
         body.setAttribute('aria-busy','false')
         for(const el of body.querySelectorAll('.flash'))el.textContent=notice
         if(focus)body.querySelector('[data-act="'+focus+'"]')?.focus({preventScroll:true})
@@ -254,7 +264,7 @@ window.__ModuleLoader__.load({
             if(!r.ok)throw Error([401,403].includes(r.status)?'authorization':r.status===503?'unavailable':'connection')
             next=await r.json()
           }
-          if(next?.version!==148 || !next.modules || !next.checks || !Array.isArray(next.paused))throw Error('version')
+          if(![148,157].includes(next?.version) || !next.modules || !next.checks || !Array.isArray(next.paused))throw Error('version')
         }catch(error){next={phase:'unknown',issue:error.message,modules:{},paused:[]}}
         if(disposed || request!==serial)return
         btn.disabled=false
@@ -306,6 +316,7 @@ window.__ModuleLoader__.load({
         if(act==='cancel'){dialog.close();return}
         if(!data)return
         if(act==='checks'){expanded=!expanded;render('checks');return}
+        if(act==='notebook'){if(entry())notebook.open(data.revision);return}
         if(act.startsWith('inspect-')){
           const row=rows.find(r=>r[0]===act.slice(8))
           if(!row)return
@@ -329,7 +340,7 @@ window.__ModuleLoader__.load({
       root.addEventListener('click',click)
       refresh()
       if(!demo)timer=setInterval(()=>refresh(),10000)
-      return ()=>{disposed=true;gallery?.dispose();ctrl.abort();clearInterval(timer);root.removeEventListener('click',click);dialog.close();root.replaceChildren();root.classList.remove('as148')}
+      return ()=>{disposed=true;notebook?.dispose();gallery?.dispose();ctrl.abort();clearInterval(timer);root.removeEventListener('click',click);dialog.close();root.replaceChildren();root.classList.remove('as148')}
     }
     function Panel(){
       const ref=React.useRef(null)

@@ -33,6 +33,13 @@
       "deliveryEnabled": false,
       "legacyWriterStopped": false,
       "readOwnerStore": false,
+      "notebook": {
+        "enabled": false,
+        "readOwnerStore": true,
+        "legacyDbPath": "",
+        "legacyReviewPath": "",
+        "legacyReviewSha256": ""
+      },
       "ownerWriter": "disabled",
       "allowReflection": false,
       "handoffId": "",

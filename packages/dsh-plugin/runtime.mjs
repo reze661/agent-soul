@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
@@ -6,6 +6,8 @@ import { lstatSync,existsSync } from 'node:fs'
 import { isStopped,matchStopPhrase,triggerStop } from '../guard-proxy/stop.mjs'
 import { createGuardProxyServer } from '../guard-proxy/server.mjs'
 import { openInboxJournal } from '../channels/onebot-qq/journal.mjs'
+import { readOwnerNotes } from '../core-memoryd/owner-notebook.mjs'
+import { readReviewedNotebook } from '../core-memoryd/legacy-notebook.mjs'
 import { canHear } from '../channels/onebot-qq/inbound.mjs'
 import { createOneBotAdapterServer } from '../channels/onebot-qq/server.mjs'
 import { ConfigError,readRuntime } from './config.mjs'
@@ -77,7 +79,7 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     }
     const delivery=!!(listening && !stopped && !stale && c.deliveryEnabled && budget==='available')
     const reason=senderLost?'sender_busy':journalFailed?'journal':invalid?'store_inactive':stale?'writer_lost':issue
-    return {version:148,
+    return {version:157,
       ...(ready ? {inbound:{
         quotes:c.inbound.quotes,images:!c.inbound.images?'off':typeof vision==='function'?'configured':'missing',
         records:!c.inbound.records?'off':canHear(voice)?'configured':'missing',
@@ -101,12 +103,31 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       paused:ready?[...active.paused]:[],
       voiceRequested,phase:stopped?'stopped':stale?'blocked':phase,
       issue:reason,delivery,
+      notebook:ready && !stale && !stopped && active.canNotebook &&
+        active.adapter.orchestrator.ownerContext.store?.authorized?.()===true,
       modules:{listener:ready && active.adapter.listening(),
         guard:ready && active.guard.listening,ownerMemory:ready && !invalid && !!active.adapter.orchestrator.ownerContext.store,
         reflection:writing,persona:ready && !!c.ownerProfilePath,expression:ready && c.expression.enabled===true,
         stickers:ready && c.expression.enabled===true && !!c.expression.packDir,voice:!!speech,
         initiative:ready && active.adapter.initiative?.active() ? c.initiative.mode : 'off',
         group:ready && c.allowedGroups.length>0 && active.adapter.groupReady()}}
+  }
+  function notebook(key,revision) {
+    const r=active
+    if (!r || !status().notebook || typeof key!=='string') return {code:403}
+    const supplied=Buffer.from(key), expected=Buffer.from(r.notebookKey)
+    if (supplied.length!==expected.length || !timingSafeEqual(supplied,expected)) return {code:403}
+    if (revision!==r.revision) return {code:409}
+    try {
+      // Legacy dates refer to the day recorded in the diary, fixed at UTC+8.
+      // Read current owner evidence last, after the slower snapshot checks.
+      const now=Date.now()
+      const {diary,people}=readReviewedNotebook(r.cfg,now)
+      const {memories,truncated}=readOwnerNotes(r.cfg,now)
+      if (r!==active || !status().notebook || revision!==r.revision) return {code:403}
+      const today=new Date(now+480*60000).toISOString().slice(0,10)
+      return {code:200,data:{schema:1,today,offsetMinutes:480,memories,truncated,diary,people}}
+    } catch { return {code:409} }
   }
   function invalidate(r) {
     if (!r || r.aborted)return
@@ -170,7 +191,11 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       const controller=new AbortController(),prefix='/'+randomBytes(32).toString('hex')
       const secret=env.AGENT_SOUL_PANEL_KEY
       const canManage=typeof secret==='string' && /^[!-~]{32,128}$/.test(secret) && ![token,key].includes(secret)
-      r={cfg,controller,canManage,paused:new Set(),revision:randomBytes(16).toString('hex'),lock:lock(cfg.paths.dataDir)}
+      const notebookKey=env.AGENT_SOUL_NOTEBOOK_KEY
+      const canNotebook=cfg.channels.onebot.notebook.enabled && typeof notebookKey==='string' &&
+        /^[!-~]{32,128}$/.test(notebookKey) && ![secret,token,key,env[cfg.llm?.apiKeyEnv],
+          env[cfg.embedding?.apiKeyEnv]].some(value=>typeof value==='string' && value.trim()===notebookKey)
+      r={cfg,controller,canManage,canNotebook,notebookKey,paused:new Set(),revision:randomBytes(16).toString('hex'),lock:lock(cfg.paths.dataDir)}
       const check=()=>{if(generation!==epoch)throw new ConfigError('cancelled')}
       check()
       if (cfg.channels.onebot.deliveryEnabled) {
@@ -234,5 +259,5 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     active.revision=randomBytes(16).toString('hex')
     return true
   }
-  return Object.freeze({start,stop,status,change})
+  return Object.freeze({start,stop,status,change,notebook})
 }

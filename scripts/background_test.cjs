@@ -60,6 +60,32 @@ async function check(browser,name,file,denied){
     }
     await page.goto(pathToFileURL(file).href)
     await current('chibi')
+    if(name==='panel'){
+      const book=page.locator('dialog.as-book[open]')
+      await page.locator('[data-act=notebook]').click()
+      await book.locator('.book-diary').waitFor()
+      assert.match(await book.innerText(),/离线示例/)
+      assert.equal(await book.locator('input[type=password]').count(),0)
+      assert.equal(await book.locator('input[type=date]').inputValue(),'2026-12-24')
+      for(const width of [1280,320,390]){
+        await page.setViewportSize({width,height:820})
+        assert(await book.evaluate(el=>[el,...el.querySelectorAll('.book-paper,.book-nav,.book-days,.book-bottom,.book-entry')].every(x=>x.scrollWidth<=x.clientWidth+1)),'notebook overflow '+width)
+        if(!denied)await shot('notebook-'+width)
+      }
+      await book.locator('[data-book=today]').click()
+      assert.match(await book.innerText(),/没有可展示的日记/)
+      await book.locator('[data-tab=people]').click()
+      assert.match(await book.innerText(),/照料植物/)
+      await book.locator('[data-tab=sources]').click()
+      await book.locator('[data-day="2026-12-21"]').click()
+      assert.match(await book.innerText(),/迁入原话/)
+      assert.equal(await book.locator('.book-diary').count(),0)
+      await page.keyboard.press('Escape')
+      await book.waitFor({state:'hidden'})
+      assert.equal(await page.locator('.book-entry').count(),0)
+      await page.setViewportSize({width:1366,height:920})
+      console.log('PASS offline notebook, no key, empty day, profile, source navigation and 320/390px')
+    }
     const original=await checkArt()
     await picker('chibi')
     await choose('portrait')

@@ -7,18 +7,18 @@ import { buildClient } from './build_client.mjs'
 import { createHash } from 'node:crypto'
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..')
 const files=[
-  'LICENSE','THIRD_PARTY_NOTICES.md','soul.config.example.json',
+  'LICENSE','THIRD_PARTY_NOTICES.md','soul.config.example.json','scripts/notebook_review.mjs',
   ...['index.mjs','runtime.mjs','config.mjs'].map(n=>'packages/dsh-plugin/'+n),
   'packages/shared/config.mjs','packages/channels/archive/index.mjs',
   ...['server','delivery','forward','inbound','recognize','journal','social','social-store','social-policy','group-pacing','public-reply'].map(n=>'packages/channels/onebot-qq/'+n+'.mjs'),
   ...['index','ingress','owner-context','pending-turns'].map(n=>'packages/channels/core-protocol/'+n+'.mjs'),
-  ...['core.js','mind.mjs','owner-migration.mjs','owner-reflection.mjs','owner-store.mjs','owner-writer.mjs','owner-match.mjs','owner-plan-proof.mjs','owner-plan-review.mjs',
+  ...['core.js','mind.mjs','owner-migration.mjs','owner-reflection.mjs','owner-store.mjs','owner-notebook.mjs','legacy-notebook.mjs','owner-writer.mjs','owner-match.mjs','owner-plan-proof.mjs','owner-plan-review.mjs',
       'p2_style.mjs','schema.mjs','segment.js','state_hint.js','state_tick.mjs'].map(n=>'packages/core-memoryd/'+n),
   ...['gif','owner','pack','review','rules','stage','style'].map(n=>'packages/expression/'+n+'.mjs'),
   ...['growth','interests','profile','review','stage','tone'].map(n=>'packages/persona/'+n+'.mjs'),
   ...['ledger','discoveries','note','policy','rhythm','scheduler'].map(n=>'packages/initiative/'+n+'.mjs'),
   ...['budget','stop','server'].map(n=>'packages/guard-proxy/'+n+'.mjs'),
-  ...['DSH_RUNTIME','INITIATIVE','EXPRESSION','PERSONA','OWNER_MIGRATION','OWNER_CONTEXT','OWNER_WRITER','ONEBOT','GROUP_SOCIAL'].map(n=>'docs/'+n+'.md'),
+  ...['DSH_RUNTIME','NOTEBOOK','INITIATIVE','EXPRESSION','PERSONA','OWNER_MIGRATION','OWNER_CONTEXT','OWNER_WRITER','ONEBOT','GROUP_SOCIAL'].map(n=>'docs/'+n+'.md'),
 ]
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
 export function buildDsh(destination) {
