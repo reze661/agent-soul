@@ -8,17 +8,15 @@ import { fileURLToPath } from 'node:url'
 const ROOT = resolve(fileURLToPath(import.meta.url), '..', '..')
 
 const IGNORE_DIRS = new Set(['.git', 'node_modules', 'data', 'backups'])
-const TEXT_EXT = /\.(mjs|js|cjs|ts|json|md|txt|yml|yaml|example)$/i
+const TEXT_EXT = /\.(mjs|js|cjs|ts|json|md|txt|yml|yaml|html|css|svg|example)$/i
 
-// Construct patterns without embedding raw sensitive strings verbatim in this file.
+// Maintainer-specific terms stay outside version control. Never echo the values.
+const localTerms = (process.env.AGENT_SOUL_PRIVATE_TERMS || '').split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
 const FORBIDDEN_CONTENT = [
-  { id: 'personal_id_a', re: new RegExp('110' + '63') },
-  { id: 'personal_name_cn', re: /\u6210\u6587\u6770/ },
-  { id: 'personal_role_cn', re: /\u8001\u7238/ },
-  { id: 'legacy_bot_name', re: /\u5927\u80a5\u9c7c/ },
-  { id: 'legacy_root_dir', re: new RegExp('e:[\\\\/]+' + '\u9c7c', 'i') },
-  { id: 'legacy_dev_dir', re: new RegExp('e:[\\\\/]+' + 'dafeiyu', 'i') },
-  { id: 'legacy_backup_dir', re: new RegExp('feiyu' + '-backups', 'i') },
+  ...localTerms.map(value => ({ id: 'local_private_term', re: { test: line => line.includes(value) } })),
+  { id: 'windows_user_path', re: /\b[a-z]:[\\/]+Users[\\/]+(?!Public\b|Default\b|example\b|demo\b)[^\\/\s]+[\\/]/i },
+  { id: 'unix_user_path', re: /\/(?:home|Users)\/(?!example\b|demo\b)[^/\s]+\/[^/\s]/ },
+  { id: 'private_key_material', re: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/ },
   { id: 'tieba_cookie', re: new RegExp('BDUSS' + '=', 'i') },
   { id: 'stoken_cookie', re: new RegExp('STOKEN' + '=', 'i') },
   { id: 'openai_like_key', re: /\bsk-[A-Za-z0-9]{20,}\b/ },
@@ -27,7 +25,7 @@ const FORBIDDEN_CONTENT = [
 ]
 
 const FORBIDDEN_BASENAME = /^(?:\.env|soul\.config\.json|cookie\.txt|jar\.txt|pids\.json|autonomy-budget-state\.json)$/i
-const FORBIDDEN_EXT = /\.(db|db-wal|db-shm|sqlite|log)$/i
+const FORBIDDEN_EXT = /\.(db|db-wal|db-shm|sqlite|sqlite-wal|sqlite-shm|sqlite-journal|log)$/i
 
 function isGitIgnored(relPath) {
   const r = spawnSync('git', ['check-ignore', '-q', relPath], { cwd: ROOT, stdio: 'ignore' })
