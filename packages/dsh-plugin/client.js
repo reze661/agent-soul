@@ -162,21 +162,26 @@ window.__ModuleLoader__.load({
       }
       const logo='<span class="logo" aria-hidden="true"></span>'
       root.classList.add('as148')
-      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v160</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
+      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v162</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
       const body=root.querySelector('.body'), dialog=root.querySelector('dialog')
       const gallery=demo?.embedded?null:backgrounds?.(root,{frame:workspace?.frame})
       const picker=gallery?'<button type="button" class="as-art-open" data-bg-open aria-haspopup="dialog"><svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 6-5 3 2 4-5 4 5"/></svg>换背景</button>':''
       const notebook=mountNotebook?.(root,api,demo)
+      // v161 originally exposed only the apply route. Require text-bound confirmation too.
+      const writable=()=>!demo && local && data?.version===161 && data.notebookApply===true &&
+        data.notebookConfirm===true && data.notebookCorrection===true && data.notebookImpact===true &&
+        data.modules?.reflection===true && !!window.crypto?.subtle
+      const openNotebook=start=>{
+        if(!disposed && entry())notebook.open(data.revision,data.notebookImpact===true,start,data.notebookCorrection===true,writable())
+      }
       function entry(){
-        if (!notebook || data?.version!==157 || data.phase!=='running' || data.notebook!==true ||
+        if (!notebook || ![157,161].includes(data?.version) || data.phase!=='running' || data.notebook!==true ||
             (demo ? !demo.notebook : !local)) return ''
         return '<button type="button" aria-haspopup="dialog" class="book-link" data-act="notebook">'+
-          icon('book',21)+'<b>日记与人物印象</b><small>'+(demo?'离线示例':'本机只读')+'</small>'+icon('arrow',15)+'</button>'
+          icon('book',21)+'<b>日记与人物印象</b><small>'+(demo?'离线示例':writable()?'可逐条纠正':'本机只读')+'</small>'+icon('arrow',15)+'</button>'
       }
       if(workspace){
-        workspace.showBook=start=>{
-          if(!disposed && entry())notebook.open(data.revision,data.notebookImpact===true,start,data.notebookCorrection===true)
-        }
+        workspace.showBook=openNotebook
         workspace.showGallery=()=>gallery?.open()
         workspace.showModule=key=>{
           if(!data || !rows.some(r=>r[0]===key))return
@@ -246,8 +251,8 @@ window.__ModuleLoader__.load({
       }
       function render(focus){
         if(disposed || !data)return
-        notebook?.sync(data)
-        if(workspace)workspace.sync(data,!!entry(),rows.map(([key,name])=>[key,name,text(key)[0]]))
+        notebook?.sync(data,writable())
+        if(workspace)workspace.sync(data,!!entry(),rows.map(([key,name])=>[key,name,text(key)[0]]),writable())
         const selectedRow=rows.find(r=>r[0]===selected)
         const count=rows.filter(r=>usable(r[0]) && !paused(r[0])).length
         const running=data.phase==='running'
@@ -278,7 +283,7 @@ window.__ModuleLoader__.load({
             if(!r.ok)throw Error([401,403].includes(r.status)?'authorization':r.status===503?'unavailable':'connection')
             next=await r.json()
           }
-          if(![148,157].includes(next?.version) || !next.modules || !next.checks || !Array.isArray(next.paused))throw Error('version')
+          if(![148,157,161].includes(next?.version) || !next.modules || !next.checks || !Array.isArray(next.paused))throw Error('version')
         }catch(error){next={phase:'unknown',issue:error.message,modules:{},paused:[]}}
         if(disposed || request!==serial)return
         btn.disabled=false
@@ -330,7 +335,7 @@ window.__ModuleLoader__.load({
         if(act==='cancel'){dialog.close();return}
         if(!data)return
         if(act==='checks'){expanded=!expanded;render('checks');return}
-        if(act==='notebook'){if(entry())notebook.open(data.revision,data.notebookImpact===true,'diary',data.notebookCorrection===true);return}
+        if(act==='notebook')return openNotebook('diary')
         if(act.startsWith('inspect-')){
           const row=rows.find(r=>r[0]===act.slice(8))
           if(!row)return

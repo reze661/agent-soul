@@ -14,6 +14,16 @@ import { createOneBotAdapterServer } from '../channels/onebot-qq/server.mjs'
 import { ConfigError,readRuntime } from './config.mjs'
 
 const loop='127.0.0.1'
+const hex64=value=>typeof value==='string' && /^[0-9a-f]{64}$/.test(value)
+function sameKey(value,expected) {
+  if (typeof value!=='string' || typeof expected!=='string') return false
+  const a=Buffer.from(value),b=Buffer.from(expected)
+  return a.length===b.length && timingSafeEqual(a,b)
+}
+function fresh(receipt) {
+  const age=Date.now()-receipt.at
+  return age>=0 && age<120000 && performance.now()-receipt.started<120000
+}
 const listen=(server,port)=>new Promise((resolve,reject)=>{
   const fail=e=>{server.off('listening',ok);reject(e)}
   const ok=()=>{server.off('error',fail);resolve(server.address().port)}
@@ -82,8 +92,10 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     const reason=senderLost?'sender_busy':journalFailed?'journal':invalid?'store_inactive':stale?'writer_lost':issue
     const notebook=ready && !stale && !stopped && active.canNotebook &&
       active.adapter.orchestrator.ownerContext.store?.authorized?.()===true
-    const notebookApply=notebook && active.canCorrect && !!active.adapter.reflection?.active()
-    return {version:161,notebookImpact:notebook,notebookCorrection:notebook,notebookApply,
+    const notebookApply=notebook && active.canCorrect && writing
+    // Once observed, a STOP, expired ticket or lost lease cannot be undone by a later poll.
+    if (active?.correctionReceipt && (!notebookApply || !fresh(active.correctionReceipt))) active.correctionReceipt=null
+    return {version:161,notebookImpact:notebook,notebookCorrection:notebook,notebookApply,notebookConfirm:notebookApply,
       ...(ready ? {inbound:{
         quotes:c.inbound.quotes,images:!c.inbound.images?'off':typeof vision==='function'?'configured':'missing',
         records:!c.inbound.records?'off':canHear(voice)?'configured':'missing',
@@ -115,12 +127,12 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
         initiative:ready && active.adapter.initiative?.active() ? c.initiative.mode : 'off',
         group:ready && c.allowedGroups.length>0 && active.adapter.groupReady()}}
   }
-  function notebook(key,revision,schema=1,ref=null,correction=false,digest=null) {
+  function notebook(key,revision,schema=1,ref=null,correction=false,digest=null,draftHash=null) {
     const r=active
-    if (!r || !status().notebook || typeof key!=='string') return {code:403}
-    const supplied=Buffer.from(key), expected=Buffer.from(r.notebookKey)
-    if (supplied.length!==expected.length || !timingSafeEqual(supplied,expected)) return {code:403}
+    if (!r || !status().notebook || !sameKey(key,r.notebookKey)) return {code:403}
     if (revision!==r.revision) return {code:409}
+    if (draftHash!==null && (!correction || !hex64(digest) || !hex64(draftHash))) return {code:400}
+    if (draftHash!==null && !status().notebookConfirm) return {code:403}
     try {
       // Legacy dates refer to the day recorded in the diary, fixed at UTC+8.
       // Read current owner evidence last, after the slower snapshot checks.
@@ -131,8 +143,6 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
         const evidence=readCorrectionSnapshot(r.cfg,Date.now(),r.referenceKey,ref)
         if (evidence.writerActive!==status().modules.reflection) return {code:409}
         data=checkCorrectionSnapshot(r.referenceKey,revision,evidence,{diary,people},digest)
-        if (data.rechecked) r.correctionReceipt={revision,ref,digest,at:Date.now(),reference:Buffer.from(r.referenceKey)}
-        else r.correctionReceipt=null
       } else if (ref!==null) {
         const {counts,related,unlisted}=readOwnerImpact(r.cfg,now,r.referenceKey,ref)
         // Snapshot totals describe the manual review scope only. Never infer
@@ -145,37 +155,35 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
         data={schema,today,offsetMinutes:480,memories,truncated,diary,people}
       }
       if (r!==active || !status().notebook || revision!==r.revision) return {code:403}
+      // Ordinary draft reads and automatic polls never issue, replace or renew a ticket.
+      // A manual review supersedes the previous ticket. Only the hash is held here.
+      if (draftHash!==null) {
+        if (!data.rechecked || !data.writerActive || !status().notebookConfirm) return {code:409}
+        const ticket=randomBytes(32).toString('hex')
+        r.correctionReceipt={revision,ref,digest,draftHash,ticket,at:Date.now(),started:performance.now()}
+        data.ticket=ticket
+      }
       return {code:200,data}
     } catch { return {code:409} }
   }
-  function applyCorrection({key,correctionKey,revision,ref,digest,replacement,confirmed}={}) {
+  function applyCorrection({key,correctionKey,revision,ref,digest,replacement,confirmed,ticket}={}) {
     const r=active
-    if (!r || !status().notebookApply || typeof key!=='string' || typeof correctionKey!=='string') return {code:404}
-    const notebook=Buffer.from(key), expectedNotebook=Buffer.from(r.notebookKey)
-    if (notebook.length!==expectedNotebook.length || !timingSafeEqual(notebook,expectedNotebook)) return {code:403}
-    const supplied=Buffer.from(correctionKey), expected=Buffer.from(r.correctionKey)
-    if (supplied.length!==expected.length || !timingSafeEqual(supplied,expected)) return {code:403}
-    if (revision!==r.revision || confirmed!==true) return {code:409}
-    const reference=Buffer.from(r.referenceKey)
+    if (!r || !status().notebookConfirm) return {code:404}
+    if (!sameKey(key,r.notebookKey) || !sameKey(correctionKey,r.correctionKey)) return {code:403}
     const receipt=r.correctionReceipt
-    if (!receipt || receipt.revision!==revision || receipt.ref!==ref || receipt.digest!==digest ||
-        !Number.isSafeInteger(receipt.at) || Date.now()-receipt.at>120000 || receipt.reference.length!==reference.length ||
-        !timingSafeEqual(receipt.reference,reference)) return {code:409}
+    if (!receipt || !hex64(ticket) || !sameKey(ticket,receipt.ticket)) return {code:409}
+    // Claim once, before reading external review data or attempting a transaction.
     r.correctionReceipt=null
+    if (confirmed!==true || revision!==r.revision || receipt.revision!==revision || receipt.ref!==ref ||
+        receipt.digest!==digest || !fresh(receipt) || typeof replacement!=='string' || replacement!==replacement.trim() ||
+        !sameKey(createHash('sha256').update(replacement,'utf8').digest('hex'),receipt.draftHash)) return {code:409}
     try {
-      const now=Date.now()
-      const {diary,people}=readReviewedNotebook(r.cfg,now)
-      const evidence=readCorrectionSnapshot(r.cfg,Date.now(),r.referenceKey,ref)
-      if (evidence.writerActive!==status().modules.reflection) return {code:409}
-      checkCorrectionSnapshot(r.referenceKey,revision,evidence,{diary,people},digest)
-      const valid=()=>{
-        if (r!==active || revision!==r.revision || !status().notebookApply) return false
-        const current=Buffer.from(r.referenceKey)
-        return current.length===reference.length && timingSafeEqual(current,reference)
-      }
-      const receipt=r.adapter.reflection.correct({secret:r.referenceKey,revision,ref,digest,content:replacement,
+      const {diary,people}=readReviewedNotebook(r.cfg,Date.now())
+      const valid=()=>r===active && revision===r.revision && status().notebookConfirm && fresh(receipt)
+      // The writer recomputes the source and lease digest on its locked connection.
+      const data=r.adapter.reflection.correct({secret:r.referenceKey,revision,ref,digest,content:replacement,
         legacy:{diary,people},confirmed:true},valid)
-      return {code:200,data:receipt}
+      return {code:200,data}
     } catch { return {code:409} }
   }
   function invalidate(r) {

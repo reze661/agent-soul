@@ -132,6 +132,7 @@ async function testWidth(browser,width,height){
         await verify.click()
         assert.match(await draft.locator('.draft-status').innerText(),/离线复核完成.*未写入/)
         assert.equal(await draft.locator('.draft-original p').innerText(),'窗边的薄荷今天长出了四片新叶')
+        assert.equal(await book.locator('.draft-confirm,[data-book=apply],input[type=password]').count(),0)
         await check('draft')
         if(width===1366 || width===390){
           await book.locator('.book-paper').evaluate(el=>el.scrollTop=0)

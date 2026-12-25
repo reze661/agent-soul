@@ -113,6 +113,24 @@
 .as148 .as-book .draft-checks input[type=checkbox]{appearance:auto;width:16px;height:16px;margin:2px 0 0;accent-color:var(--teal);flex:none;cursor:pointer}
 .as148 .as-book .draft-actions{border-top:1px solid var(--line);padding-top:12px;margin-top:10px}
 .as148 .as-book .draft-status.checked{font-weight:600;color:var(--teal)}
+.as148 .as-book .book-correction{margin-top:8px;padding:9px 12px;border-radius:9px;border-inline-start:3px solid var(--gold);background:var(--mint);overflow-wrap:anywhere}
+.as148 .as-book .book-correction small{display:block;font-size:12px;color:var(--gold);font-weight:550}
+.as148 .as-book .book-correction span{display:block;margin-top:2px;font-size:14px;line-height:1.7;color:var(--ink);white-space:pre-wrap}
+.as148 .as-book .draft-confirm{box-sizing:border-box;margin-top:14px;padding:14px 16px;border:1px solid var(--teal);border-radius:12px;background:var(--card);overflow-wrap:anywhere}
+.as148 .as-book .confirm-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:6px}
+.as148 .as-book .confirm-head strong{font-size:14px;color:var(--ink)}
+.as148 .as-book .confirm-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.as148 .as-book .confirm-before,.as148 .as-book .confirm-after{min-width:0;padding:9px 11px;border-radius:9px;border:1px solid var(--line);background:var(--bg);overflow-wrap:anywhere}
+.as148 .as-book .confirm-after{background:var(--mint);border-color:transparent}
+.as148 .as-book .confirm-before p,.as148 .as-book .confirm-after p{margin:3px 0 0;font-size:14px;line-height:1.6;color:var(--ink);white-space:pre-wrap}
+.as148 .as-book .confirm-key{display:block;margin:10px 0 8px;font-size:13px;color:var(--ink);font-weight:550}
+.as148 .as-book .confirm-key input[type=password]{box-sizing:border-box;width:100%;min-width:0;margin-top:6px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);font:inherit;font-size:14px;font-weight:400}
+.as148 .as-book .confirm-key input[type=password]:focus{outline:2px solid var(--teal);outline-offset:1px}
+.as148 .as-book .confirm-check{display:flex;gap:10px;align-items:flex-start;margin:8px 0 10px;font-size:13px;line-height:1.55;color:var(--ink);cursor:pointer;overflow-wrap:anywhere}
+.as148 .as-book .confirm-check input[type=checkbox]{appearance:auto;width:16px;height:16px;margin:2px 0 0;accent-color:var(--teal);flex:none;cursor:pointer}
+.as148 .as-book .confirm-actions{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding-top:10px}
+.as148 .as-book .confirm-note{font-size:12px;color:var(--sub);line-height:1.5;min-width:0}
+.as148 .as-book .confirm-actions button{flex:none;padding:9px 16px;border-radius:11px;font-size:14px}
 @media(max-width:540px){
  .as148 .as-book .draft-checks label{padding-block:5px}
  .as148 .as-book .draft-original{padding:9px 12px}
@@ -121,4 +139,8 @@
  .as148 .as-book .book-paper:has(.book-draft){padding-bottom:12px}
  .as148 .as-book .book-draft textarea{font-size:16px}
  .as148 .as-book .draft-launch button,.as148 .as-book .draft-actions button{padding:9px 12px}
+ .as148 .as-book .draft-confirm{padding:11px 12px}
+ .as148 .as-book .confirm-compare{grid-template-columns:minmax(0,1fr)}
+ .as148 .as-book .confirm-key input[type=password]{font-size:16px}
+ .as148 .as-book .confirm-actions button{width:100%}
 }

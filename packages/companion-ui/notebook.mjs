@@ -22,6 +22,13 @@ export function createNotebook(root,api,demo,css) {
         !v.memories.every(r=>rowOK(r) && r.text.length<=240 && ['native','migration'].includes(r.source)) ||
         !Array.isArray(v.diary) || v.diary.length>2000 || !v.diary.every(r=>rowOK(r) && dayOK(r.day) && r.day<=v.today) ||
         !Array.isArray(v.people) || v.people.length>1 || !v.people.every(rowOK)) throw Error()
+    for (const r of v.memories) {
+      if (!Object.hasOwn(r,'correction')) continue
+      const c=r.correction
+      if (schema!==2 || !rowOK(c) || c.text.length>240 || c.text.length<2 ||
+          !c.text.isWellFormed() || /[\p{Cc}\p{Cf}]/u.test(c.text) || c.text!==c.text.trim() ||
+          c.text===r.text || dayOf(c)>v.today) throw Error()
+    }
     if (schema===2 && (!v.memories.every(r=>refOK(r.ref)) ||
         new Set(v.memories.map(r=>r.ref)).size!==v.memories.length)) throw Error()
     return v
@@ -38,12 +45,13 @@ export function createNotebook(root,api,demo,css) {
     query=''; limit=batch
     discardDraft()
     selected=''; impact=null; mode='forget'; scroll=0
-    for (const el of panel.querySelectorAll('input')) el.value=''
+    for (const el of panel.querySelectorAll('input,textarea')) el.value=''
     panel.replaceChildren()
   }
   function close() {
     clear()
     revision=''
+    canDraft=false; canApply=false
     panel.close()
   }
   const heading='<div class="book-top"><h2>日记与人物印象</h2><button type="button" data-book="close">关闭</button></div>'
@@ -108,6 +116,7 @@ export function createNotebook(root,api,demo,css) {
   }
   function quote(paper,r,full) {
     const card=entry(paper,source(r,full),r.text,'book-quote')
+    showCorrection(card,r)
     if (schema===2) {
       const b=add(card,'button','book-preview','预览影响')
       b.type='button'
@@ -121,6 +130,12 @@ export function createNotebook(root,api,demo,css) {
     }
     return card
   }
+  function showCorrection(card,r) {
+    if (!r.correction) return
+    const note=add(card,'div','book-correction','')
+    add(note,'small','','人工纠正 · 待核实 · '+stamp(r.correction.at))
+    add(note,'span','',r.correction.text)
+  }
   // Only search the current validated snapshot. Rebuild hits when a poll changes it.
   function searchResults() {
     const results=pick('.book-results'), status=pick('.book-search-count')
@@ -128,20 +143,22 @@ export function createNotebook(root,api,demo,css) {
     pick('[data-book=clear-search]').disabled=!query
     const term=query.trim().toLowerCase()
     if (!term) {
-      status.textContent='输入关键词，查找已复核的日记、人物印象和当前可见的原话。'
+      status.textContent='输入关键词，查找日记、人物印象、原话和纠正记录。'
       return
     }
     const hits=[]
     for (const [kind,rows] of [['diary',data.diary],['profile',data.people],['quote',data.memories]]) {
       for (const r of rows) {
-        const index=r.text.toLowerCase().indexOf(term)
-        if (index>=0) hits.push({kind,r,index})
+        const original=r.text.toLowerCase().indexOf(term)
+        const edited=kind==='quote' && original<0 && r.correction
+        const index=edited?r.correction.text.toLowerCase().indexOf(term):original
+        if (index>=0) hits.push({kind,r,index,edited})
       }
     }
     hits.sort((a,b)=>b.r.at-a.r.at)
     status.textContent='找到 '+hits.length+' 条记录'+(data.truncated?' · 原话仅含最近 200 条可核验摘录':'')
     if (!hits.length) add(results,'p','book-empty','当前可见内容中没有匹配的记录。')
-    for (const {kind,r,index} of hits.slice(0,limit)) {
+    for (const {kind,r,index,edited} of hits.slice(0,limit)) {
       let card
       if (kind==='quote') card=quote(results,r,true)
       else if (kind==='diary') {
@@ -154,12 +171,13 @@ export function createNotebook(root,api,demo,css) {
         add(card,'button','','查看人物印象  ›').dataset.book='profile'
       }
       card.classList.add('book-hit')
-      const match=r.text.slice(index,index+term.length)
+      const content=edited?r.correction.text:r.text
+      const match=content.slice(index,index+term.length)
       if (match.toLowerCase()===term) {
-        const p=card.querySelector('p')
-        p.textContent=r.text.slice(0,index)
+        const p=card.querySelector(edited?'.book-correction span':'p')
+        p.textContent=content.slice(0,index)
         add(p,'mark','',match)
-        p.append(r.text.slice(index+match.length))
+        p.append(content.slice(index+match.length))
       }
     }
     if (hits.length>limit) add(results,'button','book-more','显示更多').dataset.book='more-search'
@@ -192,9 +210,27 @@ export function createNotebook(root,api,demo,css) {
     }
     searchResults()
   }
-  // Only opaque references go to the host. The wording lives in a single textarea.
-  let canDraft=false,draft=null
+  // A manual recheck can authorize one exact wording. Polls only check the source.
+  let canDraft=false,canApply=false,draft=null,ticket='',approvedText='',submitting=false
+  async function sha256(text) {
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))
+    return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
+  }
+  function discardConfirmation() {
+    ticket=''
+    approvedText=''
+    const box=pick('.draft-confirm')
+    if (!box) return
+    const pass=box.querySelector('input[type=password]')
+    const consent=box.querySelector('input[type=checkbox]')
+    if (pass) pass.value=''
+    if (consent) consent.checked=false
+    box.replaceChildren()
+    box.remove()
+  }
   function discardDraft() {
+    discardConfirmation()
+    submitting=false
     const editor=pick('.book-draft textarea')
     if (editor) editor.value=''
     for (const check of panel.querySelectorAll('.book-draft input')) check.checked=false
@@ -215,7 +251,7 @@ export function createNotebook(root,api,demo,css) {
     const top=add(box,'div','effect-head','')
     add(top,'button','','‹  放弃草稿').dataset.book='discard'
     add(top,'strong','','纠正草稿')
-    add(top,'small','','仅此窗口')
+    add(top,'small','',canApply?'尚未提交':'仅此窗口')
     const original=add(box,'div','draft-original','')
     add(original,'small','',source(r,true))
     add(original,'p','',r.text)
@@ -242,7 +278,7 @@ export function createNotebook(root,api,demo,css) {
       .filter(([k])=>c[k]).map(([k,name])=>c[k]+' '+name).join('、')
     if (summary) labels.push('我知道还有 '+summary+'，需要另行核对。')
     if (impact.legacy.configured) labels.push('旧日记和人物印象要单独核对。')
-    labels.push('只核对这份草稿，保留原话和其他记录。')
+    labels.push(canApply?'只纠正选中的一条，保留原话和其他记录。':'只核对这份草稿，保留原话和其他记录。')
     const checks=labels.map(text=>{
       const line=add(scope,'label','','')
       const input=add(line,'input','','')
@@ -256,13 +292,15 @@ export function createNotebook(root,api,demo,css) {
     status.setAttribute('role','status')
     const next=add(foot,'button','primary','复核来源')
     next.dataset.book='recheck'
-    const message=demo?'离线练习 · 仅使用虚构资料':'草稿文字留在这里，关闭后清空。'
+    const message=demo?'离线练习 · 仅使用虚构资料':canApply?
+      '复核时只发送文字摘要。确认提交后才会发送新说法。':'草稿文字留在这里，关闭后清空。'
     function update(edited) {
+      discardConfirmation()
       if (edited) for (const check of checks) check.checked=false
       const value=field.value.trim()
       count.textContent=field.value.length+' / 240'
       const same=value===r.text.trim()
-      const invalid=value.length<2 || same || !value.isWellFormed() || /[\p{Cc}\p{Cf}]/u.test(value)
+      const invalid=value.length<2 || value.length>240 || same || !value.isWellFormed() || /[\p{Cc}\p{Cf}]/u.test(value)
       next.disabled=invalid || checks.some(check=>!check.checked)
       status.textContent=same?'请写下与原话不同的内容。':value && invalid?'请填写至少两个字符，使用单行文字。':message
       status.classList.remove('checked')
@@ -275,12 +313,117 @@ export function createNotebook(root,api,demo,css) {
   }
   function checkedDraft() {
     const status=pick('.draft-status')
-    status.textContent=(demo?'离线复核完成':draft.writerActive?'来源一致，当前写入租约有效':'来源一致，当前为只读模式')+' · 未写入'
+    status.textContent=(demo?'离线复核完成':draft.writerActive?'来源一致，当前写入租约有效':'来源一致，当前为只读模式')+(canApply && draft.writerActive?' · 尚未写入':' · 未写入')
     status.classList.add('checked')
     pick('[data-book=recheck]').disabled=true
   }
+  function showConfirmation(r,wording,issued) {
+    discardConfirmation()
+    const draftBox=pick('.book-draft')
+    if (!draftBox || !canApply || !refOK(issued)) return
+    ticket=issued
+    approvedText=wording
+    const box=add(draftBox,'form','draft-confirm','')
+    box.autocomplete='off'
+    const head=add(box,'div','confirm-head','')
+    add(head,'strong','','确认提交本次纠正')
+    add(head,'small','','保留原话，新增一条待核实覆盖记录（每条仅一次）')
+    const compare=add(box,'div','confirm-compare','')
+    const before=add(compare,'div','confirm-before','')
+    add(before,'small','','保留的原话')
+    add(before,'p','',r.text)
+    const after=add(compare,'div','confirm-after','')
+    add(after,'small','','提交的新说法')
+    add(after,'p','',wording)
+    const keyLabel=add(box,'label','confirm-key','独立纠正密钥')
+    const pass=add(keyLabel,'input','','')
+    pass.type='password'
+    pass.autocomplete='off'
+    pass.spellcheck=false
+    pass.required=true
+    pass.maxLength=128
+    pass.placeholder='输入本机独立纠正密钥'
+    const checkLine=add(box,'label','confirm-check','')
+    const consent=add(checkLine,'input','','')
+    consent.type='checkbox'
+    consent.autocomplete='off'
+    add(checkLine,'span','','我已对照原话与新说法，确认只提交这一次人工纠正。')
+    const actions=add(box,'div','confirm-actions','')
+    const note=add(actions,'span','confirm-note','仅发送给本机宿主，提交后清空密钥。')
+    note.setAttribute('role','status')
+    const submit=add(actions,'button','primary','确认提交纠正')
+    submit.type='submit'
+    submit.dataset.book='apply'
+    submit.disabled=true
+    const syncSubmit=()=>{
+      submit.disabled=submitting || !ticket || !pass.value || !consent.checked
+    }
+    pass.oninput=syncSubmit
+    consent.onchange=syncSubmit
+    box.onsubmit=e=>{
+      e.preventDefault()
+      void submitCorrection()
+    }
+    pass.focus({preventScroll:true})
+  }
+  async function submitCorrection() {
+    if (!canApply || submitting || !draft || !ticket || !selected || !panel.open) return
+    const box=pick('.draft-confirm'), field=pick('.book-draft textarea')
+    const pass=box?.querySelector('input[type=password]'), consent=box?.querySelector('input[type=checkbox]')
+    if (!pass || !consent || !field || !consent.checked || !pass.value || field.value.trim()!==approvedText) return
+    const correctionKey=pass.value, currentTicket=ticket, replacement=approvedText, target=selected, digest=draft.digest
+    pass.value=''
+    consent.checked=false
+    ticket=''
+    approvedText=''
+    submitting=true
+    for (const el of panel.querySelectorAll('.book-draft textarea,.book-draft input,.book-draft button')) el.disabled=true
+    const note=box.querySelector('.confirm-note')
+    if (note) note.textContent='正在提交纠正…'
+    interrupt()
+    const req=pending=new AbortController()
+    const current=()=>pending===req && panel.open
+    const signal=AbortSignal.any([req.signal,AbortSignal.timeout(4500)])
+    let reason='结果未确认，请重新解锁核对。'
+    try {
+      const r=await fetch(new URL(api+'/notebook/correction/apply',location.origin),{
+        method:'POST',mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',
+        headers:{'content-type':'application/json','x-agent-soul':'panel'},
+        body:JSON.stringify({key,correctionKey,revision,ref:target,digest,replacement,confirmed:true,ticket:currentTicket}),signal})
+      if (!current()) return
+      if (!r.ok) {
+        reason=r.status===403?'纠正密钥或权限无效，已锁定。请重新解锁核对。':
+          r.status===409?'来源、租约或复核票据已失效，已锁定。请重新解锁核对。':
+          '当前无法提交纠正，已锁定。请重新解锁核对。'
+        throw Error()
+      }
+      const result=await r.json()
+      if (!current()) return
+      if (result?.schema!==1 || result.kind!=='correction-committed' || result.ok!==true) throw Error()
+      if (document.hidden || Date.now()>=expires) return close()
+      reason='纠正已提交，但刷新显示失败，已锁定。请重新解锁核对。'
+      const fresh=await fetch(new URL(api+'/notebook',location.origin),{
+        method:'POST',mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',
+        headers:{'content-type':'application/json','x-agent-soul':'panel'},
+        body:JSON.stringify({key,revision,schema:2}),signal})
+      if (!current()) return
+      if (!fresh.ok) throw Error()
+      const value=validate(await fresh.json())
+      if (!current()) return
+      if (document.hidden || Date.now()>=expires) return close()
+      discardDraft()
+      selected=''; impact=null; mode='forget'; submitting=false
+      show(value)
+      poll=setTimeout(read,5000)
+    } catch {
+      if (current()) lock(reason)
+    } finally {
+      if (pending===req) pending=null
+      submitting=false
+    }
+  }
   function draftAction(recheck) {
-    if (!canDraft || !selected || mode!=='correct' || !impact || impact.unlisted || recheck!==!!draft) return
+    if (submitting || !canDraft || !selected || mode!=='correct' || !impact || impact.unlisted || recheck!==!!draft) return
     interrupt()
     if (demo) {
       if (recheck) return checkedDraft()
@@ -288,6 +431,7 @@ export function createNotebook(root,api,demo,css) {
       return paint()
     }
     if (recheck) {
+      discardConfirmation()
       for (const el of panel.querySelectorAll('.book-draft textarea,.book-draft input,[data-book=recheck]')) el.disabled=true
       pick('.draft-status').textContent='正在复核来源和关联记录…'
     } else {
@@ -308,7 +452,7 @@ export function createNotebook(root,api,demo,css) {
       return
     }
     const r=data.memories.find(row=>row.ref===selected)
-    entry(paper,source(r,true),r.text,'book-selected')
+    showCorrection(entry(paper,source(r,true),r.text,'book-selected'),r)
     const choices=add(paper,'div','effect-modes','')
     for (const [id,text] of [['forget','遗忘预览'],['correct','纠正预览']]) {
       const b=add(choices,'button','',text)
@@ -322,9 +466,10 @@ export function createNotebook(root,api,demo,css) {
     add(paper,'p','book-note effect-note',note)
     if (correcting && canDraft) {
       const launch=add(paper,'div','draft-launch','')
-      if (impact.unlisted) add(launch,'small','','有同源记忆暂不可见，无法起草。')
+      if (r.correction) add(launch,'small','','这条原话已有一次人工纠正，不能重复提交。')
+      else if (impact.unlisted) add(launch,'small','','有同源记忆暂不可见，无法起草。')
       else {
-        add(launch,'small','','草稿仅在本窗口保留，关闭后清空。')
+        add(launch,'small','',canApply?'先起草，再用独立纠正密钥确认。每条仅能提交一次。':'草稿仅在本窗口保留，关闭后清空。')
         add(launch,'button','primary','起草纠正').dataset.book='draft'
       }
     }
@@ -428,7 +573,7 @@ export function createNotebook(root,api,demo,css) {
       panel.innerHTML=heading+'<div class="book-nav"><button data-tab="diary">日记</button><button data-tab="people">人物印象</button><button data-tab="sources">记忆来源</button><button data-tab="search">搜索</button></div>'+
         '<section class="book-paper"></section><div class="book-bottom"><span></span>'+
         (demo?'':'<button data-book="reload">刷新</button><button data-book="lock">锁定</button>')+'</div>'
-      pick('.book-bottom span').textContent=demo?'离线示例 · 虚构内容 · UTC+8':'本机只读 · UTC+8 · 90 秒后锁定'
+      pick('.book-bottom span').textContent=demo?'离线示例 · 虚构内容 · UTC+8':canApply?'可逐条纠正 · 90 秒后锁定':'本机只读 · UTC+8 · 90 秒后锁定'
     }
     if (!first && !selected && tab==='search') searchResults()
     else paint()
@@ -452,7 +597,7 @@ export function createNotebook(root,api,demo,css) {
     if (!demo) void read()
   }
   async function read(action='refresh') {
-    if (pending || !panel.open || demo) return
+    if (pending || submitting || !panel.open || demo) return
     clearTimeout(poll)
     const req=pending=new AbortController()
     const target=selected
@@ -482,15 +627,28 @@ export function createNotebook(root,api,demo,css) {
       if (draft || action==='draft') {
         if (changed) throw Error()
         const previous=draft
-        const check=await post('/correction',{ref:target,...(previous?{digest:previous.digest}:{})})
+        const wantTicket=canApply && action==='recheck'
+        const field=wantTicket?pick('.book-draft textarea'):null
+        const wording=wantTicket?field?.value.trim():''
+        const row=wantTicket?value.memories.find(m=>m.ref===target):null
+        if (wantTicket && (!row || wording.length<2 || wording.length>240 || wording===row.text.trim() ||
+            !wording.isWellFormed() || /[\p{Cc}\p{Cf}]/u.test(wording))) throw Error()
+        const draftHash=wantTicket?await sha256(wording):null
+        if (!current()) return
+        const check=await post('/correction',{ref:target,...(previous?{digest:previous.digest}:{}),...(draftHash?{draftHash}:{})})
         if (!current()) return
         if (document.hidden || Date.now()>=expires) return close()
         if (!draftMatches(check,previous)) throw Error()
-        draft=check
+        if (wantTicket && (!check.writerActive || !refOK(check.ticket))) throw Error()
+        if (!wantTicket && Object.hasOwn(check,'ticket')) throw Error()
+        const issued=wantTicket?check.ticket:''
+        const {ticket:_,...snapshot}=check
+        draft=snapshot
         if (!previous) paint()
         if (action==='recheck') {
           for (const el of panel.querySelectorAll('.book-draft textarea,.book-draft input')) el.disabled=false
           checkedDraft()
+          if (wantTicket) showConfirmation(row,wording,issued)
         }
       } else if (changed) {
         const focus=document.activeElement?.dataset?.book==='back'
@@ -503,12 +661,13 @@ export function createNotebook(root,api,demo,css) {
       if (current()) lock(reason)
     } finally { if (pending===req) pending=null }
   }
-  function open(rev,enabled=false,start='diary',corrections=false) {
+  function open(rev,enabled=false,start='diary',corrections=false,apply=false) {
     if (panel.open || document.hidden) return
     tab=tabs.includes(start)?start:'diary'
     revision=rev
     schema=enabled?2:1
     canDraft=enabled && (corrections || !!demo)
+    canApply=canDraft && !demo && apply===true
     panel.showModal()
     if (demo) show(validate(demo.notebook))
     else lock()
@@ -520,7 +679,9 @@ export function createNotebook(root,api,demo,css) {
     if (a==='close') return close()
     if (!data) return
     if (a==='lock') return lock()
+    if (submitting) return
     if (a==='reload') return void read()
+    if (a==='apply') return
     if (a==='draft' || a==='recheck') return draftAction(a==='recheck')
     if (a==='discard') {
       interrupt()
@@ -592,7 +753,11 @@ export function createNotebook(root,api,demo,css) {
   window.addEventListener('pagehide',close)
   return {
     open,
-    sync(s){if (panel.open && (s?.notebook!==true || s.phase!=='running' || s.revision!==revision || (schema===2 && s.notebookImpact!==true) || (canDraft && !demo && s.notebookCorrection!==true))) close()},
+    sync(s,writable){
+      if (panel.open && (![157,161].includes(s?.version) || s.notebook!==true || s.phase!=='running' ||
+          s.revision!==revision || (schema===2 && s.notebookImpact!==true) ||
+          (canDraft && !demo && s.notebookCorrection!==true) || (canApply && !writable))) close()
+    },
     dispose(){
       close()
       window.removeEventListener('pagehide',close)

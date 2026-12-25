@@ -114,9 +114,11 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
     assert.equal(await p.locator('.book-entry,.book-search,.book-results,.book-hit,.book-draft,.draft-status').count(),0)
   }
   // Older runtimes still serve a v1 notebook without references or preview controls.
-  const oldState={...status}
+  const oldState={...status,version:157}
   delete oldState.notebookImpact
   delete oldState.notebookCorrection
+  delete oldState.notebookApply
+  delete oldState.notebookConfirm
   const statusPath='**/api/agent-soul-runtime/status'
   const legacyStatus=route=>route.fulfill({json:oldState})
   await p.route(statusPath,legacyStatus)
@@ -249,6 +251,7 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
   assert.equal(verified.status(),200)
   assert.equal(verified.request().postDataJSON().digest,digest)
   await book.locator('.draft-status').filter({hasText:'未写入'}).waitFor()
+  assert.equal(await book.locator('.draft-confirm,[data-book=apply]').count(),0)
   assert(!(await p.content()).includes(digest))
   await press('lock')
   await clean()

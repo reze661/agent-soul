@@ -13,15 +13,18 @@ function sameHost(req) {
       u.origin===h.origin && u.host===h.host
   } catch {return false}
 }
-async function readNotebook(req,runtime,impact,correction) {
-  if (!sameHost(req) || !runtime.status().notebook) return {code:403}
-  if (Number(req.headers['content-length'])>1024) return {code:413}
+async function notebookRequest(req,runtime,impact,correction,commit) {
+  if (commit) {
+    if (!sameHost(req) || !runtime.status().notebookConfirm) return {code:404}
+  } else if (!sameHost(req) || !runtime.status().notebook) return {code:403}
+  const limit=commit?4096:1024
+  if (Number(req.headers['content-length'])>limit) return {code:413}
   let length=0
   const chunks=[]
   try {
     for await (const chunk of req.iterator({destroyOnReturn:false})) {
       length+=Buffer.byteLength(chunk)
-      if (length>1024) return {code:413}
+      if (length>limit) return {code:413}
       chunks.push(Buffer.from(chunk))
     }
     const raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))
@@ -30,45 +33,29 @@ async function readNotebook(req,runtime,impact,correction) {
     const fields=Object.keys(v).sort().join(',')
     // This protocol has only flat primitive fields. Reject duplicate keys,
     // including escaped names, instead of letting JSON.parse pick a target.
-    const pairs=raw.match(/"(?:[^"\\]|\\.)*"\s*:/g)
-    if (pairs?.length!==Object.keys(v).length) return {code:400}
+    const strings=raw.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)
+    if (Array.from(strings).filter(m=>m[1]).length!==Object.keys(v).length) return {code:400}
+    const hex=value=>typeof value==='string' && /^[0-9a-f]{64}$/.test(value)
+    if (commit) {
+      if (fields!=='confirmed,correctionKey,digest,key,ref,replacement,revision,ticket' ||
+          typeof v.correctionKey!=='string' || typeof v.replacement!=='string' || v.confirmed!==true ||
+          !hex(v.ref) || !hex(v.digest) || !hex(v.ticket)) return {code:400}
+      return runtime.applyCorrection(v)
+    }
     if (correction) {
-      const repeat=fields==='digest,key,ref,revision'
-      const validRef=value=>typeof value==='string' && /^[0-9a-f]{64}$/.test(value)
-      if ((!repeat && fields!=='key,ref,revision') || !validRef(v.ref) || (repeat && !validRef(v.digest))) return {code:400}
-      return runtime.notebook(v.key,v.revision,2,v.ref,true,repeat?v.digest:null)
+      const review=fields==='digest,draftHash,key,ref,revision'
+      const repeat=review || fields==='digest,key,ref,revision'
+      if ((!repeat && fields!=='key,ref,revision') || !hex(v.ref) || (repeat && !hex(v.digest)) ||
+          (review && !hex(v.draftHash))) return {code:400}
+      return runtime.notebook(v.key,v.revision,2,v.ref,true,repeat?v.digest:null,review?v.draftHash:null)
     }
     if (impact) {
-      if (fields!=='key,ref,revision' || typeof v.ref!=='string' || !/^[0-9a-f]{64}$/.test(v.ref)) return {code:400}
+      if (fields!=='key,ref,revision' || !hex(v.ref)) return {code:400}
       return runtime.notebook(v.key,v.revision,2,v.ref)
     }
     if (fields==='key,revision') return runtime.notebook(v.key,v.revision)
     if (fields==='key,revision,schema' && v.schema===2) return runtime.notebook(v.key,v.revision,2)
     return {code:400}
-  } catch { return {code:400} }
-}
-async function applyCorrection(req,runtime) {
-  if (!sameHost(req) || !runtime.status().notebookApply) return {code:404}
-  if (Number(req.headers['content-length'])>4096) return {code:413}
-  let length=0
-  const chunks=[]
-  try {
-    for await (const chunk of req.iterator({destroyOnReturn:false})) {
-      length+=Buffer.byteLength(chunk)
-      if (length>4096) return {code:413}
-      chunks.push(Buffer.from(chunk))
-    }
-    const raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))
-    const v=JSON.parse(raw)
-    if (!v || typeof v.key!=='string' || typeof v.correctionKey!=='string' || typeof v.revision!=='string' ||
-        typeof v.ref!=='string' || typeof v.digest!=='string' || typeof v.replacement!=='string' || v.confirmed!==true) return {code:400}
-    const fields=Object.keys(v).sort().join(',')
-    if (fields!=='confirmed,correctionKey,digest,key,ref,replacement,revision') return {code:400}
-    const pairs=raw.match(/"(?:[^"\\]|\\.)*"\s*:/g)
-    if (pairs?.length!==Object.keys(v).length) return {code:400}
-    const hex=value=>typeof value==='string' && /^[0-9a-f]{64}$/.test(value)
-    if (!hex(v.ref) || !hex(v.digest)) return {code:400}
-    return runtime.applyCorrection(v)
   } catch { return {code:400} }
 }
 async function update(req,runtime,secret) {
@@ -128,15 +115,8 @@ export async function apply(ctx,options={}) {
       const correction=req.url==='/api/agent-soul-runtime/notebook/correction'
       const correctionApply=req.url==='/api/agent-soul-runtime/notebook/correction/apply'
       const impact=req.url==='/api/agent-soul-runtime/notebook/impact'
-      if (!disposed && req.method==='POST' && correctionApply) {
-        const result=await applyCorrection(req,runtime)
-        res.setHeader('x-content-type-options','nosniff')
-        res.writeHead(result.code)
-        res.end(result.data ? JSON.stringify(result.data) : '{"ok":false}')
-        return
-      }
-      if (!disposed && req.method==='POST' && (impact || correction || req.url==='/api/agent-soul-runtime/notebook')) {
-        const result=await readNotebook(req,runtime,impact,correction)
+      if (!disposed && req.method==='POST' && (impact || correction || correctionApply || req.url==='/api/agent-soul-runtime/notebook')) {
+        const result=await notebookRequest(req,runtime,impact,correction,correctionApply)
         res.setHeader('x-content-type-options','nosniff')
         res.writeHead(result.code)
         res.end(result.data ? JSON.stringify(result.data) : '{"ok":false}')
