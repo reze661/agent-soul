@@ -1,4 +1,6 @@
-# 158.1《肥鱼的一天》完整离线预览
+# 《肥鱼的一天》离线交互练习
+
+自 [159](RESUME_159.md) 起，插件主入口的正式离线预览使用 `node scripts/preview_dsh.mjs <完整首页.html> --workspace` 和 `workspace_ui_test.cjs`。本页保留 158.1 的可编辑练习复测路径。
 
 沿用 150 的首页、六组导航和两个内置背景。[项目回顾](PROJECT_REVIEW.md)列出了 29 个子页、历史依据和运行能力。完整预览使用 `scripts/preview_companion.mjs` 生成。单独使用 `scripts/preview_dsh.mjs` 只会得到模块管理页。
 

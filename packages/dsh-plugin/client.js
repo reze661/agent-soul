@@ -1,4 +1,4 @@
-// Both DSH slots and the offline preview mount this same panel.
+// The main companion and the compact settings slot use one module controller per mount.
 window.__ModuleLoader__.load({
   id:'dsh-agent-soul',
   factory:function(require){
@@ -34,6 +34,7 @@ window.__ModuleLoader__.load({
       ['guard','预算与急停',3,'控制模型用量，保留紧急暂停能力。','启用投递后，绑定账号可以私聊发送“急停”。重载不会清除急停标记。','请在本机确认暂停原因。管理页无法清除急停或扩大投递权限。']
     ]
     const issues={notebook:'请核对专库交接、只读权限和旧资料审核设置。',inbound:'请检查私聊引用、图片理解和语音转写三个开关。',authorization:'宿主尚未授权。请从已登录的宿主内打开管理台。',unavailable:'宿主服务暂未就绪，请稍后刷新。',version:'管理页和插件版本不匹配，请重新加载同一版插件。',model_url:'请核对模型地址。',send_url:'请使用本机回环发送地址。',listener:'请核对 QQ 启用状态、监听地址和回填开关。',transport:'请核对本地配置中的 QQ 接入方式。',ws_url:'请使用本机回环 WebSocket 地址。',journal:'本地去重库不可用，请检查数据目录。',writer_busy:'原实例的写入租约尚未释放，正在自动等待。',port:'请检查 QQ 监听端口。',config_file:'请检查配置文件。',guard:'请核对预算和急停设置。',writer:'请核对专库写入权限。',sender_busy:'无法独占此账号的发送权，请核对是否有其他插件实例运行。',already_running:'数据目录正被另一个实例使用。',port_busy:'QQ 入口端口已被占用。',handoff:'请核对旧发送方的交接状态。',group_consent:'群聊授权不完整。',owner_binding:'请核对私聊账号绑定。',profile:'请核对私人关系卡。',pack:'请核对表情图库。',writer_lost:'记忆写入权已失效。',model:'模型配置不完整。',adapter_token:'请检查入口令牌。',missing_store:'缺少已交接的记忆库。',store_inactive:'记忆库未激活或已回退。',not_enabled:'本地配置尚未启用。',stop_file:'急停标记写入失败，投递已暂停。'}
+    const mountWorkspace=/* EMBED_WORKSPACE */ null
     const mountNotebook=/* EMBED_NOTEBOOK */ null
     const backgrounds=/* EMBED_GALLERY */ null
     const css=`
@@ -91,7 +92,7 @@ window.__ModuleLoader__.load({
       .as148[data-bg-current] .metrics span+span{padding-left:8px;margin-left:8px}
     }
     `
-    function mount(root,demo=null) {
+    function mount(root,demo=null,workspace=null) {
       const local=['127.0.0.1','localhost','[::1]'].includes(window.location.hostname)
       let data=null,tab=0,selected='initiative',timer=0,disposed=false,busy=false,expanded=false,serial=0,notice=''
       const ctrl=new AbortController()
@@ -161,9 +162,9 @@ window.__ModuleLoader__.load({
       }
       const logo='<span class="logo" aria-hidden="true"></span>'
       root.classList.add('as148')
-      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v158</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
+      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v159</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
       const body=root.querySelector('.body'), dialog=root.querySelector('dialog')
-      const gallery=demo?.embedded?null:backgrounds?.(root)
+      const gallery=demo?.embedded?null:backgrounds?.(root,{frame:workspace?.frame})
       const picker=gallery?'<button type="button" class="as-art-open" data-bg-open aria-haspopup="dialog"><svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 6-5 3 2 4-5 4 5"/></svg>换背景</button>':''
       const notebook=mountNotebook?.(root,api,demo)
       function entry(){
@@ -171,6 +172,18 @@ window.__ModuleLoader__.load({
             (demo ? !demo.notebook : !local)) return ''
         return '<button type="button" aria-haspopup="dialog" class="book-link" data-act="notebook">'+
           icon('book',21)+'<b>日记与人物印象</b><small>'+(demo?'离线示例':'本机只读')+'</small>'+icon('arrow',15)+'</button>'
+      }
+      if(workspace){
+        workspace.showBook=start=>{
+          if(!disposed && entry())notebook.open(data.revision,data.notebookImpact===true,start)
+        }
+        workspace.showGallery=()=>gallery?.open()
+        workspace.showModule=key=>{
+          if(!data || !rows.some(r=>r[0]===key))return
+          selected=key;tab=0;notice='';expanded=false
+          render(key)
+          body.querySelector('[data-act="'+key+'"]')?.scrollIntoView({block:'nearest'})
+        }
       }
       function diagnostics(){
         const c=data.checks||{}
@@ -234,6 +247,7 @@ window.__ModuleLoader__.load({
       function render(focus){
         if(disposed || !data)return
         notebook?.sync(data)
+        if(workspace)workspace.sync(data,!!entry(),rows.map(([key,name])=>[key,name,text(key)[0]]))
         const selectedRow=rows.find(r=>r[0]===selected)
         const count=rows.filter(r=>usable(r[0]) && !paused(r[0])).length
         const running=data.phase==='running'
@@ -347,7 +361,11 @@ window.__ModuleLoader__.load({
       React.useEffect(()=>mount(ref.current),[])
       return h('div',{ref})
     }
-    function Page(){return h('div',{style:{height:'100%',overflow:'auto'}},h(Panel))}
+    function Page(){
+      const ref=React.useRef(null)
+      React.useEffect(()=>mountWorkspace(ref.current),[])
+      return h('div',{ref,style:{height:'100%',minWidth:0}})
+    }
     function Mark({size=16}={}){
       return h('svg',{width:size,height:size,viewBox:'0 0 24 24',fill:'currentColor','aria-hidden':true},
         h('path',{d:'M10 2 12.9 9.1 20 12l-7.1 2.9L10 22l-2.9-7.1L0 12l7.1-2.9ZM19 0l1.45 3.55L24 5l-3.55 1.45L19 10l-1.45-3.55L14 5l3.55-1.45Z'}))
@@ -362,6 +380,6 @@ window.__ModuleLoader__.load({
         yield ()=>{const layout=ctx.get?.('layout');if(layout?.panelInfo?.getSnapshot()?.activePanelId===id)layout.selectPanel(null)}
       }),'Agent Soul page')
     }
-    return {name:id,inject:['slots'],apply,mount,backgrounds}
+    return {name:id,inject:['slots'],apply,mount,mountWorkspace,backgrounds}
   }
 })

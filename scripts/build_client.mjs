@@ -1,5 +1,7 @@
 // DSH serves a single JS entry. Keep the exact same pictures and picker in the offline previews.
 import {readFileSync,lstatSync} from 'node:fs'
+import {createWorkspace} from '../packages/companion-ui/workspace.mjs'
+import {paths,nav} from '../packages/companion-ui/navigation.mjs'
 import {createNotebook} from '../packages/companion-ui/notebook.mjs'
 import {createGallery} from '../packages/companion-ui/backgrounds.mjs'
 function read(name,encoding) {
@@ -8,7 +10,11 @@ function read(name,encoding) {
   return readFileSync(url,encoding)
 }
 export function buildClient(){
-  const client=read('dsh-plugin/client.js','utf8')
+  const template=read('dsh-plugin/client.js','utf8')
+  const shell='/* EMBED_WORKSPACE */ null'
+  if(template.split(shell).length!==2)throw Error('check companion insertion point')
+  const design=JSON.stringify({paths,nav,css:read('companion-ui/workspace.css','utf8')})
+  const client=template.replace(shell,()=>'(root,demo)=>('+createWorkspace.toString()+')(root,demo,mount,'+design+')')
   const mark='/* EMBED_NOTEBOOK */ null'
   if(client.split(mark).length!==2)throw Error('check notebook insertion point')
   const bookCss=read('companion-ui/notebook.css','utf8')

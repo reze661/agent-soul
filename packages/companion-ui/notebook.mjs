@@ -27,12 +27,15 @@ export function createNotebook(root,api,demo,css) {
     return v
   }
   let data=null,revision='',key='',tab='diary',day='',expires=0,poll=0,timeout=0,pending=null
+  const tabs=['diary','people','sources','search'], batch=30
+  let query='',limit=batch
   function clear() {
     clearTimeout(timeout)
     clearTimeout(poll)
     pending?.abort()
     pending=null
     key=''; day=''; tab='diary'; data=null; expires=0
+    query=''; limit=batch
     selected=''; impact=null; mode='forget'; scroll=0
     for (const el of panel.querySelectorAll('input')) el.value=''
     panel.replaceChildren()
@@ -44,7 +47,10 @@ export function createNotebook(root,api,demo,css) {
   }
   const heading='<div class="book-top"><h2>日记与人物印象</h2><button type="button" data-book="close">关闭</button></div>'
   function lock(reason='') {
+    // Keep the requested destination through an unsuccessful first unlock.
+    const next=data?'diary':tab
     clear()
+    tab=next
     panel.classList.remove('book-open')
     panel.innerHTML=heading+'<form autocomplete="off"><p>仅供已绑定的主人在本机查看。离开页面或打开满 90 秒后自动锁定。</p>'+
       '<label>本机查看密钥<input type="password" autocomplete="off" spellcheck="false" required maxlength="128"></label>'+
@@ -82,7 +88,7 @@ export function createNotebook(root,api,demo,css) {
     return (full?stamp(r.at):stamp(r.at).slice(11))+' · '+(r.source==='native'?'主人私聊原话':'已核验的迁入原话')
   }
   // Keep opaque references in memory only. Never put a source ID into the DOM.
-  const targets=new WeakMap()
+  const targets=new WeakMap(), jumps=new WeakMap()
   const refOK=s=>typeof s==='string' && /^[0-9a-f]{64}$/.test(s)
   let schema=1,selected='',impact=null,mode='forget',scroll=0
   function verifyImpact(result,index,ref) {
@@ -110,7 +116,80 @@ export function createNotebook(root,api,demo,css) {
       const b=add(card,'button','','看这一天  ›')
       b.type='button'
       b.dataset.day=dayOf(r)
+      jumps.set(b,r)
     }
+    return card
+  }
+  // Only search the current validated snapshot. Rebuild hits when a poll changes it.
+  function searchResults() {
+    const results=pick('.book-results'), status=pick('.book-search-count')
+    results.replaceChildren()
+    pick('[data-book=clear-search]').disabled=!query
+    const term=query.trim().toLowerCase()
+    if (!term) {
+      status.textContent='输入关键词，查找已复核的日记、人物印象和当前可见的原话。'
+      return
+    }
+    const hits=[]
+    for (const [kind,rows] of [['diary',data.diary],['profile',data.people],['quote',data.memories]]) {
+      for (const r of rows) {
+        const index=r.text.toLowerCase().indexOf(term)
+        if (index>=0) hits.push({kind,r,index})
+      }
+    }
+    hits.sort((a,b)=>b.r.at-a.r.at)
+    status.textContent='找到 '+hits.length+' 条记录'+(data.truncated?' · 原话仅含最近 200 条可核验摘录':'')
+    if (!hits.length) add(results,'p','book-empty','当前可见内容中没有匹配的记录。')
+    for (const {kind,r,index} of hits.slice(0,limit)) {
+      let card
+      if (kind==='quote') card=quote(results,r,true)
+      else if (kind==='diary') {
+        card=entry(results,r.day+' · 日记',r.text,'book-diary')
+        const b=add(card,'button','','查看日记  ›')
+        b.dataset.day=r.day
+        jumps.set(b,r)
+      } else {
+        card=entry(results,stamp(r.at)+' · 人物印象',r.text,'book-profile')
+        add(card,'button','','查看人物印象  ›').dataset.book='profile'
+      }
+      card.classList.add('book-hit')
+      const match=r.text.slice(index,index+term.length)
+      if (match.toLowerCase()===term) {
+        const p=card.querySelector('p')
+        p.textContent=r.text.slice(0,index)
+        add(p,'mark','',match)
+        p.append(r.text.slice(index+match.length))
+      }
+    }
+    if (hits.length>limit) add(results,'button','book-more','显示更多').dataset.book='more-search'
+  }
+  function paintSearch(paper) {
+    const bar=add(paper,'div','book-search-bar','')
+    bar.setAttribute('role','search')
+    const input=add(bar,'input','book-search','')
+    input.type='search'
+    input.placeholder='搜索日记、人物印象和原话'
+    input.setAttribute('aria-label',input.placeholder)
+    input.autocomplete='off'
+    input.autocapitalize='off'
+    input.setAttribute('autocorrect','off')
+    input.spellcheck=false
+    input.maxLength=120
+    input.value=query
+    add(bar,'button','','清空').dataset.book='clear-search'
+    add(paper,'p','book-note book-search-count','').setAttribute('role','status')
+    add(paper,'div','book-results','')
+    // A populated search input can consume Escape before the dialog can close.
+    input.onkeydown=e=>{
+      if (e.key==='Escape' && !e.isComposing) {e.preventDefault(); close()}
+    }
+    input.oninput=()=>{
+      query=input.value
+      limit=batch
+      searchResults()
+      paper.scrollTop=0
+    }
+    searchResults()
   }
   function paintImpact(paper) {
     const heading=add(paper,'div','effect-head','')
@@ -173,11 +252,13 @@ export function createNotebook(root,api,demo,css) {
       add(manual,'p','','没有找到完全相同的文字，仍可能有转述。')
     }
   }
-  function paint() {
+  function paint(jump) {
+    let reading
     const paper=pick('.book-paper')
     paper.replaceChildren()
     for (const el of panel.querySelectorAll('[data-tab]')) el.setAttribute('aria-pressed',String(el.dataset.tab===tab))
     if (selected) return paintImpact(paper)
+    if (tab==='search') return paintSearch(paper)
     const empty=s=>add(paper,'p','book-empty',s)
     if (tab==='people') {
       add(paper,'h3','','关于主人')
@@ -207,14 +288,21 @@ export function createNotebook(root,api,demo,css) {
       }
       add(paper,'h3','',pretty(day))
       const entries=data.diary.filter(r=>r.day===day)
-      for (const r of entries) entry(paper,'旧版日记 · 已人工复核',r.text,'book-diary')
+      for (const r of entries) {
+        const card=entry(paper,'旧版日记 · 已人工复核',r.text,'book-diary')
+        if (r===jump) reading=card
+      }
       if (!entries.length) empty('这一天没有可展示的日记。')
       const notes=data.memories.filter(r=>dayOf(r)===day)
       if (notes.length) {
         add(paper,'h4','','当日原话摘录')
-        for (const r of notes) quote(paper,r,false)
+        for (const r of notes) {
+          const card=quote(paper,r,false)
+          if (r===jump) reading=card
+        }
       } else if (data.truncated) add(paper,'p','book-note','此页只包含最近 200 条可核验摘录。')
     }
+    return reading
   }
   function show(v) {
     const first=!data
@@ -222,13 +310,14 @@ export function createNotebook(root,api,demo,css) {
     if (first) {
       day=v.diary.map(r=>r.day).sort().at(-1) || (v.memories[0]?dayOf(v.memories[0]):v.today)
       panel.classList.add('book-open')
-      panel.innerHTML=heading+'<div class="book-nav"><button data-tab="diary">日记</button><button data-tab="people">人物印象</button><button data-tab="sources">记忆来源</button></div>'+
+      panel.innerHTML=heading+'<div class="book-nav"><button data-tab="diary">日记</button><button data-tab="people">人物印象</button><button data-tab="sources">记忆来源</button><button data-tab="search">搜索</button></div>'+
         '<section class="book-paper"></section><div class="book-bottom"><span></span>'+
         (demo?'':'<button data-book="reload">刷新</button><button data-book="lock">锁定</button>')+'</div>'
       pick('.book-bottom span').textContent=demo?'离线示例 · 虚构内容 · UTC+8':'本机只读 · UTC+8 · 90 秒后锁定'
     }
-    paint()
-    if (first) pick('[data-tab=diary]').focus()
+    if (!first && !selected && tab==='search') searchResults()
+    else paint()
+    if (first) pick(tab==='search'?'.book-search':'[data-tab][aria-pressed=true]').focus()
   }
   function interrupt() {
     clearTimeout(poll)
@@ -285,8 +374,9 @@ export function createNotebook(root,api,demo,css) {
       if (current()) lock(reason)
     } finally { if (pending===req) pending=null }
   }
-  function open(rev,enabled=false) {
+  function open(rev,enabled=false,start='diary') {
     if (panel.open || document.hidden) return
+    tab=tabs.includes(start)?start:'diary'
     revision=rev
     schema=enabled?2:1
     panel.showModal()
@@ -301,6 +391,22 @@ export function createNotebook(root,api,demo,css) {
     if (!data) return
     if (a==='lock') return lock()
     if (a==='reload') return void read()
+    if (a==='clear-search') {
+      const input=pick('.book-search')
+      input.value=query=''
+      limit=batch
+      searchResults()
+      input.focus()
+      return
+    }
+    if (a==='more-search') {
+      const next=limit
+      limit+=batch
+      searchResults()
+      const hit=panel.querySelectorAll('.book-hit')[next]
+      if (hit) {hit.tabIndex=-1; hit.focus({preventScroll:true})}
+      return
+    }
     if (targets.has(el)) return inspect(targets.get(el))
     if (el.dataset.mode && impact) {
       mode=el.dataset.mode
@@ -322,13 +428,19 @@ export function createNotebook(root,api,demo,css) {
       return
     }
     if (a==='profile') tab='people'
-    else if (el.dataset.tab) tab=el.dataset.tab
+    else if (tabs.includes(el.dataset.tab)) tab=el.dataset.tab
     else if (el.dataset.day) {day=el.dataset.day; tab='diary'}
     else if (a==='today') day=data.today
     else if (el.dataset.step) day=new Date(Date.parse(day)+Number(el.dataset.step)*86400000).toISOString().slice(0,10)
     else return
-    paint()
+    const reading=paint(jumps.get(el))
     pick('.book-paper').scrollTop=0
+    if (tab==='search') pick('.book-search').focus()
+    if (reading) {
+      reading.tabIndex=-1
+      reading.focus({preventScroll:true})
+      reading.scrollIntoView({block:'nearest'})
+    }
     if (previous && !demo) void read()
   }
   panel.oncancel=e=>{e.preventDefault();close()}

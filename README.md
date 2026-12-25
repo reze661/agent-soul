@@ -13,11 +13,13 @@
 
 ### 肥鱼的一天 · 主界面与模块面板
 
-优先查看[项目回顾与六组导航](docs/PROJECT_REVIEW.md)和[完整离线预览](docs/COMPANION_PREVIEW.md)。158.1 沿用 150 的首页和 29 个子页，158 的模块面板位于“系统 → 接入检查”。
+[159 插件主界面与复测](docs/RESUME_159.md)沿用 150 的首页、六组导航和双背景。使用 `node scripts/preview_dsh.mjs <新文件的绝对路径.html> --workspace` 生成与插件主入口对应的单文件离线预览。
+
+查看[项目回顾与六组导航](docs/PROJECT_REVIEW.md)和[离线交互练习](docs/COMPANION_PREVIEW.md)。运行插件中的模块面板位于“系统 → 接入检查”。
 
 [158 纠正与遗忘影响预览](docs/RESUME_158.md) · [日记与人物印象](docs/NOTEBOOK.md) · [157 技术交接](docs/RESUME_157.md) · [156 私聊引用、图片和语音](docs/RESUME_156.md) · [155 深层记忆与旧约定复核](docs/RESUME_155.md) · [154 私聊改口与群聊节奏](docs/RESUME_154.md) · [153 功能移植核对](docs/MIGRATION_138_152.md) · [152 群聊授权与分享](docs/RESUME_152.md) · [151 QQ 接入和重启恢复](docs/RESUME_151.md) · [150 背景选择与离线交互说明](docs/COMPANION_PREVIEW.md) · [31 个旧版子页对照](docs/FEATURE_COVERAGE.md) · [五个平台与公开见闻适配](docs/PLATFORM_ADAPTERS.md)
 
-用 `node scripts/preview_companion.mjs <新文件的绝对路径.html>` 生成单文件演示。日记演示继续使用独立样例。主界面和独立模块面板均内置两张背景。浏览器只保存内置背景编号，预览不会接管真实记忆、账号或投递。
+用 `node scripts/preview_companion.mjs <新文件的绝对路径.html>` 生成可编辑的交互练习。日记练习使用独立样例。主界面和独立模块面板均内置两张背景。浏览器只保存内置背景编号，预览不会接管真实记忆、账号或投递。
 
 ## 架构概览
 

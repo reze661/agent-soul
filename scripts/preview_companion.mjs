@@ -1,6 +1,7 @@
 // Standalone, offline preview. Only the built-in background ID persists. No credentials or network.
 import {readFileSync,writeFileSync,existsSync} from 'node:fs'
 import {buildClient} from './build_client.mjs'
+import {paths,nav} from '../packages/companion-ui/navigation.mjs'
 import {notebookExample} from './notebook_example.mjs'
 import {fileURLToPath} from 'node:url'
 import {resolve,dirname,isAbsolute} from 'node:path'
@@ -15,6 +16,7 @@ const bridge=`let hostPanel
 window.__ModuleLoader__={load(def){hostPanel=def.factory(()=>({}))}}
 ${runtime}
 delete window.__ModuleLoader__
+const {paths,nav}=${JSON.stringify({paths,nav})}
 const sample={family:${JSON.stringify(family)}}
 const initial={version:157,notebook:true,notebookImpact:true,
 transport:{kind:'ws',link:'ready',model:'untried',receipt:'none',journal:'ready'},

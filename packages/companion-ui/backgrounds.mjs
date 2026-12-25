@@ -7,7 +7,7 @@ export function createGallery(images,css) {
   const views=new Set()
   let active='chibi',volatile=false
 
-  return function attach(root,{pick,clear,notify}={}){
+  return function attach(root,{pick,clear,notify,frame}={}){
     if(!views.size){
       try{const stored=window.localStorage.getItem(key);active=allowed(stored)?stored:'chibi';volatile=false}
       catch{active='chibi';volatile=true}
@@ -17,8 +17,8 @@ export function createGallery(images,css) {
     wrap.setAttribute('aria-label','选择背景')
     const style=document.createElement('style')
     // Use normal CSS declarations. An uncompressed illustration can exceed CSS variable limits.
-    const scope=pick?'body.soul-diary':'.as148'
-    const target=pick?':is(.cover,.avatar)':':is(.hero,.logo)'
+    const scope=pick?'body.soul-diary':frame?'.as-workspace':'.as148'
+    const target=pick?':is(.cover,.avatar)':frame?':is(.ws-cover,.ws-avatar,.as148 .hero,.as148 .logo)':':is(.hero,.logo)'
     style.textContent=css+Object.keys(names).map(id=>
       scope+'[data-bg-current="'+id+'"] '+target+',dialog.soul-gallery [data-bg-id="'+id+'"] .sg-art{background-image:url("'+images[id]+'")}').join('')
     root.append(style,wrap)
@@ -32,6 +32,7 @@ export function createGallery(images,css) {
     }
     function paint(){
       root.dataset.bgCurrent=active
+      if(frame)frame.dataset.bgCurrent=active
       if(wrap.open)mark()
     }
     views.add(paint)
@@ -80,6 +81,7 @@ export function createGallery(images,css) {
       views.delete(paint)
       wrap.close();wrap.remove();style.remove()
       delete root.dataset.bgCurrent
+      if(frame)delete frame.dataset.bgCurrent
     }
     return {open,dispose}
   }

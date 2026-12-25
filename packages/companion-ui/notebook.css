@@ -11,12 +11,20 @@
 .as148 .as-book .book-top,.as148 .as-book .book-nav,.as148 .as-book .book-bottom,.as148 .as-book .book-days{display:flex;align-items:center;gap:6px}
 .as148 .as-book .book-top{justify-content:space-between}
 .as148 .book-open .book-top{padding:19px 26px 12px}
-.as148 .as-book .book-nav{padding:0 26px 16px}
+.as148 .as-book .book-nav{padding:0 26px 16px;flex-wrap:wrap}
 .as148 .as-book [role=alert]{color:var(--gold);min-height:24px;font-size:13px}
 .as148 .as-book form input{display:block}
 .as148 .as-book .book-nav button{font-size:14px;color:var(--sub);font-weight:550;padding:8px 16px}
 .as148 .as-book .book-nav [aria-pressed=true]{color:var(--teal);background:var(--mint)}
 .as148 .as-book .book-paper{flex:1;min-height:0;padding:20px 26px 30px;overflow-y:auto;overscroll-behavior:contain;background:var(--bg);border-block:1px solid var(--line)}
+.as148 .as-book .book-search-bar{display:flex;align-items:center;gap:10px}
+.as148 .as-book input.book-search{flex:1;min-width:0;margin:0;padding:10px 13px;background:var(--card);border:1px solid var(--line);border-radius:11px;font-size:15px;line-height:1.5}
+.as148 .as-book .book-search::-webkit-search-cancel-button{display:none}
+.as148 .as-book .book-search-bar button,.as148 .as-book .book-more{background:var(--mint);color:var(--teal);font-size:14px;font-weight:550;padding:9px 14px}
+.as148 .as-book .book-search-bar button:disabled{cursor:default}
+.as148 .as-book .book-more{width:100%}
+.as148 .as-book .book-results .book-hit p{font-family:inherit;font-size:15px;line-height:1.8;letter-spacing:normal}
+.as148 .as-book .book-hit mark{background:var(--mint);color:var(--teal);border-radius:3px}
 .as148 .as-book .book-days{flex-wrap:wrap;gap:5px;margin-bottom:20px}
 .as148 .as-book .book-days button,.as148 .as-book .book-days select,.as148 .as-book .book-days input{font:inherit;color:var(--ink);font-size:13px;margin:0;min-width:0;width:auto;height:36px;line-height:1;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:6px 10px}
 .as148 .as-book .book-days select{margin-left:auto}
@@ -50,6 +58,13 @@
  .as148 .as-book .book-bottom{padding:10px 12px}
  .as148 .as-book .book-bottom button{padding:5px 8px;flex-shrink:0}
  .as148 button.book-link{padding:13px;gap:8px}
+}
+@media(max-width:390px){
+ .as148 .as-book .book-nav{gap:3px}
+ .as148 .as-book .book-nav button{padding:7px 6px;font-size:13px}
+ .as148 .as-book .book-search-bar{gap:6px}
+ .as148 .as-book input.book-search{font-size:14px;padding:10px}
+ .as148 .as-book .book-search-bar button{padding:9px}
 }
 @media print{.as148 .as-book[open]{display:none!important}}
 

@@ -2,11 +2,13 @@
 import {writeFileSync} from 'node:fs'
 import {buildClient} from './build_client.mjs'
 import {notebookExample} from './notebook_example.mjs'
+const workspace=process.argv[3]==='--workspace'
+if(process.argv[3]&&!workspace)throw Error('unknown preview option')
 const client=buildClient()
 if(!process.argv[2] || /<\/script/i.test(client))throw Error('preview target required')
 const html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
-<title>Agent Soul · 模块管理演示</title><style>body{margin:0;background:#f6f8f6}#preview{min-height:100vh}@media(prefers-color-scheme:dark){body{background:#10201e}}</style></head>
+<title>${workspace?'肥鱼的一天 · 插件界面':'Agent Soul · 模块管理演示'}</title><style>body{margin:0;background:#f6f8f6}#preview{min-height:100vh}${workspace?'#preview{height:100dvh;min-height:0}':''}@media(prefers-color-scheme:dark){body{background:#10201e}}</style></head>
 <body><main id="preview"></main><script>
 let panel
 window.__ModuleLoader__={load(def){panel=def.factory(()=>({}))}}
@@ -18,7 +20,7 @@ inbound:{quotes:true,images:'configured',records:'missing'},
 social:{state:'off',context:false,impression:false,share:false,proactive:false},
 modules:{listener:true,guard:true,ownerMemory:true,reflection:true,persona:true,expression:true,stickers:true,voice:false,initiative:'deliver',group:true}}
 let current=structuredClone(sample)
-panel.mount(document.querySelector('#preview'),{
+${workspace?'panel.mountWorkspace':'panel.mount'}(document.querySelector('#preview'),{
   ...(${notebookExample.toString()})(),
   read(reset){if(reset)current=structuredClone(sample);return structuredClone(current)},
   write({module,paused}){
