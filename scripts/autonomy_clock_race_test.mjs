@@ -34,6 +34,29 @@ function exercise(api, op, generation) {
   if (op === 'observe') return api.observe({ ...frame, ref: 'frame-2', observedAt: next,
     value: ['纸箱','椅背','椅背','窗边'] }, next).status
   if (op === 'wake') return api.wake(next, generation).status
+  const at = next + 2 * intervalMs
+  if (op === 'prepare-inquiry') {
+    api.configure({enabled:true,budget:2},at)
+    api.setInquiry({enabled:true,limit:2},at)
+    api.observe({...common,topic:'open',kind:'present',depth:'read',ref:'new',observedAt:at,
+      value:'叶片背面有一小排水珠，叶面上却没看见。'},at)
+    return api.wake(at,generation).status
+  }
+  if (op === 'propose') {
+    const work = api.takeInquiry(at)
+    if (work.status !== 'issued') return work.status
+    const reply = {decision:'ask',question:'附近的叶片背面也有水珠吗？',citations:[{n:1,quote:'背面有一小排水珠'}]}
+    return api.finishInquiry(work.token,reply,at).status
+  }
+  if (op === 'verify-inquiry') {
+    const view = api.inquiries(at)
+    assert.deepEqual([view.used,view.questions.length],[1,1])
+    assert.equal(api.takeInquiry(at).status,'empty')
+    api.withdraw('new',1,at)
+    assert.deepEqual(api.inquiries(at).questions,[])
+    assert.equal(api.inspect(at).results.length,1)
+    return 'verified'
+  }
   // A full day of missed intervals must have produced just one further review.
   const { checks, reviews, nextAt } = api.clockState()
   assert.deepEqual([checks, reviews, nextAt], [2, 2, next + intervalMs])
@@ -93,6 +116,9 @@ if (process.argv[2] === '--worker' && process.send) {
     await run(directory, generation, 'observe', ['observed'])
     await run(directory, generation, 'wake', ['done', 'early'])
     await run(directory, generation, 'replay', ['verified'])
-    console.log('autonomy clock race OK | missed intervals, concurrent wake, single settlement, restart, quiet check')
+    await run(directory, generation, 'prepare-inquiry', ['inquiry-ready'])
+    await run(directory, generation, 'propose', ['asked', 'empty'])
+    await run(directory, generation, 'verify-inquiry', ['verified'])
+    console.log('autonomy clock race OK | concurrent wake and inquiry, one claim, restart, withdrawal, quiet check')
   } finally { rmSync(root, { recursive: true, force: true, maxRetries: 3 }) }
 }

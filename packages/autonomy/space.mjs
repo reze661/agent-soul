@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { advanceRetention, checkRetention, retentionSchema } from '../core-memoryd/owner-retention.mjs'
+import { inquiryStore } from './inquiry.mjs'
 import { APPLICATION_ID, schema, clockSchema } from './schema.mjs'
 import { compare, fingerprint, observation, preference, reference, repeatedLabel, timestamp } from './choice.mjs'
 
@@ -92,7 +93,7 @@ export function openSpace({ directory, soulId }) {
     db.exec('BEGIN IMMEDIATE')
     try {
       const state = binding()
-      if (now < state.clock && !maintenance) {
+      if (now < state.clock && !(typeof maintenance === 'function' ? maintenance(state) : maintenance)) {
         db.exec('ROLLBACK')
         return status('clock-rollback')
       }
@@ -109,6 +110,7 @@ export function openSpace({ directory, soulId }) {
         remove(row.ref, row.revision)
       }
       run("UPDATE attempts SET state='expired' WHERE state='active' AND until_ms<=?", at)
+      inquiry.expire(at)
       const result = action(state, at)
       // Like owner retention, a torn file/DB update must fail closed on recovery.
       if (count() !== before) advanceRetention(db, file)
@@ -120,6 +122,8 @@ export function openSpace({ directory, soulId }) {
       throw err
     }
   }
+
+  const inquiry = inquiryStore({ db, get, all, run, transaction })
 
   function observations() {
     const rows = all('SELECT * FROM observations ORDER BY observed,ref')
@@ -155,9 +159,15 @@ export function openSpace({ directory, soulId }) {
     return transaction(now, (state, at) => {
       const previous = get('SELECT * FROM sources WHERE ref=?', ref)
       // A newer permission boundary invalidates old evidence even during pause.
-      if (excluded || (previous && revision > previous.revision && timestamp(input.expiresAt) <= at)) {
-        if (previous && revision > previous.revision) remove(ref, revision)
+      const advances = previous ? revision > previous.revision : input.topic === 'open'
+      if (excluded || (advances && timestamp(input.expiresAt) <= at)) {
+        if (advances) remove(ref, revision)
         return status('outside-scope')
+      }
+      if (input.topic === 'open' && (!state.enabled || !inquiry.canObserve())) {
+        // Even while paused, a superseded revision cannot be shown again.
+        if (previous && revision > previous.revision) remove(ref, previous.revision)
+        return status('off')
       }
       if (!state.enabled) return status('off')
       const row = observation(input, at)
@@ -174,7 +184,7 @@ export function openSpace({ directory, soulId }) {
            VALUES(?,?,?,?,?,?,?,?,?,?,?)`, ref, revision, row.topic, row.kind, row.depth, row.scope,
            row.actor, row.observed, row.expires, row.content, row.fingerprint)
       return status('observed')
-    }, excluded)
+    }, state => excluded || (input.topic === 'open' && timestamp(input.expiresAt) <= state.clock))
   }
 
   function withdraw(ref, revision, now) {
@@ -337,12 +347,18 @@ export function openSpace({ directory, soulId }) {
     return transaction(now, state => {
       // Expiry or lease recovery in transaction() may have marked new work.
       const pending = clockRow().pending === 1
-      const decision = pending ? review(state, now) : status('quiet')
+      const offer = pending && inquiry.queue(state, now)
+      // Exhausting the free-form allowance must not strand a label comparison.
+      const hasComparison = offer && Boolean(get('SELECT 1 FROM wake_samples LIMIT 1') ||
+        get("SELECT 1 FROM questions WHERE state='open' LIMIT 1"))
+      const decision = offer && !(offer.status === 'inquiry-budget' && hasComparison)
+        ? offer : (pending ? review(state, now) : status('quiet'))
       const nextAt = timestamp(now + row.interval_ms)
       const missed = Math.floor((now - row.next_at) / row.interval_ms)
       // A burst may include a second sample for this question AND a newer
       // sample for the next one. Keep exactly one review opportunity for it.
-      const more = decision.status === 'done' && Boolean(get(`
+      const more = (decision.status === 'inquiry-ready' && hasComparison) ||
+        decision.status === 'done' && Boolean(get(`
         SELECT 1 FROM results AS r
         JOIN observations AS used ON used.ref=r.second_ref
         JOIN observations AS fresh ON fresh.topic=used.topic
@@ -374,5 +390,7 @@ export function openSpace({ directory, soulId }) {
     })
   }
 
-  return Object.freeze({ configure, observe, withdraw, begin, claim, finish, inspect, schedule, clockState, wake, close: () => db.close() })
+  const { setInquiry, takeInquiry, finishInquiry, inquiries } = inquiry
+  return Object.freeze({ configure, observe, withdraw, begin, claim, finish, inspect, schedule,
+    clockState, wake, setInquiry, takeInquiry, finishInquiry, inquiries, close: () => db.close() })
 }

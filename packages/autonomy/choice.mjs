@@ -24,9 +24,14 @@ export function observation(input, now) {
   const { ref, revision, topic, kind, depth, scope, actor, observedAt, expiresAt, value } = input
   reference(ref, revision)
   if (actor !== 'self' || scope !== 'self') throw Error('invalid scope')
-  if (!['art','cat'].includes(topic) || timestamp(observedAt) > now || timestamp(expiresAt) <= now)
+  if (!['art','cat','open'].includes(topic) || timestamp(observedAt) > now || timestamp(expiresAt) <= now)
     throw Error('invalid observation')
-  if (kind === 'impression' && depth === 'reaction') {
+  if (topic === 'open') {
+    if (!((kind === 'past' && depth === 'note') ||
+          (kind === 'present' && ['read','report','headline'].includes(depth))) ||
+        typeof value !== 'string' || value.length < 4 || value.length > 240 ||
+        value.trim() !== value || /[\p{Cc}\p{Cf}<>]/u.test(value)) throw Error('invalid inquiry source')
+  } else if (kind === 'impression' && depth === 'reaction') {
     if (typeof value !== 'string' || !value.trim() || value.length > 120) throw Error('invalid reaction')
   } else if (kind === 'sample' && depth === 'labels') {
     if (!Array.isArray(value) || value.length < 2 || value.length > 64 ||
