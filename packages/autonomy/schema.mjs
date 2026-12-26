@@ -50,3 +50,41 @@ export const schema = `
     DELETE FROM questions WHERE id IN (SELECT question FROM evidence WHERE ref=OLD.ref);
   END;
 `
+
+// Installed only when an enabled synthetic space explicitly opts in.
+// A single checkpoint coalesces missed dates. Only unconsumed samples may
+// start a question. Referenced samples cannot implicitly become new topics.
+export const clockSchema = `
+  CREATE TABLE wake_clock (
+    slot INTEGER PRIMARY KEY CHECK(slot=1), generation TEXT NOT NULL,
+    interval_ms INTEGER NOT NULL, next_at INTEGER,
+    pending INTEGER NOT NULL DEFAULT 1, checks INTEGER NOT NULL DEFAULT 0,
+    reviews INTEGER NOT NULL DEFAULT 0
+  ) STRICT;
+  INSERT INTO wake_clock(slot,generation,interval_ms) VALUES(1,'',0);
+  CREATE TABLE wake_samples (
+    ref TEXT PRIMARY KEY REFERENCES observations(ref) ON DELETE CASCADE
+  ) STRICT;
+  INSERT INTO wake_samples SELECT ref FROM observations AS o WHERE kind='sample'
+    AND NOT EXISTS (SELECT 1 FROM evidence AS e WHERE e.ref=o.ref);
+  CREATE TRIGGER wake_new AFTER INSERT ON observations BEGIN
+    UPDATE wake_clock SET pending=1;
+    INSERT INTO wake_samples SELECT NEW.ref WHERE NEW.kind='sample';
+  END;
+  CREATE TRIGGER wake_used AFTER INSERT ON evidence BEGIN
+    DELETE FROM wake_samples WHERE ref=NEW.ref;
+  END;
+  CREATE TRIGGER wake_remove AFTER DELETE ON observations BEGIN
+    UPDATE wake_clock SET pending=1;
+  END;
+  CREATE TRIGGER wake_attempt AFTER UPDATE OF state ON attempts BEGIN
+    UPDATE wake_clock SET pending=1;
+  END;
+  CREATE TRIGGER wake_question AFTER INSERT ON questions BEGIN
+    UPDATE wake_clock SET pending=1;
+  END;
+  CREATE TRIGGER wake_policy AFTER UPDATE OF policy ON space BEGIN
+    UPDATE wake_clock SET pending=1,
+      next_at=CASE WHEN NEW.enabled=0 THEN NULL ELSE next_at END;
+  END;
+`

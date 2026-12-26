@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { advanceRetention, checkRetention, retentionSchema } from '../core-memoryd/owner-retention.mjs'
-import { APPLICATION_ID, schema } from './schema.mjs'
+import { APPLICATION_ID, schema, clockSchema } from './schema.mjs'
 import { compare, fingerprint, observation, preference, reference, repeatedLabel, timestamp } from './choice.mjs'
 
 export const LEASE_MS = 30_000
@@ -87,7 +87,7 @@ export function openSpace({ directory, soulId }) {
 
   // A short SQLite write lock serializes every decision. Only revocation and
   // shutdown may proceed on a regressed clock, and neither rewinds the clock.
-  function transaction(now, action, maintenance = false) {
+  function transaction(now, action, maintenance = false, gate) {
     timestamp(now)
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -95,6 +95,11 @@ export function openSpace({ directory, soulId }) {
       if (now < state.clock && !maintenance) {
         db.exec('ROLLBACK')
         return status('clock-rollback')
+      }
+      const skipped = gate?.(state)
+      if (skipped) {
+        db.exec('ROLLBACK')
+        return skipped
       }
       const at = Math.max(now, state.clock)
       const count = () => get('SELECT total_changes() AS n').n
@@ -183,74 +188,172 @@ export function openSpace({ directory, soulId }) {
   }
 
   function begin(now) {
-    return transaction(now, state => {
-      if (!state.enabled) return status('off')
-      const rows = observations()
-      const choice = preference(rows, now)
-      if (!choice) return status('rest')
-      const topic = choice.key
-      const existing = get("SELECT id FROM questions WHERE topic=? AND state='open'", topic)
-      if (existing) return { status: 'existing', id: existing.id }
-      const first = rows.findLast(r => r.kind === 'sample' && r.topic === topic)
-      if (!first || get('SELECT 1 FROM questions WHERE first_ref=?', first.ref)) return status('rest')
-      const focus = repeatedLabel(first)
-      if (!focus) return status('rest')
-      const id = randomUUID()
-      const prompt = '这一组里「' + focus + '」出现得最多。下一组还会重复出现吗？'
-      run("INSERT INTO questions VALUES(?,?,?,?,?,?,'open')", id, topic, first.ref, now, focus, prompt)
-      link(id, [first, ...choice.sources])
-      return { status: 'opened', id, prompt }
-    })
+    return transaction(now, state => openQuestion(state, now))
+  }
+
+  function openQuestion(state, now, provided, selected) {
+    if (!state.enabled) return status('off')
+    const rows = provided ?? observations()
+    const choice = selected ?? preference(rows, now)
+    if (!choice) return status('rest')
+    const topic = choice.key
+    const existing = get("SELECT id FROM questions WHERE topic=? AND state='open'", topic)
+    if (existing) return { status: 'existing', id: existing.id }
+    const first = rows.findLast(r => r.kind === 'sample' && r.topic === topic)
+    if (!first || get('SELECT 1 FROM questions WHERE first_ref=?', first.ref)) return status('rest')
+    const focus = repeatedLabel(first)
+    if (!focus) return status('rest')
+    const id = randomUUID()
+    const prompt = '这一组里「' + focus + '」出现得最多。下一组还会重复出现吗？'
+    run("INSERT INTO questions VALUES(?,?,?,?,?,?,'open')", id, topic, first.ref, now, focus, prompt)
+    link(id, [first, ...choice.sources])
+    return { status: 'opened', id, prompt }
   }
 
   function claim(id, now) {
-    return transaction(now, state => {
-      if (!state.enabled) return status('off')
-      const q = get('SELECT * FROM questions WHERE id=?', id)
-      if (!q) return status('absent')
-      if (q.state === 'done') return status('done')
-      if (get("SELECT 1 FROM attempts WHERE question=? AND state='active'", id)) return status('busy')
-      const reserved = get("SELECT count(*) AS n FROM attempts WHERE state='active'").n
-      if (state.spent + reserved >= state.budget) return status('budget')
-      const rows = observations()
-      const choice = preference(rows, now)
-      if (choice?.key !== q.topic) return status('rest')
-      const second = rows.find(r => r.kind === 'sample' && r.topic === q.topic && r.observed > q.opened)
-      if (!second) return status('waiting')
-      link(q.id, [second, ...choice.sources])
-      const token = randomUUID()
-      run("INSERT INTO attempts VALUES(?,?,?,?,?,?,'active')",
-        token, id, state.policy, second.ref, now, timestamp(now + LEASE_MS))
-      return { status: 'claimed', token }
-    })
+    return transaction(now, state => take(state, now, id))
+  }
+
+  function take(state, now, id, provided, selected) {
+    if (!state.enabled) return status('off')
+    const q = get('SELECT * FROM questions WHERE id=?', id)
+    if (!q) return status('absent')
+    if (q.state === 'done') return status('done')
+    if (get("SELECT 1 FROM attempts WHERE question=? AND state='active'", id)) return status('busy')
+    const reserved = get("SELECT count(*) AS n FROM attempts WHERE state='active'").n
+    if (state.spent + reserved >= state.budget) return status('budget')
+    const rows = provided ?? observations()
+    const choice = selected ?? preference(rows, now)
+    if (choice?.key !== q.topic) return status('rest')
+    const second = rows.find(r => r.kind === 'sample' && r.topic === q.topic && r.observed > q.opened)
+    if (!second) return status('waiting')
+    link(q.id, [second, ...choice.sources])
+    const token = randomUUID()
+    run("INSERT INTO attempts VALUES(?,?,?,?,?,?,'active')",
+      token, id, state.policy, second.ref, now, timestamp(now + LEASE_MS))
+    return { status: 'claimed', token }
   }
 
   function finish(token, now) {
-    return transaction(now, state => {
-      const attempt = get("SELECT * FROM attempts WHERE token=? AND state='active'", token)
-      if (!attempt || !state.enabled || state.policy !== attempt.policy || state.spent >= state.budget)
-        return status('stale')
-      const q = get("SELECT * FROM questions WHERE id=? AND state='open'", attempt.question)
-      const rows = observations()
-      const choice = preference(rows, now)
-      if (!q || choice?.key !== q.topic) {
-        run("UPDATE attempts SET state='cancelled' WHERE token=?", token)
-        return status('rest')
+    return transaction(now, state => settle(state, now, token))
+  }
+
+  function settle(state, now, token, provided, selected) {
+    const attempt = get("SELECT * FROM attempts WHERE token=? AND state='active'", token)
+    if (!attempt || !state.enabled || state.policy !== attempt.policy || state.spent >= state.budget)
+      return status('stale')
+    const q = get("SELECT * FROM questions WHERE id=? AND state='open'", attempt.question)
+    const rows = provided ?? observations()
+    const choice = selected ?? preference(rows, now)
+    if (!q || choice?.key !== q.topic) {
+      run("UPDATE attempts SET state='cancelled' WHERE token=?", token)
+      return status('rest')
+    }
+    // Recompute the bounded local comparison from both pinned sources.
+    // The worker cannot supply its own answer or replace the evidence.
+    const first = rows.find(r => r.ref === q.first_ref)
+    const second = rows.find(r => r.ref === attempt.second_ref)
+    if (!first || !second || ![first,second].every(r => r.topic === q.topic && r.kind === 'sample') ||
+        repeatedLabel(first) !== q.focus || second.observed <= q.opened) throw Error('invalid evidence')
+    link(q.id, choice.sources)
+    const { before, after } = compare(q, first, second)
+    run('INSERT INTO results VALUES(?,?,?,?,?,?)', q.id, token, second.ref, before, after, now)
+    run("UPDATE attempts SET state='done' WHERE token=?", token)
+    run("UPDATE questions SET state='done' WHERE id=?", q.id)
+    run('UPDATE space SET spent=spent+1')
+    return { status: 'done', id: q.id, before, after, repeated: after >= 2 }
+  }
+
+  function clockRow() {
+    if (!get("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='wake_clock'")) return null
+    const row = get('SELECT * FROM wake_clock WHERE slot=1')
+    if (!row) throw Error('missing clock checkpoint')
+    return row
+  }
+
+  function describe(row) {
+    if (!row || row.next_at === null) return status('off')
+    return { status:'scheduled', generation:row.generation, intervalMs:row.interval_ms,
+      nextAt:row.next_at, checks:row.checks, reviews:row.reviews }
+  }
+
+  // Reading the deadline must not advance time or rewrite the retention marker.
+  function clockState() {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const state = binding()
+      const result = state.enabled ? describe(clockRow()) : status('off')
+      db.exec('COMMIT')
+      return result
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+  }
+
+  function schedule({ enabled, intervalMs }, now) {
+    if (typeof enabled !== 'boolean' || (enabled && (!Number.isSafeInteger(intervalMs) ||
+        intervalMs < 100 || intervalMs > 86400000))) throw Error('invalid clock schedule')
+    return transaction(now, (state, at) => {
+      const row = clockRow()
+      if (!enabled || !state.enabled) {
+        if (row && row.next_at !== null) run('UPDATE wake_clock SET next_at=NULL')
+        return status('off')
       }
-      // Recompute the bounded local comparison from both pinned sources.
-      // The worker cannot supply its own answer or replace the evidence.
-      const first = rows.find(r => r.ref === q.first_ref)
-      const second = rows.find(r => r.ref === attempt.second_ref)
-      if (!first || !second || ![first,second].every(r => r.topic === q.topic && r.kind === 'sample') ||
-          repeatedLabel(first) !== q.focus || second.observed <= q.opened) throw Error('invalid evidence')
-      link(q.id, choice.sources)
-      const { before, after } = compare(q, first, second)
-      run('INSERT INTO results VALUES(?,?,?,?,?,?)', q.id, token, second.ref, before, after, now)
-      run("UPDATE attempts SET state='done' WHERE token=?", token)
-      run("UPDATE questions SET state='done' WHERE id=?", q.id)
-      run('UPDATE space SET spent=spent+1')
-      return { status: 'done', id: q.id, before, after, repeated: after >= 2 }
-    })
+      if (row && row.next_at !== null && row.interval_ms === intervalMs) return describe(row)
+      if (!row) db.exec(clockSchema)
+      run('UPDATE wake_clock SET generation=?,interval_ms=?,next_at=?',
+        randomUUID(), intervalMs, timestamp(at + intervalMs))
+      return describe(clockRow())
+    }, !enabled)
+  }
+
+  function review(state, now) {
+    if (state.spent >= state.budget) return status('budget')
+    const rows = observations()
+    const choice = preference(rows, now)
+    if (!choice) return status('rest')
+    const q = get("SELECT id FROM questions WHERE state='open' AND topic=?", choice.key)
+    if (!q) {
+      const first = rows.findLast(r => r.kind === 'sample' && r.topic === choice.key)
+      if (!first || !get('SELECT 1 FROM wake_samples WHERE ref=?', first.ref)) return status('rest')
+      return openQuestion(state, now, rows, choice)
+    }
+    const attempt = take(state, now, q.id, rows, choice)
+    if (attempt.status !== 'claimed') return attempt
+    // Only bounded, deterministic local work belongs inside this transaction.
+    return settle(state, now, attempt.token, rows, choice)
+  }
+
+  function wake(now, generation) {
+    let row
+    const gate = state => {
+      if (!state.enabled) return status('off')
+      row = clockRow()
+      if (!row || row.next_at === null) return status('off')
+      if (typeof generation !== 'string' || generation !== row.generation) return status('stale')
+      if (now < row.next_at) return { status:'early', nextAt:row.next_at }
+    }
+    return transaction(now, state => {
+      // Expiry or lease recovery in transaction() may have marked new work.
+      const pending = clockRow().pending === 1
+      const decision = pending ? review(state, now) : status('quiet')
+      const nextAt = timestamp(now + row.interval_ms)
+      const missed = Math.floor((now - row.next_at) / row.interval_ms)
+      // A burst may include a second sample for this question AND a newer
+      // sample for the next one. Keep exactly one review opportunity for it.
+      const more = decision.status === 'done' && Boolean(get(`
+        SELECT 1 FROM results AS r
+        JOIN observations AS used ON used.ref=r.second_ref
+        JOIN observations AS fresh ON fresh.topic=used.topic
+        JOIN wake_samples AS unused ON fresh.ref=unused.ref
+        WHERE r.question=? AND (fresh.observed,fresh.ref)>(used.observed,used.ref)
+        LIMIT 1`, decision.id))
+      run('UPDATE wake_clock SET next_at=?,checks=checks+1,reviews=reviews+?,pending=?',
+        nextAt, Number(pending), Number(more))
+      // A scheduler sees a coarse outcome, never an observation, prompt or token.
+      return { status:decision.status, nextAt, missed, reviewed:pending }
+    }, false, gate)
   }
 
   function inspect(now) {
@@ -271,5 +374,5 @@ export function openSpace({ directory, soulId }) {
     })
   }
 
-  return Object.freeze({ configure, observe, withdraw, begin, claim, finish, inspect, close: () => db.close() })
+  return Object.freeze({ configure, observe, withdraw, begin, claim, finish, inspect, schedule, clockState, wake, close: () => db.close() })
 }

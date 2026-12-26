@@ -66,4 +66,4 @@ node --no-warnings scripts/autonomy_demo_test.mjs
 
 复查了 169 取样的 Nous Research [Hermes Agent 认领逻辑](https://github.com/NousResearch/hermes-agent/blob/e366b0188e89e0282de9c31873a6ec794eeb6c0d/cron/jobs.py#L2760-L2811)、[旧令牌测试](https://github.com/NousResearch/hermes-agent/blob/e366b0188e89e0282de9c31873a6ec794eeb6c0d/tests/cron/test_claim_job_for_fire.py#L124-L166) 和[中断后的未知结果](https://github.com/NousResearch/hermes-agent/blob/e366b0188e89e0282de9c31873a6ec794eeb6c0d/cron/executions.py#L503-L565)。只借鉴运行机制，未复制外部代码或新增依赖，见[上游许可](https://github.com/NousResearch/hermes-agent/blob/e366b0188e89e0282de9c31873a6ec794eeb6c0d/LICENSE)。本地实现使用 [Node 内置 SQLite](https://nodejs.org/download/release/v22.13.0/docs/api/sqlite.html)、[SQLite 写事务](https://sqlite.org/lang_transaction.html)、[部分唯一索引](https://sqlite.org/partialindex.html)与[外键联动](https://www.sqlite.org/foreignkeys.html)。竞争时设置有限等待，超出等待会报错，调用方不得把失败显示为完成。
 
-下一步按[成长路线](AUTONOMY_ROADMAP.md)验证独立唤醒、休眠恢复和无事可做时的静默。原有日常移植、真实资料迁移与收发切换仍需独立验收。
+后续的 [171 独立时钟](RESUME_171.md) 已用合成材料验证唤醒、模拟休眠恢复和无新材料时的静默。原有日常移植、真实资料迁移与收发切换仍需独立验收。
