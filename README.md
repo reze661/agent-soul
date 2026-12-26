@@ -41,7 +41,7 @@ node scripts/preview_dsh.mjs agent-soul.html --workspace
 | 在浏览器管理本地记忆、人格和语料 | 独立控制台与 CLI · `1.1.0` | [本地运行](#本地运行) |
 | 为已有的智能体提供记忆工具 | MCP · 标准输入输出 | [宿主配置与工具清单](docs/QUICKSTART.md) |
 | 在 DSH 设置里使用已启动的独立服务 | 通用适配器 · `packages/adapter-dsh` | [通用适配器](docs/QUICKSTART.md) |
-| 在 DSH 侧栏使用上图的首页，管理 QQ、记忆与主动联系 | 运行插件 · `dsh-agent-soul@1.2.0-dev.166` | [构建、预览与交接](docs/DSH_RUNTIME.md) |
+| 在 DSH 侧栏使用上图的首页，管理 QQ、记忆与主动联系 | 运行插件 · `dsh-agent-soul@1.2.0-dev.167` | [构建、预览与交接](docs/DSH_RUNTIME.md) |
 
 **运行插件目前是开发版。** 主界面和模块管理已经过隔离宿主验证。实际 QQ 消息桥、模型服务、语音与视觉服务需要在目标环境单独核对。请用完整构建包加载插件，单独复制 `packages/dsh-plugin` 会缺少共享模块。
 
@@ -73,7 +73,7 @@ npm run status
 
 - 先用隔离目录和虚构账号验证。切换已运行的账号前，按[迁移与回退指南](docs/OWNER_MIGRATION.md)核对备份、回执和唯一写入方，避免两个进程同时收发消息。
 - 私有配置、凭据、聊天记录、审核清单及本地数据库请留在仓库外或受保护的忽略目录中。运行插件默认关闭私人查看，解锁后有 90 秒查看期限。
-- 运行 `npm run check` 执行隐私检查和隔离测试，构建及验包需要系统 `tar`。另用 `node --no-warnings scripts/onebot_ws_test.mjs` 检查 WebSocket。浏览器与宿主复测需要额外测试环境，见 [166 验收步骤](docs/RESUME_166.md)。
+- 运行 `npm run check` 执行隐私检查和隔离测试，构建及验包需要系统 `tar`。另用 `node --no-warnings scripts/onebot_ws_test.mjs` 检查 WebSocket。浏览器与宿主复测需要额外测试环境，见 [167 技术交接](docs/RESUME_167.md) 和 [166 验收步骤](docs/RESUME_166.md)。
 
 [架构与协议](docs/ARCHITECTURE.md) · [维护手册](docs/HANDOFF.md) · [可选外部桥接](docs/FISH_SOUL_BRIDGE.md) · [第三方许可与致谢](THIRD_PARTY_NOTICES.md)
 

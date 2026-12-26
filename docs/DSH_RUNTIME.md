@@ -8,7 +8,7 @@
 
 ```sh
 npm run build:dsh -- <新目录>
-node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.166.tgz
+node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.167.tgz
 ```
 
 构建器按文件清单导出 `package/` 和压缩包，在旁边生成 `SHA256SUMS` 与逐文件摘要 `contents.json`。宿主应加载完整的构建包。源码里的 `packages/dsh-plugin` 依赖同级模块，单独复制会缺文件。测试会解压本地构建包，使用模拟宿主、本机回环服务、虚构账号和临时 SQLite 库，不需要真实 QQ 或模型凭证。只把可信的本地构建产物传给测试脚本。

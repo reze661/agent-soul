@@ -143,7 +143,10 @@ export function openWriter(cfg, now=Date.now) {
       }
       if(kind==='plan') db.prepare('DELETE FROM owner_plan_reviews WHERE plan_id=?').run(item)
       if(kind==='plan') db.prepare("UPDATE open_loops SET title='',quote=NULL,detail=NULL,close_note=NULL,tags=NULL,dedupe_key=NULL,status='closed',close_reason='dropped',closed_at=?,updated_at=? WHERE id=?").run(t,t,item)
-      if(kind==='expression') db.prepare('DELETE FROM expressions WHERE id=?').run(item)
+      if(kind==='expression') {
+        db.prepare('DELETE FROM expression_reviews WHERE expression_id=?').run(item)
+        db.prepare('DELETE FROM expressions WHERE id=?').run(item)
+      }
       if(kind==='mind') db.prepare('DELETE FROM working_mind WHERE id=?').run(item)
       if(kind==='quote') db.prepare('DELETE FROM raw_messages WHERE id=?').run(item)
     }

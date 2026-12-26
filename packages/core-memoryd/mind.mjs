@@ -24,6 +24,7 @@ export const OPEN_LOOP_STATUSES = ['open', 'closed']
 export const OPEN_LOOP_CLOSE_REASONS = ['done', 'cancelled', 'expired', 'superseded', 'dropped', 'manual']
 export const EXPRESSION_KINDS = ['style', 'jargon']
 export const EXPRESSION_STATUSES = ['active', 'candidate', 'retired', 'rejected']
+export const EXPRESSION_REVIEW_ACTIONS = ['approve', 'reject', 'retire']
 export const WORKING_MIND_CHAR_LIMIT = 600
 
 const TITLE_MIN = 2
@@ -104,6 +105,21 @@ export function ensureMindSchema(db) {
 		CREATE INDEX IF NOT EXISTS idx_expressions_status ON expressions(status, weight);
 		CREATE INDEX IF NOT EXISTS idx_expressions_kind ON expressions(kind);
 		CREATE UNIQUE INDEX IF NOT EXISTS ux_expressions_dedupe ON expressions(dedupe_key);
+
+		CREATE TABLE IF NOT EXISTS expression_reviews (
+			id                INTEGER PRIMARY KEY AUTOINCREMENT,
+			expression_id     TEXT NOT NULL,
+			action            TEXT NOT NULL,
+			from_status       TEXT NOT NULL,
+			to_status         TEXT NOT NULL,
+			reviewer          TEXT NOT NULL,
+			note              TEXT,
+			source_message_id INTEGER,
+			source_channel_id TEXT,
+			source_text       TEXT,
+			at                INTEGER NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_expression_reviews_expression ON expression_reviews(expression_id, id);
 	`)
 }
 
@@ -435,15 +451,70 @@ export function upsertExpression(db, body = {}, now = Date.now()) {
 }
 
 export function useExpression(db, id, now = Date.now()) {
-	const r = db.prepare('UPDATE expressions SET hits = hits + 1, last_used_at = ?, updated_at = ? WHERE id = ?').run(now, now, String(id))
+	const row = db.prepare('SELECT status FROM expressions WHERE id = ?').get(String(id))
+	if (!row) return { ok: false, error: 'not_found' }
+	if (row.status !== 'active') return { ok: false, error: 'not_active', status: row.status }
+	const r = db.prepare("UPDATE expressions SET hits = hits + 1, last_used_at = ?, updated_at = ? WHERE id = ? AND status = 'active'").run(now, now, String(id))
 	if (r.changes === 0) return { ok: false, error: 'not_found' }
 	return { ok: true, expression: getExpression(db, id) }
 }
 
 export function retireExpression(db, id, now = Date.now()) {
-	const r = db.prepare("UPDATE expressions SET status = 'retired', updated_at = ? WHERE id = ?").run(now, String(id))
-	if (r.changes === 0) return { ok: false, error: 'not_found' }
-	return { ok: true, expression: getExpression(db, id) }
+	return reviewExpression(db, id, { action: 'retire', reviewer: 'core-api' }, now)
+}
+
+function expressionSource(db, row) {
+	if (!row || row.source_message_id === null || row.source_message_id === undefined ||
+		!String(row.source_channel_id ?? '').trim() || !String(row.source_text ?? '').trim()) return null
+	const source = db.prepare(`SELECT id, channel, channel_id, who, is_self, content
+		FROM raw_messages WHERE id = ?`).get(Number(row.source_message_id))
+	if (!source || source.channel !== 'onebot' || String(source.channel_id) !== String(row.source_channel_id) ||
+		source.who !== 'owner' || Number(source.is_self) !== 0 ||
+		!String(source.content).includes(String(row.source_text))) return null
+	return source
+}
+
+/** Move an expression through the manual review state machine. */
+export function reviewExpression(db, id, { action = '', reviewer = 'local-panel', note = '' } = {}, now = Date.now()) {
+	const row = db.prepare('SELECT * FROM expressions WHERE id = ?').get(String(id))
+	if (!row) return { ok: false, error: 'not_found' }
+	const requested = String(action)
+	if (!EXPRESSION_REVIEW_ACTIONS.includes(requested)) return { ok: false, error: 'bad_action' }
+	const who = String(reviewer ?? '').trim()
+	if (who.length < 2 || who.length > 80 || /[\p{Cc}\p{Cf}]/u.test(who)) return { ok: false, error: 'bad_reviewer' }
+	const memo = String(note ?? '').trim()
+	if (memo.length > 300 || /[\p{Cc}\p{Cf}]/u.test(memo)) return { ok: false, error: 'bad_note' }
+
+	const target = requested === 'approve' ? 'active' : requested === 'reject' ? 'rejected' : 'retired'
+	const allowed = requested === 'approve' ? row.status === 'candidate' :
+		requested === 'reject' ? row.status === 'candidate' : row.status === 'active'
+	if (!allowed) {
+		if ((requested === 'reject' && row.status === 'rejected') || (requested === 'retire' && row.status === 'retired')) {
+			return { ok: true, already: true, expression: expressionRow(row) }
+		}
+		return { ok: false, error: 'invalid_transition', status: row.status }
+	}
+	const source = expressionSource(db, row)
+	if (requested === 'approve' && !source) return { ok: false, error: 'source_unverified' }
+
+	const changed = db.prepare('UPDATE expressions SET status = ?, updated_at = ? WHERE id = ? AND status = ?')
+		.run(target, now, row.id, row.status)
+	if (changed.changes !== 1) return { ok: false, error: 'concurrent_change' }
+	db.prepare(`INSERT INTO expression_reviews
+		(expression_id, action, from_status, to_status, reviewer, note,
+		 source_message_id, source_channel_id, source_text, at)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
+		row.id, requested, row.status, target, who, memo || null,
+		row.source_message_id ?? null, row.source_channel_id ?? null, row.source_text ?? null, now)
+	return { ok: true, action: requested, expression: getExpression(db, row.id) }
+}
+
+export function listExpressionReviews(db, id, limit = 20) {
+	return db.prepare(`SELECT id, expression_id AS expressionId, action, from_status AS fromStatus,
+		to_status AS toStatus, reviewer, note, source_message_id AS sourceMessageId,
+		source_channel_id AS sourceChannelId, source_text AS sourceText, at
+		FROM expression_reviews WHERE expression_id = ? ORDER BY id DESC LIMIT ?`)
+		.all(String(id), Math.min(50, Math.max(1, Number(limit) || 20)))
 }
 
 /**

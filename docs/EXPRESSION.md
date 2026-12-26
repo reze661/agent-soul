@@ -38,3 +38,13 @@ reviewSticker 在受信任的离线维护调用中接收图片字节和显式授
 - 标签修改可跨会话保留，静音、近期图片和冷却记录仅存在当前进程的当前会话。表情文字、语音转写结果和图片字节不会作为成长指令。
 
 运行 node --no-warnings scripts/expression_test.mjs 或 npm run check。测试使用临时文件、内存模拟的外发服务和本机回环 HTTP，不调用模型、语音接口或真实 QQ。
+
+## 学到的说法审核
+
+自动反思只会把主人已经确认的连续原话写成 `candidate`。候选包含原话片段、适用场景、来源消息和来源会话。它不会进入回复提示，也不能通过 `/expressions/:id/use` 被使用。
+
+本地维护端可以对候选调用 `POST /expressions/:id/review`，请求体使用 `{"action":"approve","reviewer":"owner"}`、`reject` 或 `retire`。采纳前会再次检查原话来源仍在同一条主人私聊消息中。采纳、拒绝和撤销都会留下状态变化、审核者、备注以及来源快照到 `expression_reviews`。已采纳的表达只表示通过审核，当前版本仍不会自动改写回复口吻，后续接入会继续经过场景和私聊边界检查。
+
+状态只能沿着候选到采纳、候选到拒绝、采纳到撤销移动。重复拒绝或撤销是幂等的，拒绝的候选不能再次采纳。来源随主人消息撤回或整条来源遗忘时会一起清除，审核记录也不会脱离原话单独留下。
+
+这一版的状态机参考了 [MaiBot expression learner](https://github.com/Mai-with-u/MaiBot/blob/main/src/learners/expression_learner.py) 对来源、作者过滤和审核状态的处理，也参考了 [dsh-fish-soul](https://github.com/Britneycode/dsh-fish-soul) 对候选、证据和冲突的分层。两者分别为 GPL-3.0 和 MIT，本项目只采用公开设计契约，没有复制代码，也没有增加运行依赖。

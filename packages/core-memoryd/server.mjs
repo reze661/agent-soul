@@ -18,6 +18,7 @@ import {
   touchOpenLoop, closeOpenLoop, reopenOpenLoop,
   latestWorkingMind, workingMindHistory, insertWorkingMind, workingMindMaterials,
   listExpressions, getExpression, upsertExpression, useExpression, retireExpression,
+  reviewExpression, listExpressionReviews,
   buildMindHint,
 } from './mind.mjs'
 import { buildP2Hint } from './p2_style.mjs'
@@ -378,7 +379,20 @@ export function createMemorydServer(cfg = null) {
       if (url.pathname.startsWith('/expressions/')) {
         const [id, action] = url.pathname.slice('/expressions/'.length).split('/').filter(Boolean)
         if (req.method === 'POST' && action === 'use') return sendJson(res, 200, useExpression(db, id))
-        if (req.method === 'POST' && action === 'retire') return sendJson(res, 200, retireExpression(db, id))
+        if (req.method === 'POST' && action === 'review') {
+          const body = await readBody(req)
+          const out = reviewExpression(db, id, { action: body.action, reviewer: body.reviewer, note: body.note })
+          const code = out.ok ? 200 : (['invalid_transition', 'source_unverified', 'concurrent_change'].includes(out.error) ? 409 : 400)
+          return sendJson(res, code, out)
+        }
+        if (req.method === 'GET' && action === 'reviews') {
+          const ex = getExpression(db, id)
+          return sendJson(res, ex ? 200 : 404, ex ? { ok: true, items: listExpressionReviews(db, id) } : { ok: false, error: 'not_found' })
+        }
+        if (req.method === 'POST' && action === 'retire') {
+          const out = retireExpression(db, id)
+          return sendJson(res, out.ok ? 200 : (['invalid_transition', 'concurrent_change'].includes(out.error) ? 409 : 400), out)
+        }
         const ex = getExpression(db, id)
         return sendJson(res, ex ? 200 : 404, ex ? { ok: true, expression: ex } : { ok: false, error: 'not_found' })
       }
