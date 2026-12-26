@@ -23,6 +23,14 @@ modules:{listener:true,guard:true,ownerMemory:true,reflection:true,persona:true,
 let current=structuredClone(sample)
 ${workspace?'panel.mountWorkspace':'panel.mount'}(document.querySelector('#preview'),{
   ...(${notebookExample.toString()})(${workspace}),
+  expressions:{schema:1,items:[
+    ['candidate','嘿，冒出个小脑袋啦','看到薄荷刚长出新芽时'],
+    ['active','慢悠悠地来就好','和朋友一起学新东西时'],
+    ['retired','这事儿包在我身上','曾用来表示愿意帮忙']
+  ].map(([status,content,situation],i)=>{
+    const at=Date.UTC(2026,11,25-i,9,12+i)
+    return {ref:String(i+1).repeat(64),kind:'style',status,content,situation,meaning:null,example:null,sourceAt:at,createdAt:at,updatedAt:at}
+  })},
   ${workspace?'share:('+shareExample.toString()+')(),':''}
   read(reset){if(reset)current=structuredClone(sample);return structuredClone(current)},
   write({module,paused}){

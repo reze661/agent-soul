@@ -8,7 +8,8 @@ import { backlogSchema, openBacklog } from './owner-backlog.mjs'
 import { retentionSchema, checkRetention, advanceRetention } from './owner-retention.mjs'
 import { ensureMemorydSchema } from './schema.mjs'
 import { tokenizeForBm25 } from './segment.js'
-import { createOpenLoop, closeOpenLoop, insertWorkingMind, upsertExpression, expressionDedupeKey } from './mind.mjs'
+import { createOpenLoop, closeOpenLoop, insertWorkingMind, upsertExpression, expressionDedupeKey,
+  ensureMindSchema, expressionRow, EXPRESSION_STATUSES, reviewExpression } from './mind.mjs'
 import { openOwnerStore } from './owner-store.mjs'
 import { correctionTarget, decisionTarget } from './owner-notebook.mjs'
 import { checkCorrectionSnapshot, validCorrectionContent } from './owner-correction.mjs'
@@ -111,7 +112,11 @@ export function openWriter(cfg, now=Date.now) {
       }
       // Upgrade an existing dedicated store only after handoff, binding and
       // lease checks have passed. DDL stays inside the owner transaction.
-      if(tables.length) db.exec(schema)
+      if(tables.length) {
+        db.exec(schema)
+        // Pre-review dedicated stores lack the audit table, including on recall.
+        ensureMindSchema(db)
+      }
       db.prepare('UPDATE owner_writer SET token=?,until_ms=? WHERE slot=1').run(token,now()+leaseMs)
     })
     reader=openOwnerStore({...ident,path,format:'native',handoff:{binding,id:handoffId??''}})
@@ -217,6 +222,61 @@ export function openWriter(cfg, now=Date.now) {
     return db.prepare("SELECT id,title AS text FROM open_loops WHERE status='open' AND source_channel_id=? ORDER BY updated_at DESC,id LIMIT 20")
       .all(channel).map(eligible).filter(r=>r && rows.some(row=>row.text.includes(r.text)))
   }
+  function expressionAccess() {
+    const c=cfg.channels.onebot
+    return !!handoffId && c.readOwnerStore===true && c.notebook?.enabled===true &&
+      c.notebook.readOwnerStore===true && c.notebook.allowExpressionReview===true &&
+      c.allowedPrivateUsers?.length===1 && c.allowedPrivateUsers[0]===ident.ownerId && reader.authorized()
+  }
+  // The owner writer stores one exact quote per expression. Check both links
+  // and the confirmed pair before exposing a row or counting it toward the cap.
+  function scopedExpressions(status,id=null) {
+    if (!expressionAccess() || (status!=='all' && !EXPRESSION_STATUSES.includes(status)))
+      throw Error('expression review unavailable')
+    const query=db.prepare(`SELECT e.*,r.at AS spoken,a.batch,p.input,p.output,p.session
+      FROM expressions e JOIN owner_artifact a ON a.kind='expression' AND a.item=e.id
+      JOIN owner_processed p ON p.batch=a.batch AND p.input=a.source
+      JOIN raw_messages r ON r.id=e.source_message_id
+      JOIN owner_artifact q ON q.kind='quote' AND q.item=CAST(r.id AS TEXT) AND q.batch=a.batch AND q.source=a.source
+      WHERE e.kind='style' AND e.source='reflect' AND e.source_channel_id=$channel
+        AND ($status='all' OR e.status=$status) AND ($id IS NULL OR e.id=$id)
+        AND r.channel='onebot' AND r.channel_id=e.source_channel_id AND r.who='owner' AND r.is_self=0
+        AND r.source='owner-span' AND r.content=e.source_text AND e.source_text=e.content
+        AND p.session<>'migration' AND p.input<>p.output AND p.at=e.created_at
+        AND r.at BETWEEN 1 AND p.at AND e.updated_at BETWEEN e.created_at AND $now
+        AND (SELECT count(*) FROM owner_artifact WHERE kind='expression' AND item=e.id)=1
+        AND (SELECT count(*) FROM owner_artifact WHERE kind='quote' AND item=CAST(r.id AS TEXT))=1
+        AND NOT EXISTS (SELECT 1 FROM owner_revoked v WHERE v.key IN (p.input,p.output))
+        AND NOT EXISTS (SELECT 1 FROM owner_processed x WHERE x.input=p.output OR x.output=p.input)
+      ORDER BY e.updated_at DESC,e.id`)
+    const rows=[]
+    for (const row of query.iterate({channel,status,id,now:now()})) {
+      if (!EXPRESSION_STATUSES.includes(row.status) || !clean(row.content) ||
+          ![row.spoken,row.created_at,row.updated_at].every(Number.isSafeInteger) ||
+          ![row.situation,row.meaning,row.example].every((s,i)=>s===null || clean(s,1,i===0?200:240))) continue
+      const basis=digest(JSON.stringify([binding,handoffId,row.batch,row.input,row.output,row.session,row.source_message_id]))
+      rows.push({...expressionRow(row),sourceAt:row.spoken,basis})
+      if (rows.length===200) break
+    }
+    return rows
+  }
+  function expressions(status='all') {
+    check()
+    const rows=scopedExpressions(status)
+    check()
+    return rows
+  }
+  function reviewExpressionInScope(id,action,reviewer='owner-panel',note='',valid) {
+    return transaction(()=>{
+      if (typeof id!=='string' || !id || valid?.()!==true) throw Error('expression review expired')
+      const [row]=scopedExpressions('all',id)
+      if (!row || valid(row)!==true) throw Error('expression source unavailable')
+      const result=reviewExpression(db,id,{action,reviewer,note},now())
+      if (!result.ok || result.already || valid()!==true || !expressionAccess()) throw Error('expression review rejected')
+      advanceRetention(db,path)
+      return {...result.expression,sourceAt:row.sourceAt,basis:row.basis}
+    })
+  }
   function save(rows,session,proposals,valid) {
     if(!rows.length || rows.length>4 || !valid()) throw Error('expired input')
     return transaction(()=>{
@@ -304,7 +364,8 @@ export function openWriter(cfg, now=Date.now) {
       check()
       return matchingPlans(rows,now()).map(r=>r.text)
     },
-    pending, save, correct, decide, timing:()=>{check();const s=state();return {last:s.last_run,retry:s.retry_at}},
+    pending, save, correct, decide, expressions, reviewExpression:reviewExpressionInScope,
+    timing:()=>{check();const s=state();return {last:s.last_run,retry:s.retry_at}},
     cooldown:()=>transaction(()=>db.prepare('UPDATE owner_writer SET retry_at=? WHERE slot=1').run(now()+300000)),
     revokeMessage(k) {
       if(!inScope(k))return false

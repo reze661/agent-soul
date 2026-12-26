@@ -157,6 +157,16 @@ export function startReflection(app,{now=Date.now,generate=guardedReflection,aut
       context.reset()
       return receipt
     },
+    expressions(status='all') {
+      if (!enabled()) throw Error('writer unavailable')
+      return writer.expressions(status)
+    },
+    reviewExpression(id,action,reviewer,note,valid) {
+      const current=binding(cfg)
+      const ready=row=>enabled() && !busy && binding(cfg)===current && valid?.(row)===true
+      // A review changes no recalled facts or plans. Keep unrelated owner turns.
+      return writer.reviewExpression(id,action,reviewer,note,ready)
+    },
     forget(id){
       if(!enabled())return false
       const changed=writer.forget(id)

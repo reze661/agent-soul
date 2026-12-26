@@ -8,7 +8,7 @@
 
 ```sh
 npm run build:dsh -- <新目录>
-node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.167.tgz
+node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.168.tgz
 ```
 
 构建器按文件清单导出 `package/` 和压缩包，在旁边生成 `SHA256SUMS` 与逐文件摘要 `contents.json`。宿主应加载完整的构建包。源码里的 `packages/dsh-plugin` 依赖同级模块，单独复制会缺文件。测试会解压本地构建包，使用模拟宿主、本机回环服务、虚构账号和临时 SQLite 库，不需要真实 QQ 或模型凭证。只把可信的本地构建产物传给测试脚本。
@@ -55,6 +55,12 @@ node --no-warnings scripts/plugin_test.mjs <新目录>/dsh-agent-soul-1.2.0-dev.
 ### 日记与人物印象
 
 [只读接入和逐条审核](NOTEBOOK.md)说明了独立密钥、交接状态、旧资料核对、撤回边界和 90 秒查看期限。这项功能默认关闭。进入首页或各个栏目只核对状态，不会自动请求正文。[164 手账](NOTEBOOK.md)允许从首页或“日常 → 最近动态”显式解锁本次可见的日记、原话、印象和另行获准的日程。它们不产生新的聊天、模型请求或长期存储。只有通过授权并解锁后，才能在搜索页本地查找可见内容。158 通过可选的 `notebookImpact` 标志开放只读影响预览。解锁后可从日记或记忆来源查看同源记忆、摘录、约定、表达和心境的影响范围。旧日记与人物印象单列为人工核对项。160 增加本机纠正草稿和关联来源复核。162 在 161 协议与安全写入内核基础上将单条纠正确认接入主界面：默认仍关闭写入、离线演示始终只读；仅当宿主显式开放 `notebookApply` 与 `notebookConfirm` 时，手动复核仅发送草稿 SHA-256 摘要并签发 120 秒单次票据，再用独立纠正密钥最终确认提交。每条原话仅可提交一次人工纠正，原话保留且覆盖层标记为待核实。从 [163](RESUME_163.md) 起，同源约定暂停跟进。日程查看、逐条复核和整条来源遗忘各自使用单独开关。它们沿用 161 状态协议，分别检查 `notebookPlans`、`notebookReview` 和 `notebookForget`，缺少标志时不开放对应操作。
+
+### 学到的说法
+
+在已经完成专库交接、启用自动反思并取得唯一写入权的环境中，可单独启用 `channels.onebot.notebook.allowExpressionReview`。还需启用同一节的 `enabled` 和 `readOwnerStore`，设置相互独立的 `AGENT_SOUL_NOTEBOOK_KEY` 和 `AGENT_SOUL_CORRECTION_KEY`。沿用本机密钥格式和隔离要求。请勿仅为查看演示而开启真实投递。
+
+旧配置默认关闭，开启纠正不会一并开启表达审核。状态协议仍为 161，只有宿主返回 `expressionReview: true` 且本机满足查看和反思条件时，完整首页才显示“日常 → 学到的说法 → 候选与审核”。具体操作和撤回范围见[表达说明](EXPRESSION.md#学到的说法审核)。
 
 ## 151 接入检查
 

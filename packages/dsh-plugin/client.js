@@ -37,6 +37,7 @@ window.__ModuleLoader__.load({
     const mountWorkspace=/* EMBED_WORKSPACE */ null
     const mountNotebook=/* EMBED_NOTEBOOK */ null
     const mountShare=/* EMBED_SHARE */ null
+    const mountExpression=/* EMBED_EXPRESSION */ null
     const backgrounds=/* EMBED_GALLERY */ null
     const css=`
     .as148{--ink:#203832;--sub:#63746f;--muted:#73857f;--line:#e1e8e4;--teal:#146d62;--mint:#e4f3ed;--card:#fff;--bg:#f6f8f6;--wash:#edf2ef;--gold:#925a20;--sand:#fff0dd;container:agent / inline-size;display:block;color:var(--ink);background:var(--bg);font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;letter-spacing:0;text-align:left;color-scheme:light;min-height:100%;isolation:isolate}
@@ -163,14 +164,17 @@ window.__ModuleLoader__.load({
       }
       const logo='<span class="logo" aria-hidden="true"></span>'
       root.classList.add('as148')
-      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v167</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
+      root.innerHTML='<style>'+css+'</style><div class="wrap"><header class="bar"><div class="brand">'+logo+'Agent Soul <small>v168</small></div><div class="actions">'+(demo?'<span class="demo">离线演示</span>':'')+'<button class="refresh" data-act="refresh" aria-label="刷新状态">'+icon('refresh',16)+'<span>刷新</span></button></div></header><div class="body" aria-busy="true"><p style="margin:28px 0">正在读取模块状态…</p></div></div><dialog aria-labelledby="as148-confirm"></dialog>'
       const body=root.querySelector('.body'), dialog=root.querySelector('dialog')
       const gallery=demo?.embedded?null:backgrounds?.(root,{frame:workspace?.frame})
       const picker=gallery?'<button type="button" class="as-art-open" data-bg-open aria-haspopup="dialog"><svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 6-5 3 2 4-5 4 5"/></svg>换背景</button>':''
       const notebook=mountNotebook?.(root,api,demo,workspace)
       const share=workspace?mountShare?.(root,api,demo):null
+      const expressions=workspace?mountExpression?.(root,api,demo):null
       const shareAllowed=()=>!!(share && data?.version===161 && data.phase==='running' &&
         (demo ? demo.share : local && data.shareReview===true && ['ready','paused'].includes(data.social?.state)))
+      const expressionAllowed=()=>!!(expressions && data?.version===161 && data.phase==='running' &&
+        (demo ? demo.expressions : local && data.expressionReview===true && data.notebook===true && data.modules?.reflection===true))
       // v161 originally exposed only the apply route. Require text-bound confirmation too.
       const writable=()=>!demo && local && data?.version===161 && data.notebookApply===true &&
         data.notebookConfirm===true && data.notebookCorrection===true && data.notebookImpact===true &&
@@ -188,6 +192,8 @@ window.__ModuleLoader__.load({
         workspace.showBook=openNotebook
         workspace.showReview=()=>{if(!disposed && shareAllowed())share.open(data.revision)}
         workspace.hideReview=()=>share?.disposeView()
+        workspace.showExpression=()=>{if(!disposed && expressionAllowed())expressions.open(data.revision)}
+        workspace.hideExpression=()=>expressions?.disposeView()
         workspace.hideJournal=()=>notebook?.hideJournal()
         workspace.showGallery=()=>gallery?.open()
         workspace.showModule=key=>{
@@ -260,7 +266,8 @@ window.__ModuleLoader__.load({
         if(disposed || !data)return
         notebook?.sync(data,writable())
         share?.sync(data,shareAllowed())
-        if(workspace)workspace.sync(data,!!entry(),rows.map(([key,name])=>[key,name,text(key)[0]]),writable(),shareAllowed())
+        expressions?.sync(data,expressionAllowed())
+        if(workspace)workspace.sync(data,!!entry(),rows.map(([key,name])=>[key,name,text(key)[0]]),writable(),shareAllowed(),expressionAllowed())
         const selectedRow=rows.find(r=>r[0]===selected)
         const count=rows.filter(r=>usable(r[0]) && !paused(r[0])).length
         const running=data.phase==='running'
@@ -367,7 +374,7 @@ window.__ModuleLoader__.load({
       root.addEventListener('click',click)
       refresh()
       if(!demo)timer=setInterval(()=>refresh(),10000)
-      return ()=>{disposed=true;notebook?.dispose();share?.dispose();gallery?.dispose();ctrl.abort();clearInterval(timer);root.removeEventListener('click',click);dialog.close();root.replaceChildren();root.classList.remove('as148')}
+      return ()=>{disposed=true;notebook?.dispose();share?.dispose();expressions?.dispose();gallery?.dispose();ctrl.abort();clearInterval(timer);root.removeEventListener('click',click);dialog.close();root.replaceChildren();root.classList.remove('as148')}
     }
     function Panel(){
       const ref=React.useRef(null)

@@ -6,6 +6,7 @@ import {paths,nav} from '../packages/companion-ui/navigation.mjs'
 import {matchesPlanTime} from '../packages/initiative/policy.mjs'
 import {createNotebook} from '../packages/companion-ui/notebook.mjs'
 import {createShareReview} from '../packages/companion-ui/share-review.mjs'
+import {createExpressionReview} from '../packages/companion-ui/expression-review.mjs'
 import {createGallery} from '../packages/companion-ui/backgrounds.mjs'
 function read(name,encoding) {
   const url=new URL('../packages/'+name,import.meta.url)
@@ -26,8 +27,12 @@ export function buildClient(){
   if(src.split(share).length!==2)throw Error('check share insertion point')
   const shareCss=read('companion-ui/share-review.css','utf8')
   const reviewed=src.replace(share,()=>'(root,api,demo)=>('+createShareReview.toString()+')(root,api,demo,'+JSON.stringify(shareCss)+')')
+  const expression='/* EMBED_EXPRESSION */ null'
+  if(reviewed.split(expression).length!==2)throw Error('check expression insertion point')
+  const expressionCss=read('companion-ui/expression-review.css','utf8')
+  const withExpression=reviewed.replace(expression,()=>'(root,api,demo)=>('+createExpressionReview.toString()+')(root,api,demo,'+JSON.stringify(expressionCss)+')')
   const marker='/* EMBED_GALLERY */ null'
-  if(reviewed.split(marker).length!==2)throw Error('check gallery insertion point')
+  if(withExpression.split(marker).length!==2)throw Error('check gallery insertion point')
   const images={}
   for(const id of ['chibi','portrait']){
     const png=read('companion-ui/'+id+'.png')
@@ -35,5 +40,5 @@ export function buildClient(){
     images[id]='data:image/png;base64,'+png.toString('base64')
   }
   const css=read('companion-ui/gallery.css','utf8')
-  return reviewed.replace(marker,()=> '('+createGallery.toString()+')('+JSON.stringify(images)+','+JSON.stringify(css)+')')
+  return withExpression.replace(marker,()=> '('+createGallery.toString()+')('+JSON.stringify(images)+','+JSON.stringify(css)+')')
 }

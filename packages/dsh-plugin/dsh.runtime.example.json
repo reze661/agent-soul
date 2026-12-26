@@ -36,6 +36,7 @@
       "notebook": {
         "enabled": false,
         "allowCorrections": false,
+        "allowExpressionReview": false,
         "readPlans": false,
         "allowPlanReview": false,
         "allowForgetting": false,

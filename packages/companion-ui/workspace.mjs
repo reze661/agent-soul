@@ -15,7 +15,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
       <div class="ws-brand"><span>${icon('star',21)}</span>Agent Soul</div>
       <button type="button" class="ws-profile" data-go="character:1"><i class="ws-avatar"></i><span><b>肥鱼</b><small>查看角色</small></span>${icon('arrow',15)}</button>
       <nav class="ws-nav" aria-label="主要栏目">${keys.map(k=>`<button type="button" data-nav="${k}">${icon(k)}<span>${nav[k][0]}</span></button>`).join('')}</nav>
-      <footer><button type="button" data-go="system:3">${icon('star',16)} Agent Soul · 167</button><small>${demo?'离线示例 · 未连接账号':'本机插件 · 查看需授权'}</small></footer>
+      <footer><button type="button" data-go="system:3">${icon('star',16)} Agent Soul · 168</button><small>${demo?'离线示例 · 未连接账号':'本机插件 · 查看需授权'}</small></footer>
     </aside>
     <button type="button" class="ws-veil" tabindex="-1" data-drawer="close" aria-label="收起菜单"></button>
     <div class="ws-main">
@@ -187,7 +187,10 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
     if(sub===3)return card('主动开口',moduleRow('initiative','查看是否可以自然续聊、回访到期约定或暂停跟进','heart')+item('clock','自然回访与定时提醒','回访会考虑时间、最近对话和意愿。明确的定时提醒尚未开放设置。'),go('daily:4','日程'))
     if(sub===4)return card('日程',item('daily','还惦记着的事',state.plans?'按时间查看有原话依据的约定。纠正后，先核对暂停中的事项。':'本机尚未授权查看约定。')+moduleRow('initiative','查看自然回访状态与暂停设置','clock'),state.plans?book('agenda','查看约定'):go('system:1','接入检查'))+hint('明确的准点提醒尚未接入。保留一条约定不会开启主动联系。')
     if(sub===5)return card('表情包',moduleRow('stickers','查看表情库是否就绪及临时暂停选项','photo')+item('pen','图库审核','未接入私人图库浏览和纠图功能。此处不显示文件或标注。'))
-    return card('学到的说法',moduleRow('expression','核对表达习惯模块','chat')+moduleRow('reflection','核对自动反思状态','leaf'))+hint('这里未开放候选原文浏览与采纳。')
+    return card('学到的说法',
+      (state.expressionReview?item('pen',demo?'查看只读示例':'候选与审核',demo?'看看哪些说法还在等你核对，哪些已经采纳。':'逐条查看私聊原话，可以采纳、拒绝或撤销。','','data-open-expression'):'')+
+      moduleRow('expression','核对表达习惯模块','chat')+moduleRow('reflection','核对自动反思状态','leaf'))+
+      hint(demo?'离线示例只展示虚构的说法，不会改变回复。':state.expressionReview?'查看需要本机查看密钥，提交时还要独立维护密钥。采纳后暂不影响聊天。':'本机未开放表达审核，请到「系统 → 接入检查」核对专库与反思状态。')
   }
   const platforms=[
     ['QQ','OneBot 接入、私聊和群聊范围。'],
@@ -211,7 +214,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
   function system(){
     if(sub===1)return ''
     if(sub===2)return card('界面',item('photo','首页背景','在 Q 版与拟人版之间选择，头像同步更新。','','data-bg-open')+item('restore','本机偏好','仅保存内置背景编号。浏览器禁用存储时，选择只在本次页面生效。'))
-    return card('关于此界面',item('star','Agent Soul 167',demo?'离线示例使用虚构内容，不连接账号或模型。':'当前为插件主界面。状态来自宿主，查看私人资料需要独立授权。')+item('system','模块管理','进入接入检查查看权限、状态及临时暂停选项。','','data-go="system:1"')+item('memory','资料来源','只有通过来源与访问核验的内容才可查看。未接入的功能不使用示例填充。','','data-go="memory:1"'))
+    return card('关于此界面',item('star','Agent Soul 168',demo?'离线示例使用虚构内容，不连接账号或模型。':'当前为插件主界面。状态来自宿主，查看私人资料需要独立授权。')+item('system','模块管理','进入接入检查查看权限、状态及临时暂停选项。','','data-go="system:1"')+item('memory','资料来源','只有通过来源与访问核验的内容才可查看。未接入的功能不使用示例填充。','','data-go="memory:1"'))
   }
   function draw(){
     for(const btn of root.querySelectorAll('[data-nav]'))btn.setAttribute('aria-pressed',String(btn.dataset.nav===page))
@@ -224,12 +227,12 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
     content.innerHTML=({home,memory,character,daily,platform,model,system})[page]()
     for(const b of root.querySelectorAll('[data-open-book]'))b.disabled=!available
   }
-  function sync(s,allowed,labels,writable=false,review=false){
+  function sync(s,allowed,labels,writable=false,review=false,expressionReview=false){
     if(closed)return
     const details=summarize(s)
-    const next=JSON.stringify([s.phase,s.delivery,allowed,labels,details,writable,s.notebookPlans,review])
+    const next=JSON.stringify([s.phase,s.delivery,allowed,labels,details,writable,s.notebookPlans,review,expressionReview])
     if(next===snapshot)return
-    snapshot=next;facts=details;state={phase:s.phase,delivery:s.delivery,review,writable:allowed && writable,plans:allowed && s.notebookPlans===true};available=allowed
+    snapshot=next;facts=details;state={phase:s.phase,delivery:s.delivery,review,expressionReview,writable:allowed && writable,plans:allowed && s.notebookPlans===true};available=allowed
     modules=Object.fromEntries(labels.map(([key,name,value])=>[key,[name,value]]))
     root.setAttribute('aria-busy','false')
     draw()
@@ -247,6 +250,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
     page=next;sub=index
     if (!onJournal()) bridge.hideJournal?.()
     if (page!=='character'||sub!==5) bridge.hideReview?.()
+    if (page!=='daily'||sub!==6) bridge.hideExpression?.()
     if (page==='home' || !onJournal()) {selectedDay='';limit=30}
     draw();main.scrollTop=0
     if(wasOpen)menu.focus({preventScroll:true})
@@ -274,6 +278,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
     }
     if(d.openBook&&available)return bridge.showBook(d.openBook)
     if(d.openShare!==undefined && state.review)return bridge.showReview?.()
+    if(d.openExpression!==undefined && state.expressionReview)return bridge.showExpression?.()
     if(d.module){change('system',1);bridge.showModule(d.module);return}
     if(d.bgOpen!==undefined)bridge.showGallery()
   }
@@ -293,6 +298,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
     if(!root.offsetWidth || !root.offsetHeight) {
       bridge.hideJournal?.()
       bridge.hideReview?.()
+      bridge.hideExpression?.()
     }
   })
   resize.observe(root)

@@ -14,7 +14,9 @@ function sameHost(req) {
   } catch {return false}
 }
 async function protectedRequest(req,runtime,impact,correction,commit,kind,share) {
-  if (share) {
+  if (kind==='expressions') {
+    if (!sameHost(req) || !runtime.status().expressionReview) return {code:403}
+  } else if (share) {
     if (!sameHost(req) || !runtime.status().shareReview) return {code:404}
   } else if (kind) {
     const s=runtime.status()
@@ -22,7 +24,7 @@ async function protectedRequest(req,runtime,impact,correction,commit,kind,share)
   } else if (commit) {
     if (!sameHost(req) || !runtime.status().notebookConfirm) return {code:404}
   } else if (!sameHost(req) || !runtime.status().notebook) return {code:403}
-  const limit=commit?4096:1024
+  const limit=kind==='expressions'?2048:commit?4096:1024
   if (Number(req.headers['content-length'])>limit) return {code:413}
   let length=0
   const chunks=[]
@@ -47,6 +49,15 @@ async function protectedRequest(req,runtime,impact,correction,commit,kind,share)
       if (share==='review') return fields==='action,key,ref,revision'?runtime.share(v,share):{code:400}
       if (fields!=='action,confirmed,key,ref,revision,ticket' || v.confirmed!==true || !hex(v.ticket)) return {code:400}
       return runtime.share(v,share)
+    }
+    if (kind==='expressions') {
+      if (!commit && fields==='key,revision,status' && ['all','candidate','active','rejected','retired'].includes(v.status))
+        return runtime.expressionReview(v)
+      if (!['approve','reject','retire'].includes(v.action) || !hex(v.ref)) return {code:400}
+      if (!commit) return fields==='action,key,ref,revision'?runtime.expressionReview(v):{code:400}
+      if (fields!=='action,confirmed,correctionKey,digest,key,ref,revision,ticket' ||
+          v.confirmed!==true || typeof v.correctionKey!=='string' || !hex(v.digest) || !hex(v.ticket)) return {code:400}
+      return runtime.expressionReview(v,true)
     }
     if (kind==='agenda') return fields==='key,revision'?runtime.agenda(v):{code:400}
     if (kind) {
@@ -140,11 +151,14 @@ export async function apply(ctx,options={}) {
         req.url==='/api/agent-soul-runtime/share/review'?'review':
         req.url==='/api/agent-soul-runtime/share/apply'?'apply':''
       const impact=req.url==='/api/agent-soul-runtime/notebook/impact'
-      const kind=req.url==='/api/agent-soul-runtime/notebook/agenda'?'agenda':
+      const expressionApply=req.url==='/api/agent-soul-runtime/expressions/apply'
+      const kind=(expressionApply || req.url==='/api/agent-soul-runtime/expressions')?'expressions':
+        req.url==='/api/agent-soul-runtime/notebook/agenda'?'agenda':
         req.url==='/api/agent-soul-runtime/notebook/action'?'review':
         req.url==='/api/agent-soul-runtime/notebook/action/apply'?'apply':''
       if (!disposed && req.method==='POST' && (share || kind || impact || correction || correctionApply || req.url==='/api/agent-soul-runtime/notebook')) {
-        const result=await protectedRequest(req,runtime,impact,correction,correctionApply || kind==='apply',kind,share)
+        const commit=correctionApply || kind==='apply' || expressionApply
+        const result=await protectedRequest(req,runtime,impact,correction,commit,kind,share)
         res.setHeader('x-content-type-options','nosniff')
         res.writeHead(result.code)
         res.end(result.data ? JSON.stringify(result.data) : '{"ok":false}')

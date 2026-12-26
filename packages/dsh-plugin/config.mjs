@@ -91,17 +91,18 @@ export function readRuntime(path,env=process.env) {
   if (!Object.hasOwn(notebook,'allowCorrections')) notebook.allowCorrections=false
   need(typeof notebook.allowCorrections==='boolean' &&
     (!notebook.allowCorrections || (writer && notebook.enabled && notebook.readOwnerStore)),'notebook')
-  for (const key of ['readPlans','allowPlanReview','allowForgetting']) {
+  for (const key of ['readPlans','allowPlanReview','allowForgetting','allowExpressionReview']) {
     if (!Object.hasOwn(notebook,key)) notebook[key]=false
     need(typeof notebook[key]==='boolean','notebook')
   }
   need(!notebook.readPlans || (notebook.enabled && notebook.readOwnerStore),'notebook')
   need(!notebook.allowPlanReview || (writer && notebook.readPlans),'notebook')
+  need(!notebook.allowExpressionReview || (writer && notebook.enabled && notebook.readOwnerStore),'notebook')
   need(!notebook.allowForgetting || (writer && notebook.enabled && notebook.readOwnerStore),'notebook')
   if (notebook.enabled) {
     need(c.allowOwnerContext===true && c.readOwnerStore===true && notebook.readOwnerStore===true &&
       c.legacyWriterStopped===true && str(c.handoffId) && (writer || !live),'notebook')
-    need(Object.keys(notebook).sort().join(',')==='allowCorrections,allowForgetting,allowPlanReview,enabled,legacyDbPath,legacyReviewPath,legacyReviewSha256,readOwnerStore,readPlans','notebook')
+    need(Object.keys(notebook).sort().join(',')==='allowCorrections,allowExpressionReview,allowForgetting,allowPlanReview,enabled,legacyDbPath,legacyReviewPath,legacyReviewSha256,readOwnerStore,readPlans','notebook')
     if (notebook.legacyDbPath || notebook.legacyReviewPath || notebook.legacyReviewSha256) {
       need(/^[0-9a-f]{64}$/i.test(notebook.legacyReviewSha256) &&
         notebook.legacyDbPath!==notebook.legacyReviewPath,'notebook')

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
@@ -94,6 +94,7 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     const notebook=ready && !stale && !stopped && active.canNotebook &&
       active.adapter.orchestrator.ownerContext.store?.authorized?.()===true
     const notebookApply=notebook && active.canCorrect && writing
+    const expressionReview=!!(notebook && active.canExpressionReview && c.notebook.allowExpressionReview===true && writing)
     const notebookPlans=!!(notebook && c.notebook.readPlans)
     const notebookReview=!!(notebookPlans && active.canReview && writing)
     const notebookForget=!!(notebook && active.canForget && writing)
@@ -101,6 +102,7 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     if (decision && (!(decision.action==='forget'?notebookForget:notebookReview) || !fresh(decision))) active.decisionReceipt=null
     // Once observed, a STOP, expired ticket or lost lease cannot be undone by a later poll.
     if (active?.correctionReceipt && (!notebookApply || !fresh(active.correctionReceipt))) active.correctionReceipt=null
+    if (active?.expressionReceipt && (!expressionReview || !fresh(active.expressionReceipt))) active.expressionReceipt=null
     const social=ready && active.adapter.social ? active.adapter.social.status() :
       {state:'off',context:false,impression:false,share:false,proactive:false}
     const shareReview=!!(ready && !stopped && !stale && c.individualReview===true &&
@@ -110,7 +112,7 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       if (!shareReview || !fresh(proof) || (proof.action==='approve' && !shareApproval))
         active.shareTickets.delete(owner)
     }
-    return {version:161,shareReview,shareApproval,notebookPlans,notebookReview,notebookForget,notebookImpact:notebook,notebookCorrection:notebook,notebookApply,notebookConfirm:notebookApply,
+    return {version:161,shareReview,shareApproval,expressionReview,notebookPlans,notebookReview,notebookForget,notebookImpact:notebook,notebookCorrection:notebook,notebookApply,notebookConfirm:notebookApply,
       ...(ready ? {inbound:{
         quotes:c.inbound.quotes,images:!c.inbound.images?'off':typeof vision==='function'?'configured':'missing',
         records:!c.inbound.records?'off':canHear(voice)?'configured':'missing',
@@ -180,6 +182,56 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
         data.ticket=ticket
       }
       return {code:200,data}
+    } catch { return {code:409} }
+  }
+  function expressionView(r,row) {
+    if (!hex64(row.basis)) throw Error('expression evidence unavailable')
+    const ref=createHmac('sha256',r.referenceKey).update(JSON.stringify(['expression-v1',r.revision,row.id,row.basis])).digest('hex')
+    return {ref,kind:row.kind,content:row.content,situation:row.situation,meaning:row.meaning,example:row.example,
+      status:row.status,count:row.count,hits:row.hits,sourceAt:row.sourceAt,createdAt:row.createdAt,updatedAt:row.updatedAt}
+  }
+  function expressionDigest(r,action,view) {
+    return createHmac('sha256',r.referenceKey).update(JSON.stringify(['expression-review-v1',r.revision,action,view])).digest('hex')
+  }
+  function expressionRows(r,status='all') {
+    const rows=r.adapter.reflection?.expressions(status)
+    if (!Array.isArray(rows) || rows.length>200) throw Error('expressions unavailable')
+    return rows.map(row=>({row,view:expressionView(r,row)}))
+  }
+  function expressionReview(v={},commit=false) {
+    const r=active, s=status()
+    if (!r || !s.expressionReview || !sameKey(v.key,r.notebookKey)) return {code:403}
+    if (v.revision!==r.revision) return {code:409}
+    if (!commit && v.ref===undefined && v.action===undefined) {
+      if (!['all','candidate','active','rejected','retired'].includes(v.status)) return {code:400}
+      try { return {code:200,data:{schema:1,items:expressionRows(r,v.status).map(x=>x.view)}} }
+      catch { return {code:409} }
+    }
+    if (commit) {
+      if (!sameKey(v.correctionKey,r.correctionKey) || v.confirmed!==true || !hex64(v.ticket) || !hex64(v.digest)) return {code:403}
+      const receipt=r.expressionReceipt
+      if (!receipt || !sameKey(receipt.ticket,v.ticket)) return {code:409}
+      r.expressionReceipt=null
+      if (!fresh(receipt) || !sameKey(receipt.digest,v.digest) || receipt.ref!==v.ref ||
+          receipt.action!==v.action || receipt.revision!==v.revision) return {code:409}
+      try {
+        // The writer passes the source-bound row while holding its transaction.
+        const valid=row=>r===active && status().expressionReview && fresh(receipt) && v.revision===r.revision &&
+          (row===undefined || sameKey(receipt.digest,expressionDigest(r,receipt.action,expressionView(r,row))))
+        const result=r.adapter.reflection.reviewExpression(receipt.id,receipt.action,'owner-panel','',valid)
+        return {code:200,data:{schema:1,kind:'expression-review-committed',ok:true,action:receipt.action,
+          expression:expressionView(r,result)}}
+      } catch { return {code:409} }
+    }
+    try {
+      if (!['approve','reject','retire'].includes(v.action)) return {code:409}
+      const required=v.action==='retire'?'active':'candidate'
+      const entry=expressionRows(r,required).find(x=>x.view.ref===v.ref)
+      if (!entry || entry.row.status!==required) return {code:409}
+      const digest=expressionDigest(r,v.action,entry.view)
+      const ticket=randomBytes(32).toString('hex')
+      r.expressionReceipt={id:entry.row.id,ref:v.ref,action:v.action,digest,ticket,revision:r.revision,at:Date.now(),started:performance.now()}
+      return {code:200,data:{schema:1,kind:'expression-review',ref:v.ref,action:v.action,digest,ticket,expression:entry.view}}
     } catch { return {code:409} }
   }
   function applyCorrection({key,correctionKey,revision,ref,digest,replacement,confirmed,ticket}={}) {
@@ -346,14 +398,15 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       const options=cfg.channels.onebot.notebook
       const canCorrect=canEdit && options.allowCorrections===true
       const canReview=canEdit && options.allowPlanReview===true
+      const canExpressionReview=canEdit && options.allowExpressionReview===true
       const canForget=options.allowForgetting===true && typeof forgetKey==='string' &&
         /^[!-~]{32,128}$/.test(forgetKey) && ![secret,token,key,notebookKey,correctionKey,env[cfg.llm?.apiKeyEnv],
           env[cfg.embedding?.apiKeyEnv]].some(value=>typeof value==='string' && value.trim()===forgetKey)
       const reservedHashes=new Set([secret,token,key,notebookKey,correctionKey,forgetKey,
         env[cfg.llm?.apiKeyEnv],env[cfg.embedding?.apiKeyEnv]].map(k=>personalKeyHash(typeof k==='string'?k.trim():'')).filter(Boolean))
-      r={cfg,controller,canManage,canNotebook,canCorrect,canReview,canForget,forgetKey,decisionReceipt:null,
+      r={cfg,controller,canManage,canNotebook,canCorrect,canReview,canExpressionReview,canForget,forgetKey,decisionReceipt:null,
         shareTickets:new Map(),reservedHashes,
-        notebookKey,correctionKey,correctionReceipt:null,referenceKey:randomBytes(32),
+        notebookKey,correctionKey,correctionReceipt:null,expressionReceipt:null,referenceKey:randomBytes(32),
         paused:new Set(),revision:randomBytes(16).toString('hex'),lock:lock(cfg.paths.dataDir)}
       const check=()=>{if(generation!==epoch)throw new ConfigError('cancelled')}
       check()
@@ -416,6 +469,7 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     else active.paused.delete(module)
     active.adapter.invalidateModule(module)
     active.correctionReceipt=null
+    active.expressionReceipt=null
     active.decisionReceipt=null
     active.shareTickets.clear()
     active.referenceKey.fill(0)
@@ -423,5 +477,5 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     active.revision=randomBytes(16).toString('hex')
     return true
   }
-  return Object.freeze({start,stop,status,change,notebook,applyCorrection,agenda,action,share})
+  return Object.freeze({start,stop,status,change,notebook,expressionReview,applyCorrection,agenda,action,share})
 }

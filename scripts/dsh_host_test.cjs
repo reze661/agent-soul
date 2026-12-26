@@ -92,6 +92,7 @@ for(let i=0;i<3;i++){
  assert.equal(body.version,161)
  assert.equal(body.notebookApply,false)
  assert.equal(body.notebookConfirm,false)
+ assert.equal(body.expressionReview,false)
  assert.equal(body.shareReview,false)
  assert.equal(body.shareApproval,false)
  assert.equal(body.checks.delivery,'preview')
@@ -123,7 +124,7 @@ await p.locator('[data-bg-id=portrait]').click()
 assert.equal(await p.locator('.as148').getAttribute('data-bg-current'),'portrait')
 await btn('checks').click()
 const checkText=key=>p.locator('[data-check="'+key+'"]').innerText()
-assert.equal(await p.locator('.brand small').textContent(),'v167')
+assert.equal(await p.locator('.brand small').textContent(),'v168')
 assert.equal(await p.locator('.as-workspace').count(),0)
 assert.equal(await p.locator('.checkline').count(),12)
 assert.match(await checkText('delivery'),/仅预览/)
@@ -233,9 +234,10 @@ const modules=async()=>{
 const noAccess=async()=>{
  await workspace.waitFor()
  assert.equal(await workspace.locator('[data-open-book]:enabled,[data-act=notebook],.book-entry,.book-search,dialog.as-book[open]').count(),0)
+ assert.equal(await workspace.locator('[data-open-expression]:enabled,dialog.as-expression-review[open]').count(),0)
 }
 const privateRequests=[]
-const recordPrivate=req=>{if(req.url().startsWith(base+route.path+'/notebook'))privateRequests.push(req.method())}
+const recordPrivate=req=>{if(['/notebook','/expressions'].some(path=>req.url().startsWith(base+route.path+path)))privateRequests.push(req.method())}
 p.on('request',recordPrivate)
 await p.goto(base)
 await noAccess()
@@ -317,6 +319,7 @@ assert.match(await p.locator('.detail:visible').innerText(),/只读模式/)
 await require('./notebook_browser.cjs')({folder,fixture,dir,file,cfg,p,host,dispose,state,base})
 await require('./correction_browser.cjs')({folder,fixture,dir,file,cfg,p,host,dispose,state,base})
 await require('./agenda_browser.cjs')({folder,fixture,dir,file,cfg,p,host,dispose,state,base})
+await require('./expression_browser.cjs')({folder,fixture,dir,file,cfg,p,host,dispose,state,base})
 await require('./share_review_browser.cjs')({folder,fixture,dir,file,cfg,p,host,dispose,state,base})
 assert.deepEqual(errors,[])
 assert.deepEqual(external,[])

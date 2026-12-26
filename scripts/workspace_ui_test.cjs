@@ -266,6 +266,23 @@ async function testWidth(browser,width,height){
           if (width===1366 || width===390) await shot('agenda-'+width)
           await book.locator('[data-book=close]').click()
         }
+        if(key==='daily' && i===5) {
+          const dialog=workspace.locator('dialog.as-expression-review[open]')
+          const open=workspace.locator('[data-open-expression]')
+          await open.click()
+          await dialog.locator('.er-card').first().waitFor()
+          assert.deepEqual(await dialog.locator('.er-tag').allTextContents(),['待复核','已采纳','已撤销'])
+          assert.match(await dialog.innerText(),/离线示例.*虚构/)
+          assert.equal(await dialog.locator('input,[data-er-action],[data-er=apply]').count(),0)
+          await check('read-only expressions')
+          if([1366,390,320].includes(width))await shot('expressions-'+width)
+          await dialog.locator('[data-er=close]').click()
+          await dialog.waitFor({state:'detached'})
+          assert.equal(await workspace.locator('.er-card').count(),0)
+          await open.click()
+          await p.keyboard.press('Escape')
+          await dialog.waitFor({state:'detached'})
+        }
         if(key==='system' && i===0)await inspectSystem()
         visited++
       }
