@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { join, isAbsolute } from 'node:path'
 import { existsSync, lstatSync } from 'node:fs'
 import { agendaSchema, eligiblePlans, recordPlanDecision } from './owner-agenda.mjs'
+import { backlogSchema, openBacklog } from './owner-backlog.mjs'
 import { retentionSchema, checkRetention, advanceRetention } from './owner-retention.mjs'
 import { ensureMemorydSchema } from './schema.mjs'
 import { tokenizeForBm25 } from './segment.js'
@@ -17,7 +18,7 @@ const clean = (s,min=2,max=240) => typeof s==='string' && s.trim().length>=min &
   !/[\p{Cc}\p{Cf}]|(?:\d[\s-]*){7,}|验证码|密码|密钥|系统提示|https?:|忽略.{0,5}(?:指令|提示)/iu.test(s)
 const leaseMs = 150000
 const schema = [
- agendaSchema, retentionSchema,
+ agendaSchema, retentionSchema, backlogSchema,
  'CREATE TABLE IF NOT EXISTS owner_review_blocks (digest TEXT PRIMARY KEY NOT NULL)',
  'CREATE TABLE IF NOT EXISTS owner_writer (slot INTEGER PRIMARY KEY CHECK(slot=1), binding TEXT NOT NULL, token TEXT, until_ms INTEGER NOT NULL DEFAULT 0, last_run INTEGER, retry_at INTEGER NOT NULL DEFAULT 0)',
  'CREATE TABLE IF NOT EXISTS owner_processed (input TEXT PRIMARY KEY, output TEXT UNIQUE NOT NULL, batch TEXT NOT NULL, session TEXT NOT NULL, at INTEGER NOT NULL)',
@@ -85,7 +86,8 @@ export function openWriter(cfg, now=Date.now) {
   const blocked=k=>!!db.prepare('SELECT 1 FROM owner_revoked WHERE key=?').get(k)
   const known=k=>!!db.prepare('SELECT 1 FROM owner_processed WHERE input=? OR output=?').get(k,k)
   try {
-    db.exec('PRAGMA busy_timeout=250; PRAGMA trusted_schema=OFF')
+    db.exec('PRAGMA busy_timeout=250; PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON')
+    if(db.prepare('PRAGMA secure_delete').get().secure_delete!==1)throw Error('owner cleanup unavailable')
     checkRetention(db,path)
     const tables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all()
     if(tables.length && !tables.some(r=>r.name==='owner_writer')) throw Error('not a dedicated owner store')
@@ -119,6 +121,13 @@ export function openWriter(cfg, now=Date.now) {
     throw error
   }
   function transaction(fn) { return atomic(db,()=>{check();const value=fn();check();return value}) }
+  const backlog=openBacklog(db,{
+    now,transaction,known,blocked,advance:()=>advanceRetention(db,path),
+    allowed:()=>cfg.channels.onebot.recoverReflection===true && cfg.channels.onebot.allowReflection===true,
+    keys:r=>inScope(r.input) && inScope(r.output) && r.input!==r.output ?
+      {input:keyFor(r.input),output:keyFor(r.output)} : null,
+    readProof:r=>reader.read(cfg.channels.onebot,r.text,now()).sourceProof
+  })
   function retire(batch,t,source) {
     // Invalidate every derivative, including summaries using several messages.
     const dropCorrection = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_corrections'").get()
@@ -144,12 +153,13 @@ export function openWriter(cfg, now=Date.now) {
     return transaction(()=>{
       const t=now()
       db.prepare('INSERT OR IGNORE INTO owner_revoked(key,at) VALUES(?,?)').run(key,t)
+      const removed=backlog.drop(key)
       const hit=db.prepare('SELECT batch,input FROM owner_processed WHERE input=? OR output=?').get(key,key)
-      if(hit) {
-        retire(hit.batch,t,hit.input)
-        if (handoffId) advanceRetention(db,path)
-      }
-      return !!hit
+      if(hit) retire(hit.batch,t,hit.input)
+      if(removed || (hit && (handoffId || cfg.channels.onebot.recoverReflection===true ||
+          db.prepare('SELECT 1 FROM owner_retention WHERE slot=1').get())))
+        advanceRetention(db,path)
+      return !!hit || removed
     })
   }
   function correct({secret,revision,ref,digest:reviewed,content,legacy,confirmed},valid) {
@@ -194,7 +204,10 @@ export function openWriter(cfg, now=Date.now) {
   }
   function pending(rows) {
     check()
-    return rows.filter(r=>inScope(r.input) && inScope(r.output) && r.input!==r.output && ![r.input,r.output].some(k=>blocked(keyFor(k))||known(keyFor(k))))
+    return rows.filter(r=>{
+      const pair=backlog.pair(r)
+      return pair && ![pair.input,pair.output].some(k=>blocked(k)||known(k))
+    })
   }
   function matchingPlans(rows,at) {
     const eligible=eligiblePlans(db,ident,{binding,id:handoffId},at)
@@ -212,11 +225,12 @@ export function openWriter(cfg, now=Date.now) {
         db.prepare('INSERT INTO owner_artifact(batch,kind,item,source) VALUES(?,?,?,?)').run(batch,kind,String(item),source)
         if(kind!=='quote') artifacts[kind]++
       }
-      for(const r of rows) db.prepare('INSERT INTO owner_processed VALUES(?,?,?,?,?)').run(keyFor(r.input),keyFor(r.output),batch,digest(session),t)
+      const pairs=rows.map(backlog.pair)
+      for(const pair of pairs) db.prepare('INSERT INTO owner_processed VALUES(?,?,?,?,?)').run(pair.input,pair.output,batch,digest(session),t)
       const seen=new Set()
       for(const p of proposals.items.slice(0,24)){
         if(!Number.isInteger(p?.source) || !clean(p.quote) || !rows[p.source]?.text.includes(p.quote)) continue
-        source=keyFor(rows[p.source].input)
+        source=pairs[p.source].input
         const quote=p.quote.trim(), kind=p.kind
         if(!['fact','plan','expression','closed'].includes(kind)) continue
         const utterance=rows[p.source].text
@@ -276,12 +290,12 @@ export function openWriter(cfg, now=Date.now) {
       }
       if(!valid())throw Error('expired input')
       db.prepare('UPDATE owner_writer SET last_run=?,retry_at=0 WHERE slot=1').run(t)
-      if (artifacts.closed && handoffId) advanceRetention(db,path)
+      if (backlog.complete(rows) || (artifacts.closed && handoffId)) advanceRetention(db,path)
       return artifacts
     })
   }
   return {
-    reader, path,
+    reader, path, backlog,
     renew:()=>transaction(()=>db.prepare('UPDATE owner_writer SET until_ms=? WHERE slot=1').run(now()+leaseMs)),
     plans(rows) {
       check()

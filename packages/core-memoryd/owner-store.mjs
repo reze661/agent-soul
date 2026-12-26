@@ -207,7 +207,8 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
           lost=true
           return false
         }
-        return { memories:initial.memories, plans:initial.plans, uncertain:initial.uncertain, valid, retained }
+        return { memories:initial.memories, plans:initial.plans, uncertain:initial.uncertain, valid, retained,
+          sourceProof:initial.selected.length ? initial.fingerprint : '' }
       },
       close() { db.close() },
     })

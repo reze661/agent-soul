@@ -46,6 +46,7 @@
       },
       "ownerWriter": "disabled",
       "allowReflection": false,
+      "recoverReflection": false,
       "handoffId": "",
       "ownerProfilePath": "",
       "inbound": {

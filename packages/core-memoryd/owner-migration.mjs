@@ -89,7 +89,7 @@ function outputHash(db) {
   // After the last correction is removed, memory_events still covers its audit trail.
   if (has(db,'owner_corrections') && db.prepare('SELECT 1 FROM owner_corrections LIMIT 1').get())
     tables.push(['SELECT * FROM owner_corrections ORDER BY memory_id',[]])
-  for (const [name,column] of [['owner_plan_reviews','plan_id'],['owner_retention','slot'],['owner_review_blocks','digest']]) {
+  for (const [name,column] of [['owner_plan_reviews','plan_id'],['owner_retention','slot'],['owner_review_blocks','digest'],['owner_pending','input']]) {
     if (has(db,name) && db.prepare('SELECT 1 FROM '+name+' LIMIT 1').get())
       tables.push(['SELECT * FROM '+name+' ORDER BY '+column,[]])
   }
@@ -331,6 +331,8 @@ function freezeState(cfg,id,from,to,expected) {
       need(writer.binding===binding && writer.token===null,'writer not released')
       healthy(db)
       checkRetention(db,path)
+      need(!has(db,'owner_pending') || !db.prepare('SELECT 1 FROM owner_pending LIMIT 1').get(),
+        'pending reflection must be drained or disabled before backup')
       const digest=outputHash(db)
       if(expected)need(digest===expected,'primary changed after backup')
       db.prepare('UPDATE owner_handoff SET state=? WHERE slot=1').run(to)

@@ -68,7 +68,8 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   const expression = opts.orchestrator ? null : new OwnerExpression(appCfg,opts.voice,Date.now,paused)
   const orchestrator = opts.orchestrator ?? new SoulOrchestrator(appCfg, { ...opts, expression, ownerStore:opts.ownerStore ?? ownedStore })
   if (requested && (opts.orchestrator || opts.ownerStore)) throw Error('external owner components require host-managed handoff')
-  const reflection = requested ? startReflection(orchestrator) : null
+  // Only evaluated by a later receipt or timer, after the transport exists.
+  const reflection = requested ? startReflection(orchestrator,{available:()=>online() && listening()}) : null
   if (requested && !reflection) throw Error('owner writer handoff incomplete')
   const tokenEnv = appCfg.channels?.onebot?.tokenEnv || 'ONEBOT_ADAPTER_TOKEN'
   const sendUrlEnv = appCfg.channels?.onebot?.sendUrlEnv || 'ONEBOT_SEND_URL'

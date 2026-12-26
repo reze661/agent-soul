@@ -67,6 +67,7 @@ export function readRuntime(path,env=process.env) {
   const writer=c.ownerWriter==='agent-soul'
   need(!writer || (live && c.allowReflection===true && c.readOwnerStore===true),'writer')
   need(writer || c.allowReflection===false,'reflection')
+  need(typeof c.recoverReflection==='boolean' && (!c.recoverReflection || writer),'reflection_recovery')
   need(['off','shadow','deliver'].includes(c.initiative?.mode) &&
     (c.initiative.mode==='off' || live) && (!c.initiative.plans || c.readOwnerStore===true),'initiative')
   need(typeof c.initiative.reviewedPlans==='boolean' && (!c.initiative.reviewedPlans ||

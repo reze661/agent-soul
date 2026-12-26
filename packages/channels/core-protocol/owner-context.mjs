@@ -3,6 +3,7 @@ import { joinedInput } from './pending-turns.mjs'
 import { isTicket, validReceipt } from './ingress.mjs'
 import { readProfile, ownerPersona } from '../../persona/profile.mjs'
 import { toneFor } from '../../persona/tone.mjs'
+import { createHash } from 'node:crypto'
 const ttl = 20 * 60 * 1000
 const historyLimit = 900
 const empty = () => ({ memories:[], plans:[], valid:()=>true })
@@ -14,7 +15,8 @@ function scope(cfg) {
       ![c.sessionId,c.revision,c.ownerId,c.selfId].every(s=>typeof s==='string' && s.trim())) return ''
   return JSON.stringify([c.selfId,c.ownerId,c.sessionId,c.revision,c.deliveryEnabled,c.allowReflection === true,
     cfg.persona?.ownerId,cfg.persona?.characterId,c.readOwnerStore === true,c.ownerWriter,c.legacyWriterStopped,
-    c.ownerProfilePath,c.initiative,c.expression,c.inbound,cfg.persona?.rolePrompt,cfg.persona?.timezoneOffsetHours])
+    c.ownerProfilePath,c.initiative,c.expression,c.inbound,cfg.persona?.rolePrompt,cfg.persona?.timezoneOffsetHours,
+    c.recoverReflection===true,c.handoffId])
 }
 
 export class OwnerContext {
@@ -26,6 +28,13 @@ export class OwnerContext {
   #rows = []
   #generation = 0
   #leases = new WeakMap()
+  #capture = null
+  // Bound only by the dedicated writer, never by the message transport.
+  bindReflectionCapture(handler) {
+    if (this.#capture || typeof handler?.stage!=='function') throw Error('reflection capture unavailable')
+    this.#capture=handler
+    return ()=>{ if (this.#capture===handler) this.#capture=null }
+  }
   constructor(config, store = null, now = Date.now, expression = null) {
     this.expression = expression
     this.config = config
@@ -95,7 +104,15 @@ export class OwnerContext {
     const ev = ticket?.event, cfg = this.config.channels?.onebot
     if (!isTicket(ticket,ev) || ev.isGroup || !ticket.valid() || !ticket.matches(cfg)) throw Error('unbound turn')
     if (!ticket.correctionRef && /^(?:好[了吧]?[，, ]*)?(?:我们|咱们)?(?:换个话题|换话题|聊点别的|别提这个|不聊这个|不说这个|先不聊这个)/u.test(ev.text)) this.reset()
-    const key = this.#refresh(), generation = this.#generation
+    const key = this.#refresh()
+    if(key && this.#capture && !ticket.replyRef && !ticket.attachments && !ticket.correctionRef) {
+      const last=this.#rows.at(-1)
+      if(this.#capture.decline(ev.text,last && {input:last.input,output:last.output})) {
+        if(last)last.declined=true
+        this.#generation++
+      }
+    }
+    const generation = this.#generation
     if (cfg.ownerProfilePath && !key) throw Error('owner profile unavailable')
     const now=this.now(), prior=this.#rows.at(-1)
     const tone=key ? toneFor(ev.text,prior?.tone,now) : null
@@ -108,7 +125,8 @@ export class OwnerContext {
     const valid = () => this.#refresh() === key && generation === this.#generation &&
       ticket.valid() && ticket.matches(this.config.channels?.onebot) && data.valid()
     if (!valid()) throw Error('stale turn')
-    this.#leases.set(ticket,{valid,local:plan?.local,tone:tone?.next,affect,sourceValid:data.retained ?? data.valid})
+    this.#leases.set(ticket,{valid,local:plan?.local,tone:tone?.next,affect,
+      sourceValid:data.retained ?? data.valid,proof:data.sourceProof ?? ''})
     const history = this.#rows.filter(r=>!r.control).flatMap(r=>[{role:'user',content:r.user},{role:'assistant',content:r.assistant}])
     if (this.#extra && !plan?.local) history.push({role:'assistant',content:this.#extra.text})
     const prefix=joinedInput(ticket)
@@ -129,7 +147,7 @@ export class OwnerContext {
   valid(ticket) { return this.#leases.get(ticket)?.valid() === true }
   confirm(ticket, answer, receiptId, wasRecalled, textOutput=true) {
     if (!this.valid(ticket) || typeof answer !== 'string' || !answer.trim() || !validReceipt(receiptId)) return false
-    const {sourceValid,tone,affect,local} = this.#leases.get(ticket)
+    const {sourceValid,tone,affect,local,proof} = this.#leases.get(ticket)
     this.#leases.delete(ticket)
     if (!this.#scope) return false
     const cfg = this.config.channels.onebot
@@ -146,12 +164,19 @@ export class OwnerContext {
       dependencies.push(prefix.key)
     }
     if (!local) this.#extra=null
+    const at=this.now(), truncated=ticket.event.text.length>historyLimit
     this.#rows.push({sourceValid:extra && !local ? ()=>extra.valid() && sourceValid() : sourceValid,
-      dependencies,tone,affect,control:!!local,input,output,at:this.now(),quoteInput,quoteOutput,
+      dependencies,tone,affect,control:!!local,input,output,at,quoteInput,quoteOutput,truncated,
       user:ticket.event.text.slice(0,historyLimit),assistant:answer.slice(0,historyLimit)})
     this.#rows=this.#rows.slice(-4)
     this.#schedule()
     this.#generation++
+    // Capture synchronously after the receipt. A connection reset or shutdown
+    // may precede the deferred model tick. Never persist a joined or media turn.
+    if (this.#capture && !local && !dependencies.length && !ticket.attachments &&
+        !ticket.replyRef && !ticket.correctionRef && !truncated && quoteInput) {
+      this.#capture.stage({input,output,at,proof,text:ticket.event.text})
+    }
     return true
   }
   // A confirmed pair is the sole source of a proactive continuation. This
@@ -176,12 +201,13 @@ export class OwnerContext {
   }
   // Trusted local scheduler only. Never use old raw_messages or assistant text
   // as a source for user facts. The consumer must recheck before using output.
-  reflection() {
+  reflection(includeEmpty=false) {
     const key = this.#refresh(), generation = this.#generation
-    const evidence=this.#rows.filter(r=>!r.control)
-    if (!key || this.config.channels.onebot.allowReflection !== true || !evidence.length) return null
+    const evidence=this.#rows.filter(r=>!r.control && !r.truncated && !r.declined)
+    if (!key || this.config.channels.onebot.allowReflection !== true || (!includeEmpty && !evidence.length)) return null
     const valid = () => this.#refresh() === key && generation === this.#generation
-    return { valid, read:()=>valid() ? evidence.map(r=>({text:r.user,at:r.at})) : [],
+    return { valid, scope:createHash('sha256').update(key).digest('hex'),
+      read:()=>valid() ? evidence.map(r=>({text:r.user,at:r.at})) : [],
       sources:()=>valid() ? evidence.map(r=>({text:r.user,at:r.at,input:r.input,output:r.output})) : [] }
   }
 }

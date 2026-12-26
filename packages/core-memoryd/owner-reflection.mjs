@@ -1,6 +1,7 @@
 // Event-driven reflection. Only an explicitly enabled, isolated writer may
 // consume a confirmed owner snapshot. No user content goes in errors or logs.
 import { openWriter, writerIdentity } from './owner-writer.mjs'
+import { eligibleText, declinesPrevious } from './owner-backlog.mjs'
 
 function binding(cfg) {
   const c=cfg.channels?.onebot
@@ -41,7 +42,7 @@ export async function guardedReflection(app, input, signal) {
   return JSON.parse(pick.message.content)
 }
 
-export function startReflection(app,{now=Date.now,generate=guardedReflection,automatic=true}={}) {
+export function startReflection(app,{now=Date.now,generate=guardedReflection,automatic=true,available=()=>true}={}) {
   const cfg=app.cfg
   if(!binding(cfg))return null
   const identity=JSON.stringify(writerIdentity(cfg))
@@ -50,29 +51,57 @@ export function startReflection(app,{now=Date.now,generate=guardedReflection,aut
   const writer=openWriter(cfg,now)
   context.reset()
   context.store=writer.reader
-  let busy=false,closed=false,heartbeat,controller,scheduled
-  const enabled=()=>{try{return !closed && !!binding(cfg) && identity===JSON.stringify(writerIdentity(cfg))}catch{return false}}
+  const recovery=cfg.channels.onebot.recoverReflection===true
+  let busy=false,closed=false,heartbeat,controller,scheduled,unbind
+  const enabled=()=>{try{return !closed && !!binding(cfg) && identity===JSON.stringify(writerIdentity(cfg)) &&
+    recovery===(cfg.channels.onebot.recoverReflection===true)}catch{return false}}
   function stop(){
     if(closed)return
     closed=true
+    unbind?.()
     clearInterval(heartbeat);clearTimeout(scheduled);controller?.abort()
     context.reset();context.store=previous
     writer.close()
   }
+  try {
+    if (!recovery) writer.backlog.clear()
+    else {
+      // Reject an old session, profile or revision at startup, even when the
+      // current run has not yet received any private messages.
+      writer.backlog.batch(context.reflection(true)?.scope ?? '',[])
+      unbind=context.bindReflectionCapture({
+        stage(row) {
+          try {
+            if(!enabled() || !available())return
+            const frame=context.reflection(true)
+            if(frame?.valid())writer.backlog.stage(row,frame.scope)
+          } catch { stop() }
+        },
+        decline(text,last) {
+          if(!enabled() || !declinesPrevious(text))return false
+          controller?.abort()
+          try { writer.backlog.decline(context.reflection(true)?.scope,last) }
+          catch { stop();throw Error('owner withdrawal unavailable') }
+          return true
+        }
+      })
+    }
+  } catch(error) { stop();throw error }
   async function tick(){
     if(busy)return {status:'busy'}
     if(!enabled()) {stop();return {status:'disabled'}}
     busy=true
     try {
       const session=binding(cfg)
-      const snapshot=context.reflection()
+      const snapshot=context.reflection(recovery)
       if(!snapshot)return {status:'no-input'}
-      const valid=()=>enabled() && session===binding(cfg) && snapshot.valid()
-      const rows=writer.pending(snapshot.sources()).filter(r=>
-        !/不要记|别记|忘掉|不要保存|不要记录|不要学|别学|别保存|验证码|密码|密钥|(?:\d[\s-]*){7,}/u.test(r.text))
+      const live=writer.pending(snapshot.sources()).filter(r=>eligibleText(r.text))
+      const rows=recovery ? writer.backlog.batch(snapshot.scope,live) : live
+      const valid=()=>enabled() && available() && session===binding(cfg) && snapshot.valid() &&
+        (!recovery || writer.backlog.valid(rows))
       const status=gate(writer.timing(),rows.length,now())
       if(status!=='ready')return {status}
-      if(!await app.running() || !valid())return {status:'stopped'}
+      if(!valid() || !await app.running() || !valid())return {status:'stopped'}
       const input={now:now(),messages:rows.map(({text,at},source)=>({source,text,at})),open:writer.plans(rows)}
       controller=new AbortController()
       const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(45000)])

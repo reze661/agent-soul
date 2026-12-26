@@ -110,7 +110,7 @@ export function createInbox({ now = Date.now, capacity = 2048, journal = null, o
   return function receive(e, readConfig, live = () => true, since = 0, signal = undefined) {
     const start = now(), cfg = readConfig(), recall = recallKey(e, cfg)
     const delivery = cfg?.deliveryEnabled, cfgQuick = cfg?.quickFollow
-    const pin = c => JSON.stringify([c?.sessionId,c?.initiative,c?.expression,c?.inbound,c?.ownerProfilePath,c?.readOwnerStore,c?.allowReflection,c?.ownerWriter,c?.legacyWriterStopped])
+    const pin = c => JSON.stringify([c?.sessionId,c?.initiative,c?.expression,c?.inbound,c?.ownerProfilePath,c?.readOwnerStore,c?.allowReflection,c?.recoverReflection,c?.ownerWriter,c?.legacyWriterStopped])
     const session = pin(cfg)
     if (recall) {
       if (journal) {

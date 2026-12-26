@@ -183,7 +183,20 @@ try {
   const native=notes().filter(m=>m.source==='native')
   const [kept,revoked]=rows.map(r=>native.find(m=>m.text===r.text).ref)
   assert.deepEqual(check(revoked).related,[])
+  // No temporary owner text, including deleted slots, in a frozen handoff.
+  const temporary='等待整理的虚构云杉手账'
+  use.channels.onebot.allowReflection=true
+  use.channels.onebot.recoverReflection=true
+  writer=openWriter(use)
+  assert(writer.backlog.stage({input:key(771),output:key(772),at:now,text:temporary,proof:''},'a'.repeat(64)))
+  writer.close()
+  await assert.rejects(preserveOwner(use,batch.id,base),/pending reflection/)
+  writer=openWriter(use);writer.backlog.clear();writer.close()
+  delete use.channels.onebot.recoverReflection
+  delete use.channels.onebot.allowReflection
   const prior=await preserveOwner(use,batch.id,base)
+  assert(!readFileSync(prior.file).includes(Buffer.from(temporary)))
+  console.log('PASS pending handoff backup blocked, cleared private input absent from verified copy')
   assert.equal(prior.counts.addedFacts,2)
   assert.throws(()=>check(revoked),/owner notebook unavailable/)
   resumeOwner(use,batch.id,prior)

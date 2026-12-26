@@ -133,12 +133,21 @@ try {
   save()
   const spin=(path=location,opts={})=>{const rt=createRuntime({configPath:path,env,...opts});runtimes.push(rt);return rt}
   const example=json(join(pkg,'dsh.runtime.example.json'))
+  assert.equal(example.channels.onebot.recoverReflection,false)
   save(example)
   assert.equal((await spin().start()).issue,'not_enabled')
   Object.assign(example,{dataDir,dshRuntime:{enabled:true},ports:{onebot:port}})
   Object.assign(example.channels.onebot,{enabled:true,selfId:'2',ownerId:'10',allowedPrivateUsers:['10'],sessionId:'trial'})
   save(example)
   assert.equal(readRuntime(location,{ONEBOT_ADAPTER_TOKEN:token}).cfg.channels.onebot.deliveryEnabled,false)
+  for(const invalid of [true,'false',1]) {
+    example.channels.onebot.recoverReflection=invalid
+    save(example)
+    assert.throws(()=>readRuntime(location,{ONEBOT_ADAPTER_TOKEN:token}),/reflection_recovery/)
+  }
+  delete example.channels.onebot.recoverReflection
+  save(example)
+  assert.equal(readRuntime(location,{ONEBOT_ADAPTER_TOKEN:token}).cfg.channels.onebot.recoverReflection,false)
   save()
   const off=spin('')
   assert.equal((await off.start()).phase,'off')

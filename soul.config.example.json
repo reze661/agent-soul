@@ -78,6 +78,7 @@
         "legacyReviewSha256": ""
       },
       "allowReflection": false,
+      "recoverReflection": false,
       "ownerWriter": "disabled",
       "legacyWriterStopped": false,
       "handoffId": "",

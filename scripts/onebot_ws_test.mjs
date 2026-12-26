@@ -168,7 +168,7 @@ try {
       allowedPrivateUsers: ['10'], allowOwnerContext: true, allowedGroups: ['10','12'],
       participantsInformed: true, allowModelProcessing: true, deliveryEnabled: true,
       legacyWriterStopped: true, ownerWriter: 'disabled', readOwnerStore: false,
-      allowReflection: false, initiative: { mode: 'off' },
+      allowReflection: false, recoverReflection: false, initiative: { mode: 'off' },
       inbound: { images: true, quotes: true, records: false }
     } }
   }
