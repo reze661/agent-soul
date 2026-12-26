@@ -4,7 +4,7 @@
 
 Agent Soul 把原话、约定和人物印象留在本地 SQLite 中。你可以从一条记忆回到它的来源，查看还有哪些记录来自同一条消息，再决定该核对什么。它能作为独立服务运行，也能通过 MCP 或 DeepSeek Harness 接入已有助手。
 
-[离线体验](#离线体验) · [本地运行](#本地运行) · [DSH 运行插件](docs/DSH_RUNTIME.md) · [本次更新](CHANGELOG.md) · [MIT 许可](LICENSE)
+[离线体验](#离线体验) · [本地运行](#本地运行) · [DSH 运行插件](docs/DSH_RUNTIME.md) · [独立运行研究与离线实验](docs/RESUME_169.md) · [本次更新](CHANGELOG.md) · [MIT 许可](LICENSE)
 
 ![肥鱼的一天，桌面首页、六组导航和晚霞手账。画面来自离线演示。](docs/images/companion-home.png)
 
