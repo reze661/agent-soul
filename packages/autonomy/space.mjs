@@ -1,4 +1,4 @@
-// Explicitly opened, offline, synthetic spaces only. No automatic startup.
+// Explicit synthetic spaces only. Optional local replay, no automatic startup.
 import { randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { advanceRetention, checkRetention, retentionSchema } from '../core-memoryd/owner-retention.mjs'
 import { inquiryStore } from './inquiry.mjs'
+import { searchStore } from './search.mjs'
 import { APPLICATION_ID, schema, clockSchema } from './schema.mjs'
 import { compare, fingerprint, observation, preference, reference, repeatedLabel, timestamp } from './choice.mjs'
 
@@ -111,6 +112,7 @@ export function openSpace({ directory, soulId }) {
       }
       run("UPDATE attempts SET state='expired' WHERE state='active' AND until_ms<=?", at)
       inquiry.expire(at)
+      search.expire(at)
       const result = action(state, at)
       // Like owner retention, a torn file/DB update must fail closed on recovery.
       if (count() !== before) advanceRetention(db, file)
@@ -124,6 +126,7 @@ export function openSpace({ directory, soulId }) {
   }
 
   const inquiry = inquiryStore({ db, get, all, run, transaction })
+  const search = searchStore({ db, get, all, run, transaction, inquiry })
 
   function observations() {
     const rows = all('SELECT * FROM observations ORDER BY observed,ref')
@@ -155,6 +158,7 @@ export function openSpace({ directory, soulId }) {
     if (input?.origin !== 'synthetic') throw Error('synthetic observation required')
     const { ref, revision } = input
     reference(ref, revision)
+    if (ref.startsWith('lookup-') && search.installed()) throw Error('reserved search evidence')
     const excluded = input.actor !== 'self' || input.scope !== 'self'
     return transaction(now, (state, at) => {
       const previous = get('SELECT * FROM sources WHERE ref=?', ref)
@@ -372,7 +376,8 @@ export function openSpace({ directory, soulId }) {
       run('UPDATE wake_clock SET next_at=?,checks=checks+1,reviews=reviews+?,pending=?',
         nextAt, Number(pending), Number(more))
       // A scheduler sees a coarse outcome, never an observation, prompt or token.
-      return { status:decision.status, nextAt, missed, reviewed:pending }
+      const ready = ['rest','quiet'].includes(decision.status) && search.ready(state)
+      return { status:ready ? 'search-ready' : decision.status, nextAt, missed, reviewed:pending }
     }, false, gate)
   }
 
@@ -398,5 +403,5 @@ export function openSpace({ directory, soulId }) {
     takeReview, finishReview, reviewOnce } = inquiry
   return Object.freeze({ configure, observe, withdraw, begin, claim, finish, inspect, schedule,
     clockState, wake, setInquiry, setReview, takeInquiry, finishInquiry, inquiries,
-    takeReview, finishReview, reviewOnce, close: () => db.close() })
+    takeReview, finishReview, reviewOnce, ...search.api, close: () => db.close() })
 }

@@ -134,6 +134,7 @@ export function inquiryStore({db, get, all, run, transaction}) {
       const prior = policy()
       if (prior.enabled !== Number(enabled) || prior.allowance !== limit) {
         run("DELETE FROM inquiry_jobs WHERE state!='asked'")
+        if (reviewInstalled()) run("DELETE FROM inquiry_reviews WHERE state!='settled'")
         run('UPDATE inquiry_control SET enabled=?,allowance=?', Number(enabled),limit)
         if (!enabled) run('DELETE FROM inquiry_fresh')
         run('UPDATE wake_clock SET pending=1')
@@ -329,9 +330,10 @@ export function inquiryStore({db, get, all, run, transaction}) {
   }
 
   function reviewQueue(state, at) {
-    if (!reviewAllowed(state) || !get('SELECT 1 FROM inquiry_fresh LIMIT 1')) return null
+    if (!reviewAllowed(state)) return null
     const existing = get("SELECT state FROM inquiry_reviews WHERE state!='settled'")
     if (existing) return status(existing.state === 'ready' ? 'inquiry-review-ready' : 'inquiry-review-busy')
+    if (!get('SELECT 1 FROM inquiry_fresh LIMIT 1')) return null
     const control = reviewPolicy()
     if (control.used >= control.allowance) return status('inquiry-review-budget')
     const root = get(`SELECT q.id,q.question FROM inquiry_jobs q
@@ -340,7 +342,7 @@ export function inquiryStore({db, get, all, run, transaction}) {
           SELECT 1 FROM inquiry_reviews r
           WHERE r.question_id=q.id AND r.state='settled' AND r.decision IN ('abandon','rewrite')
         )
-      ORDER BY q.opened DESC,q.id LIMIT 1`)
+      ORDER BY q.opened DESC,q.rowid DESC LIMIT 1`)
     if (!root) return null
     const original = all('SELECT * FROM inquiry_inputs WHERE job=? ORDER BY n',root.id)
     const fresh = all(`SELECT o.* FROM observations o JOIN inquiry_fresh f ON f.ref=o.ref
@@ -351,7 +353,7 @@ export function inquiryStore({db, get, all, run, transaction}) {
       id,root.id,timestamp(at+REVIEW_TTL))
     original.forEach(row => run(
       'INSERT INTO inquiry_review_inputs(review,n,phase,ref,fingerprint,quote) VALUES(?,?,?,?,?,?)',
-      id,row.n,'original',row.ref,row.fingerprint,row.quote ?? null))
+      id,row.n,'original',row.ref,row.fingerprint,null))
     fresh.forEach((row,i) => run(
       'INSERT INTO inquiry_review_inputs(review,n,phase,ref,fingerprint,quote) VALUES(?,?,?,?,?,?)',
       id,original.length+i+1,'new',row.ref,row.fingerprint,null))
@@ -393,6 +395,9 @@ export function inquiryStore({db, get, all, run, transaction}) {
       const nowStamp = timestamp(now)
       run('UPDATE inquiry_reviews SET state=\'settled\',decision=?,replacement=?,opened=?,token=NULL WHERE id=?',
         reply.decision,reply.decision === 'rewrite' ? reply.question : null,nowStamp,review.id)
+      // A 173 ticket can still contain the old question's quotes. Keep its
+      // dependencies but attribute only this review's actual citations.
+      run('UPDATE inquiry_review_inputs SET quote=NULL WHERE review=?',review.id)
       for (const {n,quote} of reply.citations)
         run('UPDATE inquiry_review_inputs SET quote=? WHERE review=? AND n=?',quote,review.id,n)
       if (reply.decision !== 'rewrite') return status(reply.decision)
@@ -418,7 +423,7 @@ export function inquiryStore({db, get, all, run, transaction}) {
         if (validateProposal({decision:'ask',question,citations},records).status!=='asked')
           throw Error('invalid stored inquiry')
         const latest = reviewInstalled() && get(`SELECT decision,replacement FROM inquiry_reviews
-        WHERE question_id=? AND state='settled' ORDER BY opened DESC,id DESC LIMIT 1`,id)
+        WHERE question_id=? AND state='settled' ORDER BY opened DESC,rowid DESC LIMIT 1`,id)
       const state = latest?.decision === 'abandon' ? 'abandoned' :
         latest?.decision === 'rewrite' ? 'superseded' :
         latest?.decision === 'hold' ? 'held' : 'active'
