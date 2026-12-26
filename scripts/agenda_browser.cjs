@@ -20,14 +20,15 @@ module.exports=async function checkAgenda({folder,fixture,dir,file,cfg,p,host,di
     allowPlanReview:true,allowForgetting:true})
   const admin={...config,paths:{dataDir}}, where=ownerLocation(admin)
   const original='我周六中午去吃火锅', update='我周日中午去吃火锅', sibling='我在画一只小蓝鲸'
+  const linked='窗边有一盆薄荷'
   const at=Date.now()-12000
   const msg=id=>JSON.stringify([c.selfId,'private',c.ownerId,String(id)])
   const seed=openWriter(admin,()=>at)
   try {
-    const saved=seed.save([original,sibling].map((text,i)=>({input:msg(21+i*2),output:msg(22+i*2),at,text})),'fixture',
+    const saved=seed.save([original+'，'+linked,sibling].map((text,i)=>({input:msg(21+i*2),output:msg(22+i*2),at,text})),'fixture',
       {items:[{kind:'fact',source:0,quote:original},{kind:'plan',source:0,quote:original,dueAt:at+3600000},
-        {kind:'fact',source:1,quote:sibling}]},()=>true)
-    assert.equal(saved.fact,2);assert.equal(saved.plan,1)
+        {kind:'fact',source:0,quote:linked},{kind:'fact',source:1,quote:sibling}]},()=>true)
+    assert.equal(saved.fact,3);assert.equal(saved.plan,1)
   } finally {seed.close()}
   c.handoffId='agenda-browser-fixture'
   const db=new DatabaseSync(where.path)
@@ -35,11 +36,17 @@ module.exports=async function checkAgenda({folder,fixture,dir,file,cfg,p,host,di
   const key=random(),secret=random(),forget=random()
   const api=base+'/api/agent-soul-runtime/notebook'
   const book=p.locator('dialog.as-book[open]'), workspace=p.locator('.as-workspace[aria-busy=false]')
-  const inspect=async()=>{
-    await book.locator('.book-quote').filter({hasText:original}).locator('.book-preview').click()
+  const inspect=async(text=original)=>{
+    await book.locator('.book-quote').filter({hasText:text}).locator('.book-preview').click()
     await book.locator('[data-count=plans]').waitFor()
     assert.equal(await book.locator('[data-count=plans]').innerText(),'1')
     assert((await book.locator('.agenda-card').innerText()).includes(original))
+  }
+  const checkRelated=async parent=>{
+    const row=parent.locator('.effect-related')
+    assert.equal(await row.locator('p').textContent(),original)
+    assert.equal(await row.locator('.book-correction span').textContent(),update)
+    assert.match(await row.locator('.book-correction small').textContent(),/人工纠正 · 待核实 · \d{4}-\d\d-\d\d \d\d:\d\d/)
   }
   const unlock=async()=>{
     await book.locator('form:not(.draft-confirm) input[type=password]').fill(key)
@@ -157,21 +164,44 @@ module.exports=async function checkAgenda({folder,fixture,dir,file,cfg,p,host,di
     await sign(secret)
     await book.locator('.agenda-held').waitFor()
     await book.locator('[data-tab=sources]').click()
-    await inspect()
+    // Start with the *other* fact in the message. Its sibling's correction
+    // will also be removed and must remain visible during both review steps.
+    await inspect(linked)
+    await checkRelated(book)
+    await book.locator('[data-mode=correct]').click()
+    await book.locator('[data-book=draft]').click()
+    assert.equal(await book.locator('.draft-checks .book-correction span').textContent(),update)
+    await book.locator('[data-book=discard]').click()
+    await book.locator('[data-mode=forget]').click()
     await book.locator('[data-book=forget-source]').click()
+    await checkRelated(decision)
+    await decision.locator('.effect-related').scrollIntoViewIfNeeded()
+    await shot('agenda-related-mobile')
     await review()
+    await checkRelated(decision)
+    assert.deepEqual(await decision.locator('.decision-confirm .forget-edits p').allTextContents(),[update])
     await decision.locator('input[type=password]').fill(forget)
     await book.locator('[data-book=return-decision]').click()
     assert.equal(await decision.count(),0)
+    await checkRelated(book)
+    assert.equal(db.prepare('SELECT content FROM owner_corrections').get().content,update)
+    assert.equal(db.prepare('SELECT count(*) n FROM owner_revoked').get().n,0)
     await book.locator('[data-book=forget-source]').click()
     await review()
     await sign(secret,403)
     await book.locator('form:not(.draft-confirm) [type=password]').waitFor()
     assert.equal(db.prepare('SELECT count(*) n FROM owner_revoked').get().n,0)
     await p.setViewportSize({width:1250,height:910})
-    await enter();await inspect()
+    await enter();await inspect(linked)
+    await checkRelated(book)
     await book.locator('[data-book=forget-source]').click()
+    await checkRelated(decision)
+    await decision.locator('.effect-related').scrollIntoViewIfNeeded()
+    await shot('agenda-related')
     await review()
+    await checkRelated(decision)
+    assert.match(await decision.locator('.forget-edits strong').innerText(),/1 条人工纠正/)
+    assert.deepEqual(await decision.locator('.forget-edits p').allTextContents(),[update])
     await shot('agenda-forget')
     await sign(forget)
     assert.deepEqual(await book.locator('.book-quote > p').allTextContents(),[sibling])
@@ -183,13 +213,13 @@ module.exports=async function checkAgenda({folder,fixture,dir,file,cfg,p,host,di
     await book.locator('[data-book=lock]').click()
     assert(await p.evaluate(terms=>terms.every(t=>![document.documentElement.innerHTML,
       JSON.stringify([Object.entries(localStorage),Object.entries(sessionStorage)])].some(v=>v.includes(t))),
-      [key,secret,forget,sibling,original,update]))
+      [key,secret,forget,sibling,original,update,linked]))
     await book.locator('[data-book=close]').click()
     await workspace.locator('.ws-cover [data-open-book=journal]').click()
     await unlock()
     await workspace.locator('[data-journal=lock]').waitFor()
     const home=await workspace.locator('.ws-content').innerText()
-    assert(home.includes(sibling) && !home.includes(original) && !home.includes(update))
+    assert(home.includes(sibling) && !home.includes(original) && !home.includes(update) && !home.includes(linked))
     assert.equal(await workspace.locator('.trace-plan').count(),0)
     await p.keyboard.press('Escape')
     assert(!(await workspace.locator('.ws-content').innerText()).includes(sibling))

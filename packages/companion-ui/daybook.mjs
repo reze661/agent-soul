@@ -52,8 +52,7 @@ export function journalView(data,chosen) {
   const latest=quotes.sort((a,b)=>b.at-a.at)
   const pending=plans.filter(p=>p.state!=='held').sort((a,b)=>(a.due??Infinity)-(b.due??Infinity)||b.at-a.at)
   const next=pending.find(p=>p.due && toDay(p.due)>=today) || pending.find(p=>p.due===null) || pending[0]
-  const memory=latest.find(r=>!seen.has(r.correction?.text||r.text) &&
-    (r.correction?.text||r.text)!==next?.text && !visible.some(e=>e.row===r))
+  const memory=latest.find(r=>!seen.has(r.text) && r.text!==next?.text && !visible.some(e=>e.row===r))
   return {today,day,quoteCount:latest.length,planCount:pending.length,repeated:!!next && seen.has(next.text),dates:[...known].sort().reverse(),events,visible,note,profile,memory,next,
     limited:data.truncated||!!data.agenda?.truncated,suspended:!!data.suspended}
 }

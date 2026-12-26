@@ -15,7 +15,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
       <div class="ws-brand"><span>${icon('star',21)}</span>Agent Soul</div>
       <button type="button" class="ws-profile" data-go="character:1"><i class="ws-avatar"></i><span><b>肥鱼</b><small>查看角色</small></span>${icon('arrow',15)}</button>
       <nav class="ws-nav" aria-label="主要栏目">${keys.map(k=>`<button type="button" data-nav="${k}">${icon(k)}<span>${nav[k][0]}</span></button>`).join('')}</nav>
-      <footer><button type="button" data-go="system:3">${icon('star',16)} Agent Soul · 165</button><small>${demo?'离线示例 · 未连接账号':'本机插件 · 查看需授权'}</small></footer>
+      <footer><button type="button" data-go="system:3">${icon('star',16)} Agent Soul · 165.1</button><small>${demo?'离线示例 · 未连接账号':'本机插件 · 查看需授权'}</small></footer>
     </aside>
     <button type="button" class="ws-veil" tabindex="-1" data-drawer="close" aria-label="收起菜单"></button>
     <div class="ws-main">
@@ -124,7 +124,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
       <div class="ws-paper-actions">${available?openMoment('diary',v?.note,'翻开日记'):go('system:1','检查查看权限')}${book('sources','原话与影响预览')}</div></section>
     </div>
     <div class="ws-line ws-recent"><h2>记在心里的事</h2>${go('memory:1','查看记忆')}</div>
-    <div class="ws-tiles">${tile('sources','memory','你说过',m,m?.correction?.text||m?.text||(v?.quoteCount?v.quoteCount+' 段可核验的原话':v?'还没有可核验的原话':'从原话看相关的记忆'),m?.correction?'人工纠正 · 待核实':m?shortDate(dateAt(m.at))+' · 原话':'查看来源')}${tile('people','people','关于你',person,person?.text||(v?'暂时没有可展示的印象':'读一读关于你的印象'),person?'已复核的主人印象':'人物与关系')}${plan}</div>`
+    <div class="ws-tiles">${tile('sources','memory','你说过',m,m?.text||(v?.quoteCount?v.quoteCount+' 段可核验的原话':v?'还没有可核验的原话':'从原话看相关的记忆'),m?.correction?'原话 · 后来有纠正':m?shortDate(dateAt(m.at))+' · 原话':'查看来源')}${tile('people','people','关于你',person,person?.text||(v?'暂时没有可展示的印象':'读一读关于你的印象'),person?'已复核的主人印象':'人物与关系')}${plan}</div>`
   }
   function activity(){
     const v=viewFor(selectedDay)
@@ -211,7 +211,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
   function system(){
     if(sub===1)return ''
     if(sub===2)return card('界面',item('photo','首页背景','在 Q 版与拟人版之间选择，头像同步更新。','','data-bg-open')+item('restore','本机偏好','仅保存内置背景编号。浏览器禁用存储时，选择只在本次页面生效。'))
-    return card('关于此界面',item('star','Agent Soul 165',demo?'离线示例使用虚构内容，不连接账号或模型。':'当前为插件主界面。状态来自宿主，查看私人资料需要独立授权。')+item('system','模块管理','进入接入检查查看权限、状态及临时暂停选项。','','data-go="system:1"')+item('memory','资料来源','只有通过来源与访问核验的内容才可查看。未接入的功能不使用示例填充。','','data-go="memory:1"'))
+    return card('关于此界面',item('star','Agent Soul 165.1',demo?'离线示例使用虚构内容，不连接账号或模型。':'当前为插件主界面。状态来自宿主，查看私人资料需要独立授权。')+item('system','模块管理','进入接入检查查看权限、状态及临时暂停选项。','','data-go="system:1"')+item('memory','资料来源','只有通过来源与访问核验的内容才可查看。未接入的功能不使用示例填充。','','data-go="memory:1"'))
   }
   function draw(){
     for(const btn of root.querySelectorAll('[data-nav]'))btn.setAttribute('aria-pressed',String(btn.dataset.nav===page))

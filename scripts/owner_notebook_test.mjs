@@ -1,7 +1,7 @@
 // Offline fixtures only. Exercise the production migration and writer paths.
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -9,7 +9,8 @@ import { DatabaseSync } from 'node:sqlite'
 const root = resolve(process.argv[2] || fileURLToPath(new URL('..', import.meta.url)))
 const load = name => import(pathToFileURL(join(root, 'packages/core-memoryd', name + '.mjs')))
 const { stageOwner, transitionOwner } = await load('owner-migration')
-const { factProof, readNotebookIndex, readOwnerImpact, readOwnerNotes } = await load('owner-notebook')
+const { factProof, readCorrectionSnapshot, readNotebookIndex, readOwnerImpact, readOwnerNotes } = await load('owner-notebook')
+const { checkCorrectionSnapshot } = await load('owner-correction')
 const { openWriter, ownerLocation } = await load('owner-writer')
 const { ensureMemorydSchema } = await load('schema')
 
@@ -43,10 +44,10 @@ function migrateFixture() {
     ownerId: '10', selfId: '2', ownerRef: 'sample', character: 'legacy', bindingVerified: true,
   }
   writeFileSync(old.queuePath, '')
+  const plans = 'v2_' + hash('qq/v2/private:10').slice(0, 32) + '_open_loops'
   const src = new DatabaseSync(old.path)
   try {
     ensureMemorydSchema(src)
-    const plans = 'v2_' + hash('qq/v2/private:10').slice(0, 32) + '_open_loops'
     src.exec(`
       ALTER TABLE memory_tombstones RENAME COLUMN created_at TO at;
       ALTER TABLE open_loops RENAME TO ${plans};
@@ -94,6 +95,47 @@ function migrateFixture() {
   c.handoffId = stage.id
   denied(cfg)
   transitionOwner(offline, old, stage.id, 'activate')
+  checkPassiveCorrection(old, plans)
+}
+
+function checkPassiveCorrection(old, plans) {
+  // A complete fact can be corrected even when its duplicate follow-up has no due time.
+  const dataDir = mkdtempSync(join(dir, 'passive-'))
+  const source = { ...old, path: join(dataDir, 'old.sqlite') }
+  copyFileSync(old.path, source.path)
+  const src = new DatabaseSync(source.path)
+  try {
+    src.exec(`UPDATE memories SET status='retired' WHERE id='hidden-5';
+      UPDATE ${plans} SET due_at=NULL WHERE id='plan-1'`)
+  } finally { src.close() }
+  const offline = withSettings({ ownerWriter: 'agent-soul', paused: true, handoffId: '' })
+  offline.paths = { dataDir }
+  const { id } = stageOwner(offline, source)
+  transitionOwner(offline, source, id, 'activate')
+  const live = withSettings({ ownerWriter: 'agent-soul', deliveryEnabled: true, allowReflection: true,
+    handoffId: id, notebook: { ...c.notebook, allowCorrections: true } })
+  live.paths = { dataDir }
+  const db = new DatabaseSync(ownerLocation(live).path, { readOnly: true })
+  try {
+    assert.deepEqual(db.prepare("SELECT kind FROM owner_artifact WHERE kind IN ('fact-proof','plan-proof')").all()
+      .map(row => row.kind), ['fact-proof'])
+  } finally { db.close() }
+  const writer = openWriter(live, () => now)
+  try {
+    const secret = randomBytes(32), legacy = { diary: [], people: [] }
+    const { ref } = readNotebookIndex(live, now, secret).memories.find(row => row.text === migrated.text)
+    const evidence = readCorrectionSnapshot(live, now, secret, ref)
+    const { digest } = checkCorrectionSnapshot(secret, c.revision, evidence, legacy)
+    const recall = () => writer.reader.read(live.channels.onebot, '电影', now)
+    assert.deepEqual(recall().plans, [migrated.text])
+    const content = '后天下午去看电影'
+    assert(writer.correct({ secret, revision: c.revision, ref, digest, content, legacy, confirmed: true }, () => true).ok)
+    const result = recall()
+    assert.deepEqual(result.plans, [])
+    assert.deepEqual(result.memories, [content])
+    assert.deepEqual(result.uncertain, [0])
+    console.log('PASS migrated fact correction remains uncertain when the duplicate plan lacks proof')
+  } finally { writer.close() }
 }
 
 function save(writer, n, texts, at) {

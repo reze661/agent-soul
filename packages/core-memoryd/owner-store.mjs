@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
 import { dirname, isAbsolute } from 'node:path'
 
-import { eligiblePlans } from './owner-agenda.mjs'
+import { eligiblePlans, heldPlanFacts } from './owner-agenda.mjs'
 import { checkRetention } from './owner-retention.mjs'
 import { rank, unsafe } from './owner-match.mjs'
 import { reviewState } from './owner-plan-proof.mjs'
@@ -146,7 +146,9 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
           try {
             if (!authorized()) throw Error('inactive handoff')
             function* correctedFacts() {
+              const held=native && heldPlanFacts(db,identity,handoff,now)
               for (const row of facts.iterate(params)) {
+                if (held && held.has(row.id)) continue
                 if (row.correction_id!==null) {
                   if (row.correction_version!==1 || !validCorrectionContent(row.correction_text) ||
                       !Number.isSafeInteger(row.correction_at) || row.correction_at<row.at || row.correction_at>now) continue

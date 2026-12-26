@@ -200,6 +200,28 @@ module.exports=async function checkNotebook({folder,fixture,dir,file,cfg,p,host,
   await book.locator('[role=alert]').filter({hasText:'已自动锁定'}).waitFor()
   await clean()
   await press('close')
+  // Previous-day correction. The heading "你说过" needs verbatim evidence,
+  // even when the same row also has a more recent manual assertion.
+  const withCorrection=async route=>{
+    const records=await (await route.fetch()).json()
+    assert.equal(records.memories.length,1)
+    records.memories[0].correction={at:spoken+1000,text:proposed}
+    await route.fulfill({json:records})
+  }
+  await p.route(post,withCorrection)
+  try {
+    await unlockJournal()
+    const sourceTile=workspace.locator('.ws-tile[data-open-book=sources]')
+    assert.equal(await sourceTile.locator('strong').textContent(),quote)
+    assert.match(await sourceTile.locator('small').textContent(),/原话.*纠正/)
+    assert(!(await sourceTile.innerText()).includes(proposed))
+    await sourceTile.screenshot({path:join(fixture,'journal-original.png')})
+    await sourceTile.click()
+    await book.locator('.book-quote:focus').waitFor()
+    assert.equal(await book.locator('.book-quote > p').textContent(),quote)
+    assert.equal(await book.locator('.book-correction span').textContent(),proposed)
+    await press('close');await clean()
+  } finally {await p.unroute(post,withCorrection)}
   const simulated=async route=>{
     const response=await route.fetch()
     const records=await response.json()

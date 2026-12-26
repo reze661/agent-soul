@@ -4,21 +4,74 @@ import {join,resolve} from 'node:path'
 import {tmpdir} from 'node:os'
 import {spawnSync} from 'node:child_process'
 import {DatabaseSync} from 'node:sqlite'
-import {fileURLToPath} from 'node:url'
+import {fileURLToPath,pathToFileURL} from 'node:url'
 import {shareFixture} from './share_fixture.mjs'
 const root=resolve(process.argv[2] || fileURLToPath(new URL('..',import.meta.url)))
+const load=file=>import(pathToFileURL(join(root,'packages',file)))
+const {createInbox}=await load('channels/core-protocol/ingress.mjs')
+const {OwnerContext}=await load('channels/core-protocol/owner-context.mjs')
+const {startInitiative}=await load('initiative/scheduler.mjs')
 const home=mkdtempSync(join(tmpdir(),'share-personal-')), baseTime=Date.UTC(2026,11,25,3)
 let time=baseTime
 const now=()=>time
 const fixtures=[]
-async function fixture(){
-  const f=await shareFixture(root,mkdtempSync(join(home,'case-')),now)
+async function fixture(clock=now){
+  const f=await shareFixture(root,mkdtempSync(join(home,'case-')),clock)
   fixtures.push(f)
   f.c.initiative.mode='deliver'
   return f
 }
 const list=(s,key)=>s.personalReview(key).cards
 const act=(s,key,action='approve',index=0)=>s.personalReview(key,{action,ref:list(s,key)[index].ref})
+async function checkInitiative(mode,expected) {
+  let clock=baseTime
+  const now=()=>clock
+  const x=await fixture(now),{cfg,c,keys}=x
+  c.initiative.follow=false
+  const social=x.start(),inbox=createInbox({now}),ownerContext=new OwnerContext(cfg,null,now)
+  const guardUrl='http://fixture.invalid',realFetch=globalThis.fetch,gates=[],sends=[]
+  const app={cfg,guardUrl,ownerContext,async running(){return true}}
+  let scheduler,asked
+  try {
+    globalThis.fetch=async(url,options)=>{
+      gates.push({url,body:options?.body})
+      return Response.json({allowed:true})
+    }
+    scheduler=startInitiative(app,{now,automatic:false,url:()=>guardUrl,social,
+      send:async(action,params)=>{
+        // A question selected before dispatch must lose the claim even before the receipt arrives.
+        sends.push({action,params,askedClaim:asked?.claim()})
+        return mode==='unknown'?null:{status:'ok',retcode:0,data:{message_id:851}}
+      }})
+    const owner=Number(c.ownerId)
+    const t=inbox({self_id:Number(c.selfId),user_id:owner,sender:{user_id:owner},message_id:902,post_type:'message',
+      message_type:'private',sub_type:'friend',message:'今天午饭吃得很香',time:Math.floor(now()/1000)},()=>c)
+    scheduler.incoming(t)
+    ownerContext.begin(t)
+    assert(ownerContext.confirm(t,'听着就饿了',903,t.wasRecalled))
+    scheduler.confirmed(t)
+    const card=x.add([x.source(0,107),x.source(1,109)])
+    assert(act(social,keys[0]))
+    if(mode!=='missing') assert(act(social,keys[1]))
+    if(mode==='withdraw') assert(act(social,keys[0],'withdraw'))
+    clock+=46*60000
+    const dispatch=expected!=='waiting'
+    asked=social.story(false)
+    assert.equal(!!asked,dispatch,mode)
+    assert.equal(await scheduler.tick(),expected,mode)
+    assert.equal(await scheduler.tick(),dispatch?'idle':'waiting',mode)
+    assert.deepEqual(sends,dispatch?[{action:'send_private_msg',params:{user_id:owner,message:card.text,auto_escape:true},
+      askedClaim:false}]:[],mode)
+    assert.deepEqual(gates.map(g=>g.url),dispatch?[guardUrl+'/v1/brain/outbound-gate']:[],mode)
+    if(dispatch) assert.deepEqual(JSON.parse(gates[0].body),{channel:'onebot',target:'onebot:'+c.selfId+':private:'+c.ownerId})
+    assert(!social.story(false)&&!social.story(true),mode)
+  } finally {
+    globalThis.fetch=realFetch
+    scheduler?.stop()
+    ownerContext.reset()
+    x.stop()
+  }
+}
 try {
   const f=await fixture()
   const {policy,c,group,members,keys,save,file,source,add}=f
@@ -160,6 +213,9 @@ try {
   } finally {db.exec('ROLLBACK');db.close()}
   ls=locked.start();assert(!ls.story(false));assert.equal(ls.status().state,'unavailable')
   console.log('PASS failed withdrawal leaves sharing blocked across restart')
+  for(const [mode,expected] of [['missing','waiting'],['approve','sent'],['withdraw','waiting'],['unknown','uncertain']])
+    await checkInitiative(mode,expected)
+  console.log('PASS v2 scheduler requires all votes, respects withdrawal, and blocks repeat or competing claims even with an unknown receipt')
 } finally {
   for(const f of fixtures)f.stop()
   rmSync(home,{recursive:true,force:true})

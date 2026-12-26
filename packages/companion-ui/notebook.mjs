@@ -151,9 +151,16 @@ export function createNotebook(root,api,demo,css,matchesPlanTime,workspace=null)
   }
   function showCorrection(card,r) {
     if (!r.correction) return
-    const note=add(card,'div','book-correction','')
+    const note=add(card,'span','book-correction','')
     add(note,'small','','人工纠正 · 待核实 · '+stamp(r.correction.at))
     add(note,'span','',r.correction.text)
+  }
+  function showRelated(parent) {
+    for (const other of data.memories) {
+      if (!impact.related.includes(other.ref)) continue
+      if (other.correction) showCorrection(entry(parent,source(other,true),other.text,'effect-related'),other)
+      else add(parent,'p','effect-related',other.text)
+    }
   }
   // Only search the current validated snapshot. Rebuild hits when a poll changes it.
   function searchResults() {
@@ -307,6 +314,9 @@ export function createNotebook(root,api,demo,css,matchesPlanTime,workspace=null)
       forget:'同一条消息产生的记忆、纠正、原话片段及相关记录会一起失效。页面无法撤销。平台聊天和历史备份仍会保留。'
     }[d.action]
   }
+  function affectedCorrections() {
+    return data.memories.filter(r=>r.correction && (r.ref===selected || impact.related.includes(r.ref)))
+  }
   function paintDecision(paper) {
     const d=choice, forget=d.action==='forget'
     const box=add(paper,'section','book-decision','')
@@ -317,8 +327,8 @@ export function createNotebook(root,api,demo,css,matchesPlanTime,workspace=null)
     if (forget) {
       showCorrection(entry(box,'选中的原话',d.row.text,'book-selected'),d.row)
       const c=impact.counts
-      add(box,'p','agenda-revised',c.facts+' 条记忆、'+c.quotes+' 段原话、'+c.plans+' 条未结约定、'+c.closedPlans+' 条已结约定、'+c.expressions+' 条表达、'+c.minds+' 条心境')
-      for (const other of data.memories) if (impact.related.includes(other.ref)) add(box,'p','effect-related',other.text)
+      add(box,'p','agenda-revised',c.facts+' 条记忆、'+affectedCorrections().length+' 条人工纠正、'+c.quotes+' 段原话、'+c.plans+' 条未结约定、'+c.closedPlans+' 条已结约定、'+c.expressions+' 条表达、'+c.minds+' 条心境')
+      showRelated(box)
       for (const p of impact.agenda?.plans||[]) planCard(box,p,false)
       if (impact.legacy.configured) add(box,'p','book-note','已审核的旧日记和人物印象将暂停展示，需另行重新审核。旧资料原件不会被修改。')
     } else planCard(box,d.row,false)
@@ -362,7 +372,16 @@ export function createNotebook(root,api,demo,css,matchesPlanTime,workspace=null)
     box.autocomplete='off'
     add(box,'strong','',actionNames[d.action]+(d.due?' · '+stamp(d.due)+' UTC+8':''))
     if (d.action==='move') add(box,'p','agenda-revised',d.row.updated)
-    if (d.action==='forget') add(box,'p','agenda-revised','整条来源 · '+d.row.text+'（含 '+impact.counts.facts+' 条记忆、'+impact.counts.plans+' 条未结约定）')
+    if (d.action==='forget') {
+      const edits=affectedCorrections()
+      add(box,'p','agenda-revised','整条来源 · '+d.row.text+'（含 '+impact.counts.facts+' 条记忆、'+impact.counts.plans+' 条未结约定）')
+      // Focusing the key field can scroll the source list out of view.
+      if (edits.length) {
+        const summary=add(box,'div','forget-edits','')
+        add(summary,'strong','','还将一并遗忘 '+edits.length+' 条人工纠正')
+        for (const row of edits) add(summary,'p','',row.correction.text)
+      }
+    }
     const label=add(box,'label','confirm-key',d.action==='forget'?'独立遗忘密钥':'独立纠正密钥')
     const pass=add(label,'input','','')
     pass.type='password';pass.autocomplete='off';pass.required=true;pass.maxLength=128;pass.spellcheck=false
@@ -488,24 +507,26 @@ export function createNotebook(root,api,demo,css,matchesPlanTime,workspace=null)
     for (const p of impact.agenda?.plans||[]) planCard(box,p,false)
     const scope=add(box,'div','draft-checks','')
     const c=impact.counts
-    const labels=['我已对照原话，核实说话人和时间。']
-    for (const ref of impact.related) {
-      const item=data.memories.find(m=>m.ref===ref)
-      labels.push('保留同源记忆「'+item.text+'」')
-    }
-    const summary=[['plans','条未结约定'],['closedPlans','条已结约定'],['expressions','条表达'],['minds','条心境']]
-      .filter(([k])=>c[k]).map(([k,name])=>c[k]+' '+name).join('、')
-    if (summary) labels.push('我知道还有 '+summary+'，需要另行核对。'+(c.plans && canApply?'同一来源的未结约定会先暂停。':''))
-    if (impact.legacy.configured) labels.push('旧日记和人物印象要单独核对。')
-    labels.push(canApply?'只纠正选中的一条，保留原话和其他记录。':'只核对这份草稿，保留原话和其他记录。')
-    const checks=labels.map(text=>{
+    const checks=[]
+    function addCheck(text,other) {
       const line=add(scope,'label','','')
       const input=add(line,'input','','')
       input.type='checkbox'
       input.autocomplete='off'
-      add(line,'span','',text)
-      return input
-    })
+      const caption=add(line,'span','',text)
+      if (other) showCorrection(caption,other)
+      checks.push(input)
+    }
+    addCheck('我已对照原话，核实说话人和时间。')
+    for (const ref of impact.related) {
+      const item=data.memories.find(m=>m.ref===ref)
+      addCheck('保留同源记忆「'+item.text+'」'+(item.correction?'及其人工纠正。':''),item)
+    }
+    const summary=[['plans','条未结约定'],['closedPlans','条已结约定'],['expressions','条表达'],['minds','条心境']]
+      .filter(([k])=>c[k]).map(([k,name])=>c[k]+' '+name).join('、')
+    if (summary) addCheck('我知道还有 '+summary+'，需要另行核对。'+(c.plans && canApply?'同一来源的未结约定会先暂停。':''))
+    if (impact.legacy.configured) addCheck('旧日记和人物印象要单独核对。')
+    addCheck(canApply?'只纠正选中的一条，保留原话和其他记录。':'只核对这份草稿，保留原话和其他记录。')
     const foot=add(box,'div','draft-actions','')
     const status=add(foot,'div','draft-status','')
     status.setAttribute('role','status')
@@ -681,7 +702,7 @@ export function createNotebook(root,api,demo,css,matchesPlanTime,workspace=null)
     const correcting=mode==='correct'
     const note=correcting
       ? '只纠正这条记忆时，需逐项核对同一来源的其他记录。这里不会改写原话，也不会替换其他内容。'
-      : '按现有遗忘规则，整条来源消息下的记忆会一起失效。下方统计包含你选中的这一条。'
+      : '整条来源消息下的记忆及其人工纠正会一起失效。下方统计包含你选中的这一条。'
     add(paper,'p','book-note effect-note',note)
     if (correcting && canDraft) {
       const launch=add(paper,'div','draft-launch','')
@@ -714,8 +735,7 @@ export function createNotebook(root,api,demo,css,matchesPlanTime,workspace=null)
       add(paper,'p','book-note','部分约定缺少可核验的完整原话，不能执行整条遗忘。')
     if (c.facts>1) {
       add(paper,'h4','',correcting?'还需核对的同源记忆':'会同时失效的其他记忆')
-      for (const other of data.memories) if (impact.related.includes(other.ref))
-        add(paper,'p','effect-related',other.text)
+      showRelated(paper)
       if (impact.unlisted) add(paper,'p','book-note','还有同源记忆不在当前可见列表内，只计入数量。')
     }
     if (!correcting && canForget) {

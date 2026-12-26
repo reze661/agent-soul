@@ -73,6 +73,18 @@ async function opportunity(time=now+5*hour,msg='今天天气不错') {
     return await scheduler.tick()
   } finally {scheduler.stop();context.reset()}
 }
+function chat(query) {
+  // Inspect what would actually be sent, with no recent turns or model call.
+  const clock=()=>now+5*hour
+  const context=new OwnerContext(cfg,writer.reader,clock)
+  try {
+    const t=createInbox({now:clock})({post_type:'message',message_type:'private',sub_type:'friend',
+      self_id:42,user_id:10,sender:{user_id:10},message_id:9123,time:clock()/1000,message:query},()=>c)
+    const turn=context.begin(t)
+    assert.equal(turn.summary.recentTurns,0)
+    return turn
+  } finally {context.reset()}
+}
 function offline(value){c.paused=value;c.deliveryEnabled=!value}
 const read=(q,t=now+5*hour)=>writer.reader.read(c,q,t)
 try {
@@ -92,6 +104,47 @@ try {
   assert.equal(await opportunity(),'shadow-plan')
   assert.deepEqual(read('火锅').plans,[sat])
   assert.equal(impact(sat).agenda.plans[0].text,sat)
+  const pendingRecall=read('火锅')
+  assert(chat('你还记得火锅吗').systemPrompt.includes(sat))
+  assert(commit(request('pause',sat)).ok)
+  assert(!pendingRecall.valid() && !pendingRecall.retained())
+  const paused=chat('你还记得火锅吗')
+  assert.equal(paused.summary.plans,0)
+  assert.equal(paused.summary.memoryHits,0)
+  assert(!paused.systemPrompt.includes(sat))
+  assert.equal(await opportunity(),'waiting')
+  assert(refs().some(r=>r.text===sat))
+  end();start()
+  assert.deepEqual(read('火锅').memories,[])
+  assert.deepEqual(read('火锅',now+21*24*hour).memories,[])
+  assert(commit(request('keep',sat)).ok)
+  assert.deepEqual(read('火锅').memories,[sat])
+  // Two inputs in one batch. A different clause must stay readable and an
+  // identical statement on another input must not inherit this plan's pause.
+  const picnic='周末去野餐', trip='我周三去旅行', color='我喜欢蓝围巾', pet='我养了金鱼'
+  writer.save([input(31,[trip,color,pet,picnic].join('，')),input(33,picnic)],c.sessionId,
+    {items:[fact(trip),plan(trip),fact(color),fact(pet),fact(picnic),plan(picnic,1)]},()=>true)
+  assert(commit(request('pause',picnic)).ok)
+  assert.deepEqual(read('野餐').memories,[picnic])
+  assert(correct(color,'我喜欢紫围巾').ok)
+  assert.equal(find(trip).state,'held')
+  assert.deepEqual(read('旅行').memories,[])
+  assert.deepEqual(read('金鱼').memories,[pet])
+  assert.deepEqual(read('野餐').memories,[picnic])
+  assert.deepEqual(read('紫围巾').memories,['我喜欢紫围巾'])
+  assert(commit(request('keep',trip)).ok)
+  assert.deepEqual(read('旅行').memories,[trip])
+  const revisedTrip='我周四去旅行'
+  assert(correct(trip,revisedTrip).ok)
+  assert.deepEqual(read('旅行').memories,[revisedTrip])
+  assert(commit(request('move',trip,now+5*24*hour)).ok)
+  assert(commit(request('pause',trip)).ok)
+  assert.deepEqual(read('旅行').memories,[])
+  assert(correct(pet,'我养了锦鲤').ok)
+  assert.deepEqual(read('旅行').memories,[])
+  assert.deepEqual(read('锦鲤').memories,['我养了锦鲤'])
+  assert(writer.revokeMessage(key(31)));assert(writer.revokeMessage(key(33)))
+  console.log('PASS paused plan cannot re-enter a new owner prompt as a fact, across restart, unrelated correction and exact-source isolation')
   const stale=request('pause',sat)
   const beforeRead=read('火锅')
   assert.equal(correct(sat,sun).ok,true)
@@ -133,6 +186,7 @@ try {
   assert.equal(db.prepare("SELECT title FROM open_loops WHERE title=?").get(sat).title,sat)
   assert.equal(commit(request('pause',sat)).ok,true)
   assert.equal(await opportunity(now+29*hour),'waiting')
+  assert.deepEqual(read('火锅',now+29*hour).memories,[])
   assert.equal(commit(request('keep',sat)).ok,true)
   assert.equal(await opportunity(),'shadow-plan')
   assert.equal(commit(request('cancel',sat)).ok,true)

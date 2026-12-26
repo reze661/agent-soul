@@ -84,6 +84,45 @@ export function planInspector(db,identity,handoff,now) {
   return inspect
 }
 
+// A single owner clause may have been stored as both a fact and a follow-up.
+// Suppress only that duplicate from recall, never the whole input or a matching
+// phrase on a different input. Include old plans outside the topic time window.
+export function heldPlanFacts(db,identity,handoff,now) {
+  const excluded=new Set()
+  if (!has(db,'owner_artifact')) return excluded
+  const reviews=has(db,'owner_plan_reviews'), edits=has(db,'owner_corrections')
+  const affected=[]
+  if (reviews) affected.push('SELECT plan_id FROM owner_plan_reviews')
+  if (edits) affected.push(`
+    SELECT a.item AS plan_id FROM owner_corrections c
+    JOIN owner_artifact f ON f.kind='fact' AND f.item=c.memory_id
+    JOIN owner_artifact a ON a.batch=f.batch AND a.source=f.source AND a.kind='plan'`)
+  if (!affected.length) return excluded
+  // A manual correction has its own evidence, independent of whether an
+  // imported plan is provable. Leave validation of that new wording to the
+  // fact reader, except when the owner explicitly paused this plan.
+  const corrected=edits?'EXISTS (SELECT 1 FROM owner_corrections WHERE memory_id=m.id)':'0'
+  const paused=reviews?"EXISTS (SELECT 1 FROM owner_plan_reviews WHERE plan_id=p.id AND decision='pause')":'0'
+  const duplicates=db.prepare(`
+    WITH affected AS (${affected.join(' UNION ')})
+    SELECT p.id AS plan,m.id AS fact
+    FROM affected JOIN open_loops p ON p.id=affected.plan_id
+    JOIN owner_artifact a ON a.kind='plan' AND a.item=p.id
+    JOIN owner_artifact f ON f.batch=a.batch AND f.source=a.source AND f.kind='fact'
+    JOIN memories m ON m.id=f.item AND m.content=p.title
+    WHERE p.status='open' AND p.closed_at IS NULL AND p.source_channel_id=?
+      AND p.kind='followup' AND p.source IN ('migration','reflect')
+      AND (NOT ${corrected} OR ${paused})`)
+  let inspect
+  const channel=['onebot',identity.selfId,'private',identity.ownerId].join(':')
+  for (const {plan,fact} of duplicates.iterate(channel)) {
+    inspect??=planInspector(db,identity,handoff,now)
+    const info=inspect(plan)
+    if (!info || info.state==='held') excluded.add(fact)
+  }
+  return excluded
+}
+
 // Pass unmodified legacy rows through the original eligibility checks.
 // Undefined means untouched. Null means affected but no longer provable.
 export function eligiblePlans(db,identity,handoff,now) {
