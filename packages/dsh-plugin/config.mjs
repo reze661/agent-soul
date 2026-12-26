@@ -116,6 +116,9 @@ export function readRuntime(path,env=process.env) {
   if (c.readOwnerStore && existsSync(location.path))need(lstatSync(location.path).isFile(),'missing_store')
   if (c.readOwnerStore && (!writer || c.handoffId))need(existsSync(cfg.paths.memorydDb),'missing_store')
   need(typeof c.quickFollow==='boolean' && typeof c.socialPolicyPath==='string','group_consent')
+  if (!Object.hasOwn(c,'individualReview')) c.individualReview=false
+  need(typeof c.individualReview==='boolean' && (!c.individualReview ||
+    (live && c.allowedGroups.length>0 && !!c.socialPolicyPath)),'group_consent')
   if (c.socialPolicyPath) {
     const path=c.socialPolicyPath
     need(isAbsolute(path) && !/^[/\\]{2}/.test(path) && /\.json$/i.test(path),'group_consent')

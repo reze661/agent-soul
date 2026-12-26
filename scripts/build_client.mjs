@@ -5,6 +5,7 @@ import {createWorkspace} from '../packages/companion-ui/workspace.mjs'
 import {paths,nav} from '../packages/companion-ui/navigation.mjs'
 import {matchesPlanTime} from '../packages/initiative/policy.mjs'
 import {createNotebook} from '../packages/companion-ui/notebook.mjs'
+import {createShareReview} from '../packages/companion-ui/share-review.mjs'
 import {createGallery} from '../packages/companion-ui/backgrounds.mjs'
 function read(name,encoding) {
   const url=new URL('../packages/'+name,import.meta.url)
@@ -21,8 +22,12 @@ export function buildClient(){
   if(client.split(mark).length!==2)throw Error('check notebook insertion point')
   const bookCss=read('companion-ui/notebook.css','utf8')
   const src=client.replace(mark,()=>'(root,api,demo,workspace)=>('+createNotebook.toString()+')(root,api,demo,'+JSON.stringify(bookCss)+','+matchesPlanTime.toString()+',workspace)')
+  const share='/* EMBED_SHARE */ null'
+  if(src.split(share).length!==2)throw Error('check share insertion point')
+  const shareCss=read('companion-ui/share-review.css','utf8')
+  const reviewed=src.replace(share,()=>'(root,api,demo)=>('+createShareReview.toString()+')(root,api,demo,'+JSON.stringify(shareCss)+')')
   const marker='/* EMBED_GALLERY */ null'
-  if(src.split(marker).length!==2)throw Error('check gallery insertion point')
+  if(reviewed.split(marker).length!==2)throw Error('check gallery insertion point')
   const images={}
   for(const id of ['chibi','portrait']){
     const png=read('companion-ui/'+id+'.png')
@@ -30,5 +35,5 @@ export function buildClient(){
     images[id]='data:image/png;base64,'+png.toString('base64')
   }
   const css=read('companion-ui/gallery.css','utf8')
-  return src.replace(marker,()=> '('+createGallery.toString()+')('+JSON.stringify(images)+','+JSON.stringify(css)+')')
+  return reviewed.replace(marker,()=> '('+createGallery.toString()+')('+JSON.stringify(images)+','+JSON.stringify(css)+')')
 }

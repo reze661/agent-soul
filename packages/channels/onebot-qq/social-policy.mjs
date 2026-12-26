@@ -88,14 +88,22 @@ function safeStory(text) {
   return !blocked.some(pattern => pattern.test(compact))
 }
 
+const label=s=>typeof s==='string' && /^[\p{Script=Han}a-zA-Z0-9·_-]{2,24}$/u.test(s) &&
+  !/\d{4}/.test(s.normalize('NFKC')) && /[\p{Script=Han}a-zA-Z]/u.test(s)
+export const personalKeyHash=key=>typeof key==='string' && /^asr1_[0-9a-f]{64}$/.test(key)
+  ? createHash('sha256').update('agent-soul/share-review/v1\0'+key,'utf8').digest('hex') : ''
 function validate(policy) {
-  exact(policy, ['schema', 'enabled', 'revision', 'policyRevision', 'selfId', 'ownerId', 'sessionId', 'groups'])
-  requireValid(policy.schema === 1 && policy.enabled === true && version(policy.revision) &&
+  const personal=policy?.schema===2, hashes=new Set()
+  const names=personal?['label']:[]
+  exact(policy, ['schema', 'enabled', 'revision', 'policyRevision', 'selfId', 'ownerId', 'sessionId', 'groups',...(personal?['recipient']:[])])
+  requireValid((policy.schema === 1 || (personal && label(policy.recipient))) && policy.enabled === true && version(policy.revision) &&
     binding(policy.policyRevision) && binding(policy.sessionId) && validId(policy.selfId) &&
     validId(policy.ownerId) && policy.ownerId !== policy.selfId)
   unique(policy.groups, 'id')
+  if (personal) unique(policy.groups,'label')
   for (const group of policy.groups) {
-    exact(group, ['id', 'version', ...rights, 'ownerIsMember', 'members', 'cards'])
+    exact(group, ['id', 'version', ...rights, 'ownerIsMember', 'members', 'cards',...names])
+    if (personal) {requireValid(label(group.label));unique(group.members,'label')}
     requireValid(validId(group.id) && version(group.version) && typeof group.ownerIsMember === 'boolean' &&
       rights.every(k => typeof group[k] === 'boolean'))
     unique(group.members, 'id')
@@ -103,12 +111,19 @@ function validate(policy) {
     requireValid(group.members.length <= 64 && group.cards.length <= 32)
     const members = new Set()
     for (const m of group.members) {
-      exact(m, ['id', 'version', 'from', 'until', ...rights, 'approved'])
+      exact(m, ['id', 'version', 'from', 'until', ...rights, ...(personal?['label','reviewKeyHash']:['approved'])])
+      if (personal) {
+        requireValid(label(m.label) && typeof m.reviewKeyHash==='string')
+        if (m.share) {
+          requireValid(m.id!==policy.ownerId && /^[0-9a-f]{64}$/.test(m.reviewKeyHash) && !hashes.has(m.reviewKeyHash))
+          hashes.add(m.reviewKeyHash)
+        } else requireValid(m.reviewKeyHash==='' && !m.proactive)
+      }
       requireValid(validId(m.id) && m.id !== policy.selfId && version(m.version) &&
         stamp(m.from) && stamp(m.until) && m.from < m.until &&
-        rights.every(k => typeof m[k] === 'boolean') && Array.isArray(m.approved) &&
+        rights.every(k => typeof m[k] === 'boolean') && (personal || (Array.isArray(m.approved) &&
         m.approved.every(d => typeof d === 'string' && /^[a-f0-9]{64}$/.test(d)) &&
-        new Set(m.approved).size === m.approved.length)
+        new Set(m.approved).size === m.approved.length)))
       members.add(m.id)
     }
     for (const card of group.cards) {
@@ -134,7 +149,7 @@ export function readDraft(path) {
 
 export function readPolicy(path, c) {
   const p = readDraft(path)
-  requireValid(c && p.policyRevision === c.revision && p.sessionId === c.sessionId &&
+  requireValid(c && (c.individualReview===true ? p.schema===2 : p.schema===1) && p.policyRevision === c.revision && p.sessionId === c.sessionId &&
     p.selfId === c.selfId && p.ownerId === c.ownerId &&
     c.participantsInformed === true && c.allowModelProcessing === true && c.allowOwnerContext === true &&
     Array.isArray(c.allowedPrivateUsers) && c.allowedPrivateUsers.includes(p.ownerId) &&
@@ -145,7 +160,8 @@ export function readPolicy(path, c) {
 // Fixed field order makes object key order immaterial. Source order is part
 // of the reviewed story. Other cards, unrelated people and approvals are not.
 export function cardDigest(policy, group, card) {
-  const grant = entry => [entry.id, entry.version, ...rights.map(k => entry[k])]
+  const grant = entry => [entry.id, entry.version, ...rights.map(k => entry[k]),
+    ...(policy.schema===2?[entry.label,entry.reviewKeyHash??null]:[])]
   const members = new Map(group.members.map(m => [m.id, m]))
   const sources = card.sources.map(({ userId, messageId }) => {
     const m = members.get(userId)
@@ -155,6 +171,10 @@ export function cardDigest(policy, group, card) {
   const fields = ['onebot-social-card-v1', policy.schema, policy.enabled, policy.revision,
     policy.policyRevision, policy.selfId, policy.ownerId, policy.sessionId,
     grant(group), group.ownerIsMember, card.id, sources, card.text, card.until, card.active]
+  if (policy.schema===2) {
+    fields[0]='onebot-social-card-v2'
+    fields.push(policy.recipient)
+  }
   return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 

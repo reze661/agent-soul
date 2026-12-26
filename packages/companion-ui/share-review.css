@@ -1,0 +1,48 @@
+.as148 dialog.as-share{width:min(440px,94vw);max-height:91dvh;max-width:94vw;overflow:auto;padding:23px;color:var(--ink);text-align:left;overflow-wrap:anywhere}
+.as148 dialog.as-share.share-open[open]{display:flex;flex-direction:column;width:min(680px,94vw);max-height:min(850px,92dvh);padding:0;overflow:hidden}
+.as148 dialog.as-share::backdrop{background:#24263891;backdrop-filter:blur(4px)}
+.as148 .as-share h2{font-size:20px;font-weight:650;letter-spacing:.5px;margin:0}
+.as148 .as-share .share-top,.as148 .as-share .share-between,.as148 .as-share .share-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.as148 .as-share .share-actions{justify-content:flex-end;margin-top:17px}
+.as148 .as-share.share-open .share-top,.as148 .as-share footer{padding:15px 23px;flex:none}
+.as148 .as-share .share-scroll{overflow:auto;overscroll-behavior:contain;min-height:0;padding:18px 24px 24px;background:var(--bg);border-block:1px solid var(--line)}
+.as148 .as-share .share-scroll:focus{outline:none}
+.as148 .as-share .share-intro{display:grid;gap:4px;margin-bottom:16px}
+.as148 .as-share .share-intro b{font-size:16px;font-weight:650}
+.as148 .as-share small{color:var(--sub);font-size:12px;line-height:1.65}
+.as148 .as-share .share-card,.as148 .as-share .share-none{padding:19px 20px;background:var(--card);border:1px solid var(--line);border-radius:15px;margin:0}
+.as148 .as-share .share-card+.share-card{margin-top:15px}
+.as148 .as-share .share-wait,.as148 .as-share .share-ok{font-size:12px;font-weight:600;padding:4px 9px;border-radius:7px}
+.as148 .as-share .share-wait{background:#fff1dc;color:#8b470d}
+.as148 .as-share .share-ok{background:var(--mint);color:var(--teal)}
+.as148 .as-share blockquote{line-height:1.85;font-size:17px;margin:17px 0 19px;padding:0 0 0 14px;border-inline-start:3px solid #c1a9e3;font-weight:550;white-space:pre-wrap}
+.as148 .as-share dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:7px 18px;font-size:13px;line-height:1.65;margin:0}
+.as148 .as-share dt,.as148 .as-share dd{margin:0}
+.as148 .as-share dt{color:var(--sub)}
+.as148 .as-share .share-confirm,.as148 .as-share details{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+.as148 .as-share details{font-size:13px}
+.as148 .as-share summary{cursor:pointer;color:var(--teal);font-weight:600}
+.as148 .as-share details p{margin:10px 0 0}
+.as148 .as-share .share-confirm p{font-size:13px;margin:0 0 14px}
+.as148 .as-share .share-confirm label{display:flex;align-items:flex-start;gap:10px;margin:10px 0 0;cursor:pointer;font-size:14px;font-weight:500;line-height:1.65}
+.as148 .as-share .share-confirm input[type=checkbox]{appearance:auto;accent-color:var(--teal);width:17px;height:17px;flex-shrink:0;border-radius:3px;margin:4px 0 0;padding:0}
+.as148 .as-share form input{display:block;width:100%;min-width:0}
+.as148 .as-share .share-error{min-height:24px;margin:4px 0 12px;color:var(--gold);font-size:13px}
+.as148 .as-share button.primary,.as148 .as-share button.share-danger{border-radius:10px;padding:10px 17px;font-weight:600;min-height:40px}
+.as148 .as-share form button.primary{width:100%}
+.as148 .as-share button.share-danger{background:#943f27;color:#fff}
+.as148 .as-share button.share-caution{background:#fff1e9;color:#9d431e}
+.as148 .as-share .share-notice{padding:12px 14px;color:var(--teal);background:var(--mint);border-radius:12px;margin:0 0 16px;font-size:13px}
+.as148 .as-share footer button{background:var(--mint);color:var(--teal)}
+.as148 .as-share button:disabled{opacity:.48;cursor:not-allowed}
+@media(max-width:520px){
+  .as148 .as-share.share-open .share-top,.as148 .as-share footer{padding:10px 13px}
+  .as148 .as-share .share-scroll{padding:14px 10px}
+  .as148 .as-share .share-card{padding:14px}
+  .as148 .as-share .share-between{gap:6px}
+  .as148 .as-share dl{font-size:13px;gap:7px 10px}
+  .as148 .as-share blockquote{font-size:16px;line-height:1.7;margin:12px 0;padding-left:10px}
+  .as148 .as-share .share-confirm label{font-size:13px}
+  .as148 .as-share footer small{font-size:11px}
+  .as148 .as-share .share-actions{gap:8px}
+}

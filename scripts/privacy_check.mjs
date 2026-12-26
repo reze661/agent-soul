@@ -20,12 +20,13 @@ const FORBIDDEN_CONTENT = [
   { id: 'tieba_cookie', re: new RegExp('BDUSS' + '=', 'i') },
   { id: 'stoken_cookie', re: new RegExp('STOKEN' + '=', 'i') },
   { id: 'openai_like_key', re: /\bsk-[A-Za-z0-9]{20,}\b/ },
+  { id: 'personal_share_key', re: /asr1_[a-f0-9]{64}/i },
   { id: 'github_pat', re: /\bghp_[A-Za-z0-9]{20,}\b/ },
   { id: 'aws_key', re: /\bAKIA[0-9A-Z]{16}\b/ },
 ]
 
 const FORBIDDEN_BASENAME = /^(?:\.env|soul\.config\.json|cookie\.txt|jar\.txt|pids\.json|autonomy-budget-state\.json)$/i
-const FORBIDDEN_EXT = /\.(db|db-wal|db-shm|sqlite|sqlite-wal|sqlite-shm|sqlite-journal|retention|generation|log)$/i
+const FORBIDDEN_EXT = /\.(db|db-wal|db-shm|sqlite|sqlite-wal|sqlite-shm|sqlite-journal|retention|generation|share-key|log)$/i
 
 function isGitIgnored(relPath) {
   const r = spawnSync('git', ['check-ignore', '-q', relPath], { cwd: ROOT, stdio: 'ignore' })

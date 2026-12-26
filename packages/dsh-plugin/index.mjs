@@ -13,8 +13,10 @@ function sameHost(req) {
       u.origin===h.origin && u.host===h.host
   } catch {return false}
 }
-async function notebookRequest(req,runtime,impact,correction,commit,kind) {
-  if (kind) {
+async function protectedRequest(req,runtime,impact,correction,commit,kind,share) {
+  if (share) {
+    if (!sameHost(req) || !runtime.status().shareReview) return {code:404}
+  } else if (kind) {
     const s=runtime.status()
     if (!sameHost(req) || !s.notebook || (kind==='agenda' ? !s.notebookPlans : !(s.notebookReview || s.notebookForget))) return {code:404}
   } else if (commit) {
@@ -39,6 +41,13 @@ async function notebookRequest(req,runtime,impact,correction,commit,kind) {
     const strings=raw.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)
     if (Array.from(strings).filter(m=>m[1]).length!==Object.keys(v).length) return {code:400}
     const hex=value=>typeof value==='string' && /^[0-9a-f]{64}$/.test(value)
+    if (share) {
+      if (share==='list') return fields==='key,revision'?runtime.share(v,share):{code:400}
+      if (!['approve','decline','withdraw'].includes(v.action) || !hex(v.ref)) return {code:400}
+      if (share==='review') return fields==='action,key,ref,revision'?runtime.share(v,share):{code:400}
+      if (fields!=='action,confirmed,key,ref,revision,ticket' || v.confirmed!==true || !hex(v.ticket)) return {code:400}
+      return runtime.share(v,share)
+    }
     if (kind==='agenda') return fields==='key,revision'?runtime.agenda(v):{code:400}
     if (kind) {
       if (!['pause','keep','cancel','move','forget'].includes(v.action) || !hex(v.ref) ||
@@ -127,12 +136,15 @@ export async function apply(ctx,options={}) {
       }
       const correction=req.url==='/api/agent-soul-runtime/notebook/correction'
       const correctionApply=req.url==='/api/agent-soul-runtime/notebook/correction/apply'
+      const share=req.url==='/api/agent-soul-runtime/share/list'?'list':
+        req.url==='/api/agent-soul-runtime/share/review'?'review':
+        req.url==='/api/agent-soul-runtime/share/apply'?'apply':''
       const impact=req.url==='/api/agent-soul-runtime/notebook/impact'
       const kind=req.url==='/api/agent-soul-runtime/notebook/agenda'?'agenda':
         req.url==='/api/agent-soul-runtime/notebook/action'?'review':
         req.url==='/api/agent-soul-runtime/notebook/action/apply'?'apply':''
-      if (!disposed && req.method==='POST' && (kind || impact || correction || correctionApply || req.url==='/api/agent-soul-runtime/notebook')) {
-        const result=await notebookRequest(req,runtime,impact,correction,correctionApply || kind==='apply',kind)
+      if (!disposed && req.method==='POST' && (share || kind || impact || correction || correctionApply || req.url==='/api/agent-soul-runtime/notebook')) {
+        const result=await protectedRequest(req,runtime,impact,correction,correctionApply || kind==='apply',kind,share)
         res.setHeader('x-content-type-options','nosniff')
         res.writeHead(result.code)
         res.end(result.data ? JSON.stringify(result.data) : '{"ok":false}')

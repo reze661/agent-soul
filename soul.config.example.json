@@ -90,6 +90,7 @@
       "allowedPrivateUsers": [],
       "quickFollow": false,
       "socialPolicyPath": "",
+      "individualReview": false,
       "allowedGroups": [],
       "transport": "http",
       "wsUrlEnv": "ONEBOT_WS_URL",

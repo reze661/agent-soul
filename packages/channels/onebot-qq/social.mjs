@@ -3,7 +3,7 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isTicket, validReceipt } from '../core-protocol/ingress.mjs'
-import { readPolicy, cardDigest, interest, interestLabel, relevant, isForget } from './social-policy.mjs'
+import { readPolicy, cardDigest, personalKeyHash, interest, interestLabel, relevant, isForget } from './social-policy.mjs'
 import { openSocialStore, digest, roomKey, actorKey, sourceKey } from './social-store.mjs'
 
 const minute=60000, hour=60*minute
@@ -94,7 +94,8 @@ export function openSocial(cfg, { now=Date.now, paused=new Set() }={}) {
         const who=actorKey(key,m.id)
         if (m.from>time || m.until<=time || store.blocked(key,g.version,m.from) || store.blocked(who,m.version,m.from)) continue
         const grant=digest([p.selfId,p.ownerId,p.sessionId,p.policyRevision,p.revision,g.id,g.version,
-          g.ownerIsMember,flags(g),m.id,m.version,m.from,m.until,flags(m)])
+          g.ownerIsMember,flags(g),m.id,m.version,m.from,m.until,flags(m),
+          ...(p.schema===2?[p.schema,p.recipient,g.label,m.label,m.reviewKeyHash]:[])])
         const share=g.share && m.share && g.ownerIsMember && owner!==m.id
         grants.set(who,{who,grant,g,m,context:g.context && m.context,impression:g.impression && m.impression,
           share,proactive:share && g.proactive && m.proactive})
@@ -102,13 +103,19 @@ export function openSocial(cfg, { now=Date.now, paused=new Set() }={}) {
     }
     // Keep review changes separate from actor scopes. Withdrawing a card
     // must cancel an in-flight delivery even if the same draft is restored.
-    const approval=digest(p.groups.map(g=>[g.id,g.cards,g.members.map(m=>[m.id,m.approved])]))
-    if (review!==approval) {review=approval;reviewEpoch++}
+    const approval=p.schema===2 ? digest(p) : digest(p.groups.map(g=>[g.id,g.cards,g.members.map(m=>[m.id,m.approved])]))
+    const edited=review!==approval
+    if (edited) {review=approval;reviewEpoch++}
     const current=new Map([...grants].map(([who,x])=>[who,x.grant]))
     const mark=digest([...current])
-    if (mark!==signature || time>=nextPurge) {
+    if (mark!==signature || time>=nextPurge || (edited && p.schema===2)) {
       nextPurge=time+minute
-      store.sync(time,current)
+      const liveCards=new Set()
+      if (p.schema===2) for (const g of p.groups) for (const card of g.cards) {
+        if (card.until>time && card.sources.every(s=>grants.get(actor(g.id,s.userId))?.share))
+          liveCards.add(cardDigest(p,g,card))
+      }
+      store.sync(time,current,liveCards)
       // A pending first turn may have no history, especially when only
       // interests are enabled. Reopening a grant must not revive that turn.
       for (const [who,grant] of previous) if (current.get(who)!==grant) invalidate(who)
@@ -276,28 +283,71 @@ export function openSocial(cfg, { now=Date.now, paused=new Set() }={}) {
     const plan=leases.get(t)
     if (plan?.prior?.length && history.get(plan.member.who)===plan.prior) history.delete(plan.member.who)
   }
+  // Review and both delivery paths resolve exactly the same message receipts.
+  // A due date, copied policy, or a member name is never evidence of a turn.
+  function resolveCard({p,grants,time},g,card,proactive=false,question='') {
+    const personal=p.schema===2
+    if (!g.ownerIsMember || !g.share || card.until<=time ||
+        (proactive && (!g.proactive || !card.active)) || (personal && card.active && !g.proactive)) return null
+    const key=cardDigest(p,g,card),refs=[]
+    for (const source of card.sources) {
+      const a=grants.get(actor(g.id,source.userId))
+      if (!a?.share || (!personal && !a.m.approved.includes(key)) ||
+          ((proactive || (personal && card.active)) && !a.proactive)) return null
+      const row=store.find(time,sourceKey(self,g.id,source.messageId))
+      if (!row || row.room!==room(g.id) || row.actor!==a.who || row.grant!==a.grant || row.topic || row.expiry<card.until ||
+          (personal && card.active && !row.proactive) || row.at>time ||
+          (proactive && (!row.proactive || time-row.at<3*minute || time-row.at>=3*hour)) ||
+          (/今天|今日/.test(question) && dayClock(row.at,zone)!==dayClock(time,zone))) return null
+      refs.push(row)
+    }
+    const review=personal ? {key,until:card.until,proof:digest(['observed-story-v1',key,
+      refs.map(r=>[r.src,r.sent,r.actor,r.grant,r.at,r.expiry,r.proactive])])} : null
+    return {key,text:card.text,refs,review,at:Math.max(...refs.map(r=>r.at))}
+  }
   function choose(proactive,question) {
     if (!permitted() || (proactive && (paused.has('initiative') || !['shadow','deliver'].includes(c.initiative?.mode)))) return null
     const state=read()
     if (!state) return null
-    const {p,grants,time}=state
     const candidates=[]
-    for (const g of p.groups) for (const card of g.cards) {
-      if (!g.ownerIsMember || !g.share || card.until<=time || (proactive && (!g.proactive || !card.active))) continue
-      const key=cardDigest(p,g,card)
-      const refs=[]
-      for (const source of card.sources) {
-        const a=grants.get(actor(g.id,source.userId))
-        if (!a?.share || !a.m.approved.includes(key) || (proactive && !a.proactive)) break
-        const row=store.find(time,sourceKey(self,g.id,source.messageId))
-        if (!row || row.actor!==a.who || row.grant!==a.grant || row.topic || row.expiry<card.until ||
-            (proactive && (!row.proactive || time-row.at<3*minute || time-row.at>=3*hour)) ||
-            (/今天|今日/.test(question) && dayClock(row.at,zone)!==dayClock(time,zone))) break
-        refs.push(row)
-      }
-      if (refs.length===card.sources.length) candidates.push({key,text:card.text,refs,at:Math.max(...refs.map(r=>r.at))})
+    for (const g of state.p.groups) for (const card of g.cards) {
+      const choice=resolveCard(state,g,card,proactive,question)
+      if (!choice)continue
+      if (choice.review && choice.refs.some(r=>!store.voted(state.time,choice.review,r.actor))) continue
+      candidates.push(choice)
     }
     return candidates.sort((a,b)=>b.at-a.at || a.key.localeCompare(b.key))[0]??null
+  }
+  // Only the current contributor can see or decide their own entries. The
+  // caller never supplies an account, recipient, card text, group or scope.
+  function personalReview(key,decision=null) {
+    const credential=personalKeyHash(key)
+    if (!credential || c.individualReview!==true) return null
+    return guarded(()=>{
+      const state=read()
+      if (state?.p.schema!==2) return null
+      const {p,time,grants}=state
+      const member=[...grants.values()].find(a=>a.share && a.m.reviewKeyHash===credential)
+      if (!member) return null
+      const {g,m,who}=member
+      const result={reviewer:m.label,group:g.label,recipient:p.recipient,canApprove:permitted(),cards:[]}
+      for (const card of g.cards) {
+        if (!card.sources.some(r=>r.userId===m.id))continue
+        const item=resolveCard(state,g,card)
+        if (!item?.review)continue
+        const approved=store.voted(time,item.review,who)
+        const ref=digest(['personal-review-v1',item.review.proof,who,approved,generation,reviewEpoch])
+        if (decision) {
+          if (ref!==decision.ref)continue
+          if (decision.action==='approve' && !permitted())return null
+          return store.vote(now(),item.review,item.refs,who,decision.action) ? {ok:true} : null
+        }
+        const own=item.refs.filter(r=>r.actor===who)
+        result.cards.push({ref,version:item.key.slice(0,16),text:item.text,until:card.until,active:card.active,approved,
+          contributors:new Set(item.refs.map(r=>r.actor)).size,own:own.map(r=>r.at)})
+      }
+      return decision ? null : result
+    })
   }
   function story(proactive,question='') {
     return guarded(()=>{
@@ -308,11 +358,11 @@ export function openSocial(cfg, { now=Date.now, paused=new Set() }={}) {
         gen===generation && reviewEpoch===reviewed
       return {key:picked.key,text:picked.text,at:picked.at,
         valid:()=>guarded(current,false),
-        claim:()=>guarded(()=>current() && store.claim(now(),picked.refs),false)}
+        claim:()=>guarded(()=>current() && store.claim(now(),picked.refs,picked.review),false)}
     })
   }
   return {
-    prepare,quick,begin,valid,confirm,abandon,recall,leave,reset,status,story,
+    prepare,quick,begin,valid,confirm,abandon,recall,leave,reset,status,story,personalReview,
     close(){if(!closed){closed=true;reset();store?.close()}},
   }
 }

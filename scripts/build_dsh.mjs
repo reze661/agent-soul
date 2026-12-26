@@ -7,7 +7,7 @@ import { buildClient } from './build_client.mjs'
 import { createHash } from 'node:crypto'
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..')
 const files=[
-  'LICENSE','THIRD_PARTY_NOTICES.md','soul.config.example.json','scripts/notebook_review.mjs',
+  'LICENSE','THIRD_PARTY_NOTICES.md','soul.config.example.json','scripts/notebook_review.mjs','scripts/share_review_key.mjs','scripts/social_digest.mjs',
   ...['index.mjs','runtime.mjs','config.mjs'].map(n=>'packages/dsh-plugin/'+n),
   'packages/shared/config.mjs','packages/channels/archive/index.mjs',
   ...['server','delivery','forward','inbound','recognize','journal','social','social-store','social-policy','group-pacing','public-reply'].map(n=>'packages/channels/onebot-qq/'+n+'.mjs'),

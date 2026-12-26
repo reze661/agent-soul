@@ -19,7 +19,8 @@ export function openSocialStore(dir) {
   try {
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=150; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON')
     const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all()
-    if (tables.length && tables.map(r=>r.name).join(',') !== 'blocks,clock,corrections,evidence') throw Error('unknown social DB')
+    if (tables.length && !['blocks,clock,corrections,evidence','blocks,clock,corrections,evidence,story_votes']
+      .includes(tables.map(r=>r.name).join(','))) throw Error('unknown social DB')
     db.exec(`BEGIN IMMEDIATE;
       CREATE TABLE IF NOT EXISTS clock(slot INTEGER PRIMARY KEY CHECK(slot=1), last INTEGER NOT NULL);
       INSERT OR IGNORE INTO clock VALUES (1,0);
@@ -29,6 +30,9 @@ export function openSocialStore(dir) {
         src TEXT PRIMARY KEY, sent TEXT NOT NULL UNIQUE, room TEXT NOT NULL, actor TEXT NOT NULL,
         grant TEXT NOT NULL, at INTEGER NOT NULL, expiry INTEGER NOT NULL, topic TEXT NOT NULL,
         proactive INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS story_votes(
+        card TEXT NOT NULL, actor TEXT NOT NULL, proof TEXT NOT NULL, at INTEGER NOT NULL, expiry INTEGER NOT NULL,
+        PRIMARY KEY(card,actor));
       CREATE INDEX IF NOT EXISTS topics ON evidence(actor,topic);
       CREATE INDEX IF NOT EXISTS expiry ON evidence(expiry);
       COMMIT;`)
@@ -54,6 +58,16 @@ export function openSocialStore(dir) {
     const has = get('SELECT 1 FROM evidence WHERE src IN (?,?) OR sent IN (?,?)')
     const insert = get('INSERT INTO evidence(src,sent,room,actor,grant,at,expiry,topic,proactive) VALUES(?,?,?,?,?,?,?,?,?)')
     const size = get('SELECT count(*) n FROM evidence')
+    const prunedVotes=get('DELETE FROM story_votes WHERE expiry<=?')
+    const votedCards=get('SELECT DISTINCT card FROM story_votes')
+    const dropVotes=get('DELETE FROM story_votes WHERE card=?')
+    const approved=get('SELECT 1 FROM story_votes WHERE card=? AND actor=? AND proof=? AND at<=? AND expiry>?')
+    const record=get('INSERT OR REPLACE INTO story_votes VALUES(?,?,?,?,?)')
+    const voted=(now,{key,proof},who)=>!!approved.get(key,who,proof,now,now)
+    const unchanged=(now,refs)=>refs.length>0 && refs.every(r=>{
+      const hit=lookup.get(r.src,now)
+      return hit && !hit.topic && ['actor','room','grant','sent','at','expiry','proactive'].every(k=>hit[k]===r[k])
+    })
     const newer = get('SELECT 1 FROM evidence WHERE actor=? AND topic=? AND at>?')
     function check(now) {
       if (closed || !Number.isSafeInteger(now) || now < clock.get().last) throw Error('social clock')
@@ -63,6 +77,7 @@ export function openSocialStore(dir) {
       try {
         check(now)
         prune.run(now)
+        prunedVotes.run(now)
         pruneCorrections.run(now-180000)
         const result=fn()
         seen.run(now)
@@ -88,8 +103,9 @@ export function openSocialStore(dir) {
           else remove.run(subject)
         })
       },
-      sync(now,grants) {
+      sync(now,grants,liveCards=new Set()) {
         transaction(now,()=>{
+          for (const {card} of votedCards.all()) if (!liveCards.has(card)) dropVotes.run(card)
           for (const row of byActor.all()) if (grants.get(row.actor)!==row.grant) remove.run(row.actor)
         })
       },
@@ -116,14 +132,31 @@ export function openSocialStore(dir) {
           return true
         })
       },
-      // All contributors are consumed together before any network submission.
-      claim(now,refs) {
+      voted,
+      vote(now,review,refs,who,action) {
         return transaction(now,()=>{
-          for (const r of refs) {
-            const hit=lookup.get(r.src,now)
-            if (!hit || hit.grant!==r.grant || hit.sent!==r.sent || hit.topic) return false
+          if (review.until<=now || !unchanged(now,refs) || !refs.some(r=>r.actor===who)) return false
+          const prior=voted(now,review,who)
+          if (action==='approve') {
+            if (prior) return false
+            record.run(review.key,who,review.proof,now,review.until)
+          } else {
+            if (action!==(prior?'withdraw':'decline')) return false
+            // Retire only this person's contributing sources. Other drafts using
+            // them stop too. No rewritten text can restore a withdrawn source.
+            for (const r of refs) if (r.actor===who && consume.run(r.src,r.grant,r.sent,now).changes!==1) throw Error('stale source')
+            dropVotes.run(review.key)
           }
+          return true
+        })
+      },
+      // All contributors are consumed together before any network submission.
+      claim(now,refs,review=null) {
+        return transaction(now,()=>{
+          if (!unchanged(now,refs))return false
+          if (review && (review.until<=now || refs.some(r=>!voted(now,review,r.actor)))) return false
           for (const r of refs) if (consume.run(r.src,r.grant,r.sent,now).changes!==1) throw Error('stale card')
+          if (review) dropVotes.run(review.key)
           return true
         })
       },

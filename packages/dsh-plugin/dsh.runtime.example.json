@@ -67,6 +67,7 @@
       },
       "quickFollow": false,
       "socialPolicyPath": "",
+      "individualReview": false,
       "allowedGroups": [],
       "participantsInformed": false,
       "allowModelProcessing": false

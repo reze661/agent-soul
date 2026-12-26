@@ -10,6 +10,7 @@ import { readOwnerNotes, readNotebookIndex, readOwnerImpact, readCorrectionSnaps
 import { checkCorrectionSnapshot } from '../core-memoryd/owner-correction.mjs'
 import { readReviewedNotebook } from '../core-memoryd/legacy-notebook.mjs'
 import { canHear } from '../channels/onebot-qq/inbound.mjs'
+import { personalKeyHash } from '../channels/onebot-qq/social-policy.mjs'
 import { createOneBotAdapterServer } from '../channels/onebot-qq/server.mjs'
 import { ConfigError,readRuntime } from './config.mjs'
 
@@ -100,14 +101,22 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     if (decision && (!(decision.action==='forget'?notebookForget:notebookReview) || !fresh(decision))) active.decisionReceipt=null
     // Once observed, a STOP, expired ticket or lost lease cannot be undone by a later poll.
     if (active?.correctionReceipt && (!notebookApply || !fresh(active.correctionReceipt))) active.correctionReceipt=null
-    return {version:161,notebookPlans,notebookReview,notebookForget,notebookImpact:notebook,notebookCorrection:notebook,notebookApply,notebookConfirm:notebookApply,
+    const social=ready && active.adapter.social ? active.adapter.social.status() :
+      {state:'off',context:false,impression:false,share:false,proactive:false}
+    const shareReview=!!(ready && !stopped && !stale && c.individualReview===true &&
+      ['ready','paused'].includes(social.state))
+    const shareApproval=!!(shareReview && delivery && social.state==='ready')
+    if (active) for (const [owner,proof] of active.shareTickets) {
+      if (!shareReview || !fresh(proof) || (proof.action==='approve' && !shareApproval))
+        active.shareTickets.delete(owner)
+    }
+    return {version:161,shareReview,shareApproval,notebookPlans,notebookReview,notebookForget,notebookImpact:notebook,notebookCorrection:notebook,notebookApply,notebookConfirm:notebookApply,
       ...(ready ? {inbound:{
         quotes:c.inbound.quotes,images:!c.inbound.images?'off':typeof vision==='function'?'configured':'missing',
         records:!c.inbound.records?'off':canHear(voice)?'configured':'missing',
       }} : {}),
       ...(ready ? {transport:{...active.adapter.transport(),model:active.modelResult()}} : {}),
-      social:ready && active.adapter.social ? active.adapter.social.status() :
-        {state:'off',context:false,impression:false,share:false,proactive:false},
+      social,
       checks:{
         configuration:ready?'loaded':phase==='off'?'off':phase==='blocked'?'invalid':'pending',
         ingress:listening?'listening':ready?'unavailable':'unchecked',
@@ -233,9 +242,36 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       return {code:200,data:{schema:1,...data}}
     } catch {return {code:409}}
   }
+  function share(v,kind) {
+    const s=status(), r=active, hash=personalKeyHash(v.key)
+    if (!s.shareReview || !r || !hash || r.reservedHashes.has(hash)) return {code:403}
+    if (v.revision!==r.revision) return {code:409}
+    const {action,ref}=v
+    if (kind!=='list' && action==='approve' && !s.shareApproval) return {code:409}
+    if (kind==='apply') {
+      const receipt=r.shareTickets.get(hash)
+      if (!receipt || !sameKey(v.ticket,receipt.ticket)) return {code:409}
+      r.shareTickets.delete(hash)
+      if (receipt.action!==action || receipt.ref!==ref || v.confirmed!==true || !fresh(receipt)) return {code:409}
+      const result=r.adapter.social.personalReview(v.key,{ref,action})
+      return result?.ok ? {code:200,data:{schema:1,ok:true,action}} : {code:409}
+    }
+    const list=r.adapter.social.personalReview(v.key)
+    if (!list) return {code:403}
+    if (kind==='list') return {code:200,data:{schema:1,...list,canApprove:list.canApprove && s.shareApproval}}
+    const card=list.cards.find(card=>card.ref===ref)
+    if (kind!=='review' || !card || !(card.approved?action==='withdraw':['approve','decline'].includes(action))) return {code:409}
+    // This receipt is private to one credential. Neither polling nor another
+    // contributor reviewing the same text replaces or renews it.
+    if (r.shareTickets.size>=128 && !r.shareTickets.has(hash)) return {code:409}
+    const ticket=randomBytes(32).toString('hex')
+    r.shareTickets.set(hash,{action,ref,ticket,at:Date.now(),started:performance.now()})
+    return {code:200,data:{schema:1,kind:'share-review',action,ref,ticket}}
+  }
   function invalidate(r) {
     if (!r || r.aborted)return
     r.aborted=true
+    r.shareTickets.clear()
     r.decisionReceipt=null
     r.correctionReceipt=null
     r.referenceKey.fill(0)
@@ -313,7 +349,10 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       const canForget=options.allowForgetting===true && typeof forgetKey==='string' &&
         /^[!-~]{32,128}$/.test(forgetKey) && ![secret,token,key,notebookKey,correctionKey,env[cfg.llm?.apiKeyEnv],
           env[cfg.embedding?.apiKeyEnv]].some(value=>typeof value==='string' && value.trim()===forgetKey)
+      const reservedHashes=new Set([secret,token,key,notebookKey,correctionKey,forgetKey,
+        env[cfg.llm?.apiKeyEnv],env[cfg.embedding?.apiKeyEnv]].map(k=>personalKeyHash(typeof k==='string'?k.trim():'')).filter(Boolean))
       r={cfg,controller,canManage,canNotebook,canCorrect,canReview,canForget,forgetKey,decisionReceipt:null,
+        shareTickets:new Map(),reservedHashes,
         notebookKey,correctionKey,correctionReceipt:null,referenceKey:randomBytes(32),
         paused:new Set(),revision:randomBytes(16).toString('hex'),lock:lock(cfg.paths.dataDir)}
       const check=()=>{if(generation!==epoch)throw new ConfigError('cancelled')}
@@ -378,10 +417,11 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     active.adapter.invalidateModule(module)
     active.correctionReceipt=null
     active.decisionReceipt=null
+    active.shareTickets.clear()
     active.referenceKey.fill(0)
     active.referenceKey=randomBytes(32)
     active.revision=randomBytes(16).toString('hex')
     return true
   }
-  return Object.freeze({start,stop,status,change,notebook,applyCorrection,agenda,action})
+  return Object.freeze({start,stop,status,change,notebook,applyCorrection,agenda,action,share})
 }

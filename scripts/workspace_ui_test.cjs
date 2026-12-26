@@ -30,7 +30,7 @@ async function testWidth(browser,width,height){
     async function check(label){
       const problems=await p.evaluate(key=>{
         const issues=[]
-        const regions='.as-workspace,.ws-main,.ws-cover,.ws-nav,.ws-trace,.ws-tiles,.ws-calendar,.ws-timeline,.as148,.checks,dialog[open],.book-paper,.book-nav,.book-results,.book-hit,.effect-grid,.book-draft,.draft-original,.draft-checks'
+        const regions='.as-workspace,.ws-main,.ws-cover,.ws-nav,.ws-trace,.ws-tiles,.ws-calendar,.ws-timeline,.share-scroll,.share-card,.as148,.checks,dialog[open],.book-paper,.book-nav,.book-results,.book-hit,.effect-grid,.book-draft,.draft-original,.draft-checks'
         for(const el of [document.documentElement,...document.querySelectorAll(regions)]){
           if(el.clientWidth && el.scrollWidth>el.clientWidth+1)
             issues.push((el.className||el.tagName)+' '+el.scrollWidth+' > '+el.clientWidth)
@@ -238,6 +238,24 @@ async function testWidth(browser,width,height){
         assert.equal(await workspace.locator('[data-sub][aria-pressed=true]').getAttribute('data-sub'),number)
         await check(key+' '+title)
         if(key==='memory' && i===0 && width===1366)await shot('memory-1366',true)
+        if(key==='character' && i===4) {
+          const share=workspace.locator('dialog.as-share[open]')
+          await workspace.locator('[data-open-share]').first().click()
+          await share.locator('.share-card').first().waitFor()
+          assert.equal(await share.locator('.share-card').count(),2)
+          assert.match(await share.innerText(),/周末手作社[\s\S]*纸飞机[\s\S]*主动[\s\S]*仅在对方明确问起/)
+          assert.equal(await share.locator('input,textarea,[data-share=approve],[data-share=withdraw],[data-share=apply]').count(),0)
+          await check('individual review preview')
+          if(width===1366||width===390||width===320)await shot('sharing-'+width)
+          await share.locator('summary').first().click()
+          assert.match(await share.locator('details[open]').innerText(),/单独勾选/)
+          await share.locator('summary').last().click()
+          assert.match(await share.locator('details[open]').last().innerText(),/撤销我的同意/)
+          await check('expanded review preview')
+          await p.keyboard.press('Escape')
+          await share.waitFor({state:'detached'})
+          assert(!((await workspace.innerText()).includes('纸飞机')))
+        }
         if(key==='daily' && i===3) {
           await workspace.locator('[data-open-book=agenda]').click()
           await book.locator('.agenda-held').waitFor()

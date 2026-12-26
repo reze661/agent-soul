@@ -1,6 +1,7 @@
 // Package the identical client for file:// preview. This page has no network access.
 import {writeFileSync} from 'node:fs'
 import {buildClient} from './build_client.mjs'
+import {shareExample} from './share_example.mjs'
 import {notebookExample} from './notebook_example.mjs'
 const workspace=process.argv[3]==='--workspace'
 if(process.argv[3]&&!workspace)throw Error('unknown preview option')
@@ -22,6 +23,7 @@ modules:{listener:true,guard:true,ownerMemory:true,reflection:true,persona:true,
 let current=structuredClone(sample)
 ${workspace?'panel.mountWorkspace':'panel.mount'}(document.querySelector('#preview'),{
   ...(${notebookExample.toString()})(${workspace}),
+  ${workspace?'share:('+shareExample.toString()+')(),':''}
   read(reset){if(reset)current=structuredClone(sample);return structuredClone(current)},
   write({module,paused}){
     if(!['initiative','group','stickers'].includes(module))throw Error()

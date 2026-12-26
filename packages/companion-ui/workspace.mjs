@@ -15,7 +15,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
       <div class="ws-brand"><span>${icon('star',21)}</span>Agent Soul</div>
       <button type="button" class="ws-profile" data-go="character:1"><i class="ws-avatar"></i><span><b>肥鱼</b><small>查看角色</small></span>${icon('arrow',15)}</button>
       <nav class="ws-nav" aria-label="主要栏目">${keys.map(k=>`<button type="button" data-nav="${k}">${icon(k)}<span>${nav[k][0]}</span></button>`).join('')}</nav>
-      <footer><button type="button" data-go="system:3">${icon('star',16)} Agent Soul · 164</button><small>${demo?'离线示例 · 未连接账号':'本机插件 · 查看需授权'}</small></footer>
+      <footer><button type="button" data-go="system:3">${icon('star',16)} Agent Soul · 165</button><small>${demo?'离线示例 · 未连接账号':'本机插件 · 查看需授权'}</small></footer>
     </aside>
     <button type="button" class="ws-veil" tabindex="-1" data-drawer="close" aria-label="收起菜单"></button>
     <div class="ws-main">
@@ -174,7 +174,12 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
     if(sub===2)return card('成长',moduleRow('reflection','核对自动反思与写入条件','leaf')+item('star','成长候选仍需复核','当前页面还不能查看或采纳候选观察。'))
     if(sub===3)return card('说话习惯',moduleRow('expression','当轮语气与已复核的表达','chat')+moduleRow('voice','语音回复和服务可用情况','moon'),go('daily:6','学到的说法'))
     if(sub===4)return card('世界书',item('memory','尚未接入世界书','角色背景和现实经历分开管理。这里没有开放导入或词条触发。'),go('character:1','人物设定'))
-    return card('群设定',moduleRow('group','查看本群回应范围和已启用的可选权限','people')+moduleRow('listener','核对 QQ 通道与接入状态','chat'))+hint('群聊上下文、印象、允许分享与主动转述分别授权。此页不会替群成员授予权限。')
+    return card('群分享复核',
+      item('people','我的稿件',state.review?'核对定稿、收件人、范围和期限。每位参与人只决定自己的部分。':'本机还未开放逐人复核。不会自动查看群消息。','',state.review?'data-open-share':'')+
+      item('restore','撤销我的同意','尚未发出的稿件可以撤销。本人相关来源也会停用，已发出的内容无法在这里收回。'),
+      state.review?link('data-open-share',demo?'查看只读示例':'用个人凭据查看'):go('system:1','接入检查'))+
+      card('群设定',moduleRow('group','查看本群回应范围和已启用的可选权限','people')+moduleRow('listener','核对 QQ 通道与接入状态','chat'))+
+      hint('群聊前文、印象、允许分享与主动转述分别授权。管理员不能替成员同意。')
   }
   function daily(){
     if(sub===1)return review('diary','日记','按日期翻看已审核的日记和当日原话。')+card('继续翻阅',item('people','人物印象','查看获准的摘要与更新时间。','','data-go="memory:2"')+item('memory','记忆来源','查看原话并预览遗忘的影响范围。','','data-go="memory:1"'))
@@ -193,7 +198,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
   ]
   function platform(){
     if(sub===1)return card('软件接入',platforms.map(([name,desc],i)=>item('platform',name,desc,i?'未接入':modules.listener?.[1]||'待核对',`data-go="platform:${i+2}"`)).join(''))+hint('模块可用不代表账号在线。此页不发起登录、浏览或消息投递。')
-    if(sub===2)return card('QQ',moduleRow('listener',facts.channel+' · '+facts.link+' · '+facts.receipt,'chat')+moduleRow('group',facts.group+'，查看授权范围','people'),go('platform:1','平台总览'))+hint('已确认的请求回执无法证明对方收到或已读。')
+    if(sub===2)return card('QQ',moduleRow('listener',facts.channel+' · '+facts.link+' · '+facts.receipt,'chat')+moduleRow('group',facts.group+'，查看授权范围','people'),go('platform:1','平台总览'))+card('群分享',item('people','按参与人复核','查看本人涉及的定稿，核对范围或撤销同意。','','data-go="character:5"'))+hint('已确认的请求回执无法证明对方收到或已读。')
     const [title,body]=platforms[sub-2]
     return card(title,item('platform','尚未接入当前插件',body+(sub===3?' 不会按相同昵称合并联系人。':' 离线转换不提供在线抓取、登录或互动。')),go('platform:1','平台总览'))
   }
@@ -206,7 +211,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
   function system(){
     if(sub===1)return ''
     if(sub===2)return card('界面',item('photo','首页背景','在 Q 版与拟人版之间选择，头像同步更新。','','data-bg-open')+item('restore','本机偏好','仅保存内置背景编号。浏览器禁用存储时，选择只在本次页面生效。'))
-    return card('关于此界面',item('star','Agent Soul 164',demo?'离线示例使用虚构内容，不连接账号或模型。':'当前为插件主界面。状态来自宿主，查看私人资料需要独立授权。')+item('system','模块管理','进入接入检查查看权限、状态及临时暂停选项。','','data-go="system:1"')+item('memory','资料来源','只有通过来源与访问核验的内容才可查看。未接入的功能不使用示例填充。','','data-go="memory:1"'))
+    return card('关于此界面',item('star','Agent Soul 165',demo?'离线示例使用虚构内容，不连接账号或模型。':'当前为插件主界面。状态来自宿主，查看私人资料需要独立授权。')+item('system','模块管理','进入接入检查查看权限、状态及临时暂停选项。','','data-go="system:1"')+item('memory','资料来源','只有通过来源与访问核验的内容才可查看。未接入的功能不使用示例填充。','','data-go="memory:1"'))
   }
   function draw(){
     for(const btn of root.querySelectorAll('[data-nav]'))btn.setAttribute('aria-pressed',String(btn.dataset.nav===page))
@@ -219,12 +224,12 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
     content.innerHTML=({home,memory,character,daily,platform,model,system})[page]()
     for(const b of root.querySelectorAll('[data-open-book]'))b.disabled=!available
   }
-  function sync(s,allowed,labels,writable=false){
+  function sync(s,allowed,labels,writable=false,review=false){
     if(closed)return
     const details=summarize(s)
-    const next=JSON.stringify([s.phase,s.delivery,allowed,labels,details,writable,s.notebookPlans])
+    const next=JSON.stringify([s.phase,s.delivery,allowed,labels,details,writable,s.notebookPlans,review])
     if(next===snapshot)return
-    snapshot=next;facts=details;state={phase:s.phase,delivery:s.delivery,writable:allowed && writable,plans:allowed && s.notebookPlans===true};available=allowed
+    snapshot=next;facts=details;state={phase:s.phase,delivery:s.delivery,review,writable:allowed && writable,plans:allowed && s.notebookPlans===true};available=allowed
     modules=Object.fromEntries(labels.map(([key,name,value])=>[key,[name,value]]))
     root.setAttribute('aria-busy','false')
     draw()
@@ -241,6 +246,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
     drawer(false,false)
     page=next;sub=index
     if (!onJournal()) bridge.hideJournal?.()
+    if (page!=='character'||sub!==5) bridge.hideReview?.()
     if (page==='home' || !onJournal()) {selectedDay='';limit=30}
     draw();main.scrollTop=0
     if(wasOpen)menu.focus({preventScroll:true})
@@ -267,6 +273,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
       return
     }
     if(d.openBook&&available)return bridge.showBook(d.openBook)
+    if(d.openShare!==undefined && state.review)return bridge.showReview?.()
     if(d.module){change('system',1);bridge.showModule(d.module);return}
     if(d.bgOpen!==undefined)bridge.showGallery()
   }
@@ -283,7 +290,10 @@ export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
   const dispose=mount(runtime,demo,bridge)
   const resize=new ResizeObserver(()=>{
     if(root.classList.contains('ws-open')&&!menu.offsetWidth)drawer(false,false)
-    if(journal && (!root.offsetWidth || !root.offsetHeight))bridge.hideJournal?.()
+    if(!root.offsetWidth || !root.offsetHeight) {
+      bridge.hideJournal?.()
+      bridge.hideReview?.()
+    }
   })
   resize.observe(root)
   root.addEventListener('click',click)

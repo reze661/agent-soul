@@ -23,6 +23,7 @@ soul.config.json
 cookie.txt
 jar.txt
 *.key
+*.share-key
 *.pem
 *credentials*
 
