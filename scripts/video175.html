@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>谁碰倒了杯子？ · 小鱼的生活手记 175</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{--ink:#343149;--muted:#706d7b;--line:#e9e4dd;--sea:#24696d;--paper:#fffefa}
+body{margin:0;background:#f8f7f4;color:var(--ink);font:16px/1.7 "Microsoft YaHei UI","PingFang SC",sans-serif}
+main{width:min(1080px,92%);margin:auto}
+header,footer,.controls,.toggle,.tools,.section-label,.time,.heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{font-size:14px;padding:22px 3px 17px;color:#625d72;letter-spacing:.045em}
+header strong{font-size:17px;color:var(--ink);letter-spacing:.02em}
+header svg{width:26px;height:26px;vertical-align:-7px;margin-right:8px}
+header span{font-variant-numeric:tabular-nums}
+.cover{position:relative;isolation:isolate;overflow:hidden;border-radius:24px;background:#ffeddd url(data:image/png;base64,@@cover@@) 66% 45%/cover no-repeat;min-height:254px;padding:38px 5%;display:grid;align-content:center;color:#402f40}
+.cover::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#fff1dcfa,#fff0deea 27%,#fff1dfae 43%,transparent 66%)}
+.eyebrow{font-size:14px;color:#96502d;letter-spacing:.11em}
+h1{font-size:clamp(31px,3.7vw,46px);line-height:1.28;margin:13px 0 9px;letter-spacing:.01em}
+h2,p,h3{margin:0}
+h2{font-size:20px;letter-spacing:.015em}
+.section-label{margin:23px 2px 13px}
+.section-label span,.quiet{font-size:13px;color:var(--muted)}
+.layout{display:grid;grid-template-columns:1.55fr 1fr;align-items:stretch;gap:20px}
+.layout>*{min-width:0}
+.paper{background:var(--paper);border:1px solid var(--line);border-radius:20px;overflow:hidden;box-shadow:0 5px 17px #47352204}
+.screen{position:relative;overflow:hidden;isolation:isolate;background:#ebccab;aspect-ratio:16/9;container-type:inline-size}
+video{display:block;width:100%;height:100%;cursor:pointer}
+.screen span{position:absolute;pointer-events:none;color:white;font-weight:700;line-height:1.45;white-space:nowrap;text-shadow:0 0 2px #291d28,0 1px 4px #291d28}
+#subline{bottom:6%;left:50%;transform:translateX(-50%);font-size:clamp(15px,4cqw,26px);padding:2px 12px;background:#25192dc9;border-radius:6px}
+#fly{top:8%;font-size:clamp(16px,4.4cqw,28px);-webkit-text-stroke:3px #4a334f;paint-order:stroke fill}
+button,summary,input{cursor:pointer;font:inherit}
+button{background:transparent;border:0;padding:0;color:inherit}
+button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #da8754;outline-offset:3px}
+button:disabled{opacity:.55;cursor:default}
+button:hover,summary:hover{color:var(--sea)}
+.controls{padding:14px 19px 12px}
+#play{display:grid;place-items:center;background:var(--ink);color:white;border-radius:50%;width:39px;height:39px;flex:none}
+#play:hover{background:var(--sea)}
+#play svg{width:19px;height:19px;fill:currentColor}
+input[type=range]{accent-color:var(--sea);min-width:38px;flex:1;max-width:100%;width:100%;height:23px;margin:0}
+.time{font:14px ui-monospace,Consolas,monospace;gap:5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.time span{color:var(--muted)}
+.tools{flex-wrap:wrap;border-top:1px solid var(--line);margin:0 19px;padding:12px 0 14px}
+.toggle{gap:7px;flex-wrap:wrap}
+.toggle button,#bookmark,#back{font-size:14px;border-radius:10px;padding:5px 10px}
+.toggle button{background:#f0efee;color:#676372}
+.toggle button[aria-pressed=true]{color:#1d6564;background:#e4f2ec}
+.toggle button::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;vertical-align:3px;margin-right:6px;background:#aaa6ac}
+.toggle button[aria-pressed=true]::before{background:#4a958b}
+#bookmark{color:#794523;background:#fff0d9}
+#bookmark svg{height:16px;width:14px;margin:0 5px -3px 0}
+#bookmark[aria-pressed=true] svg{fill:#bd7846}
+#markline{padding:0 19px 14px;font-size:13px;color:#78624d}
+#back{text-decoration:underline;text-underline-offset:4px;padding:0 7px 0 0}
+aside{padding:21px 24px;display:flex;flex-direction:column}
+.heading{align-items:baseline;padding-bottom:9px}
+.heading h2{font-size:19px}
+.row{display:grid;grid-template-columns:max-content 1fr;align-items:start;gap:13px;padding:14px 0;border-top:1px dashed #e9e4dd;flex:1;font-size:15px}
+.row:last-child{padding-bottom:0}
+.row b{font-size:13px;letter-spacing:.08em;border-radius:7px;padding:3px 9px;background:var(--wash);color:var(--hue)}
+.row button,.row small{display:block;font-size:13px;color:var(--hue);margin:0 0 2px}
+.row button{display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums}
+.row button:after{content:"↗";font-size:12px}
+.row button:hover{text-decoration:underline;text-underline-offset:3px}
+.row button+button{margin-left:12px}
+.row p{line-height:1.6}
+.frame{--wash:#eeeafd;--hue:#655199}
+.sound{--wash:#e3f3ee;--hue:#246d67}
+.sub{--wash:#ffeed9;--hue:#915423}
+.dan{--wash:#ffe8ea;--hue:#a14e5a}
+.msg{--wash:#e5effa;--hue:#3e668f}
+details{margin:20px 0 0}
+summary{padding:19px 24px;font-weight:700;font-size:18px;list-style:none;display:flex;align-items:center;gap:12px;justify-content:space-between}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"展开  ＋";font-size:14px;font-weight:400;white-space:nowrap;color:var(--sea)}
+details[open]>summary:after{content:"收起  －"}
+.inside{padding:0 24px 23px}
+.trials{display:grid;grid-template-columns:1fr 1fr;gap:24px;border-top:1px solid var(--line);padding:18px 0}
+h3{font-size:15px;color:var(--sea);margin:0 0 6px}
+.trials p,.conclusion p{font-size:15px}
+.trials .quiet{font-size:13px;margin-top:7px}
+.conclusion{background:#f6f2ea;border-radius:13px;padding:17px 20px}
+.conclusion h3{color:#845332}
+.conclusion .reason{margin-top:9px;color:#694a35;font-size:14px}
+#evidence{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+#evidence button{font-size:13px;border-radius:7px;padding:3px 9px;background:var(--paper);color:var(--sea)}
+#evidence button:hover{box-shadow:inset 0 0 0 1px var(--sea)}
+.footnote{padding-top:13px;font-size:13px;color:var(--muted)}
+footer{font-size:13px;margin:17px 3px 34px;color:var(--muted);align-items:flex-start}
+footer span:last-child{white-space:nowrap}
+@media(max-width:960px){
+.layout{grid-template-columns:1fr}
+aside{padding:18px 22px}
+.row{padding:12px 0}
+.row button,.row small{margin-bottom:0}
+}
+@media(max-width:660px){
+header{font-size:12px;padding:16px 1px 13px}
+header strong{font-size:15px}
+header svg{width:22px;height:22px;margin-right:4px}
+.cover{padding:clamp(160px,46vw,270px) 18px 18px;background-size:auto 81%;background-position:76% 0;min-height:0;border-radius:19px}
+.cover::before{background:linear-gradient(0deg,#ffefdc 0%,#ffefdc 30%,#ffefdcd4 42%,transparent 60%)}
+.eyebrow{font-size:12px}
+h1{font-size:clamp(25px,6.7vw,33px);margin:5px 0 4px}
+.cover p{font-size:14px}
+.layout{gap:14px}
+.section-label{margin:17px 1px 10px}
+h2,.heading h2{font-size:17px}
+.section-label span{font-size:12px}
+.paper{border-radius:16px}
+.controls{padding:12px 12px 9px;gap:9px}
+#play{width:34px;height:34px}
+.time{font-size:12px;gap:3px}
+.tools{margin:0 12px;gap:7px;padding:10px 0 12px}
+.toggle{gap:4px}
+.toggle button,#bookmark{padding:5px 7px;font-size:13px}
+#markline{padding:0 12px 12px}
+aside{padding:16px}
+.row{gap:12px}
+details{margin-top:14px}
+summary{padding:16px;font-size:16px}
+summary:after{font-size:13px}
+.inside{padding:0 16px 16px}
+.trials{grid-template-columns:1fr;gap:14px}
+.conclusion{padding:13px}
+footer{display:block;margin:13px 2px 20px}
+footer span{display:block}
+footer span:last-child{margin-top:4px}
+}
+@media(max-width:360px){
+.toggle button::before{display:none}
+.toggle button,#bookmark{padding:5px 6px}
+.eyebrow{display:none}
+}
+</style>
+</head>
+<body>
+<main>
+<header><strong><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#638499" d="M2 12c5-4 11-4 15 1s8 5 13 0v4c-4 6-11 7-16 1S6 14 2 17Z"/><path fill="#e09a68" d="M3 20q6-4 12 1t13 0q-5 9-15 3-4-3-10-2Z"/><circle cx="22" cy="7" r="4" fill="#e09a68"/></svg>Agent Soul</strong><span>小鱼的生活手记　/　175</span></header>
+<div class="cover">
+<div class="eyebrow">小鱼的方向　/　离线实验</div>
+<h1>谁碰倒了杯子？</h1>
+<p>窗边传来两声轻响。<br>你先看一遍，咱们再来对对口供。</p>
+</div>
+<div class="section-label"><h2>窗边的八秒钟</h2><span>原创短片　·　00:08</span></div>
+<div class="layout">
+<section class="paper" aria-label="短片播放器">
+<div class="screen">
+<video id="movie" playsinline muted preload="auto" aria-label="一只橘猫和一只蓝绿色的杯子在窗边" src="data:video/webm;base64,@@clip@@"></video>
+<audio id="foley" preload="auto" src="data:audio/wav;base64,@@wav@@"></audio>
+<span id="subline" hidden></span><span id="fly" hidden></span>
+</div>
+<div class="controls">
+<button id="play" aria-label="播放"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2 18 10 5 18Z"/></svg></button>
+<input type="range" min="0" max="8000" value="0" step="1" id="seek" aria-label="播放位置（毫秒）">
+<div class="time"><output id="clock">0.00</output><span>/ 8.00 s</span></div>
+</div>
+<div class="tools">
+<div class="toggle"><button id="sound" aria-pressed="true">声音</button><button id="subtitle" aria-pressed="true">字幕</button><button id="danmaku" aria-pressed="true">弹幕</button></div>
+<button id="bookmark" aria-pressed="false"><svg viewBox="0 0 14 18" stroke="currentColor" stroke-width="1.5" fill="none" aria-hidden="true"><path d="M2 2Q2 1 3 1H11Q12 1 12 2V16L7 12L2 16Z"/></svg><span>夹个书签</span></button>
+</div>
+<div id="markline" hidden><button id="back"></button><span id="markhint"></span></div>
+</section>
+<aside class="paper">
+<div class="heading"><h2>五份不同的线索</h2><span class="quiet">点时间回看</span></div>
+<div class="row frame"><b>画面</b><div><button data-jump="3167">3.167 秒</button><button data-jump="3458">3.458 秒</button><p>看杯把旁边，再看杯底。</p></div></div>
+<div class="row sound"><b>声音</b><div id="hits"><p>一声轻响，紧跟着更轻的一声。</p></div></div>
+<div class="row sub"><b>字幕</b><div id="caption"></div></div>
+<div class="row dan"><b>弹幕</b><div id="barrage"></div></div>
+<div class="row msg"><b>评论</b><div><small>没有时间码</small><p id="comment"></p></div></div>
+</aside>
+</div>
+<details class="paper" id="answers"><summary>换一双眼睛，会看到什么？</summary>
+<div class="inside">
+<div class="trials">
+<div><h3>只给三段文字</h3><p id="text"></p></div>
+<div><h3>只给八张画面</h3><p id="vision"></p><p class="quiet" id="limits"></p></div>
+</div>
+<div class="conclusion"><h3>再把几份线索放在一起</h3><p id="combined"></p><p class="reason" id="reason"></p><div id="evidence" aria-label="模型选出的八处引文"></div></div>
+<p class="footnote">这是两次独立盲测的记录。看图的模型后来又拿到了三段文字和拟音说明，选出上面八处，想把这段留下。音轨只有合成的碰撞声，波形能定位轻响，听不出谁该负责。</p>
+</div>
+</details>
+<footer><span>本页离线播放，展示的是上次盲测的回答。你的书签只留在当前浏览器。</span><span>生活手记　·　175</span></footer>
+<noscript>请用开启 JavaScript 的浏览器打开这份离线手记。</noscript>
+</main>
+<script type="application/json" id="data">@@report@@</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const report=JSON.parse($('data').textContent)
+const v=$('movie'),a=$('foley'),pos=$('seek')
+const row=id=>report.tracks.find(t=>t.id===id)
+const sub=row('sub'),dan=row('dan')
+const time=ms=>(ms/1000).toFixed(3).replace(/0+$/,'').replace(/\.$/,'')+' 秒'
+const on=id=>$(id).getAttribute('aria-pressed')==='true'
+const active=(cue,ms)=>cue.from<=ms&&ms<cue.to
+const jump=(ms,label)=>{
+  const button=document.createElement('button')
+  button.dataset.jump=ms
+  button.textContent=label
+  return button
+}
+for(const hit of report.hits) $('hits').insertBefore(jump(hit.at,time(hit.at)),$('hits').querySelector('p'))
+for(const [target,cue] of [['caption',sub],['barrage',dan]]){
+  const quote=document.createElement('p')
+  quote.textContent='「'+cue.text+'」'
+  $(target).append(jump(cue.from,time(cue.from).replace(' 秒','')+' – '+time(cue.to)),quote)
+}
+$('subline').textContent=sub.text
+$('fly').textContent=dan.text
+$('comment').textContent='「'+row('msg').text+'」'
+for(const id of ['text','vision','limits','combined']) $(id).textContent=report.trials[id]
+$('reason').textContent='想留下这段的理由　'+report.trials.reason
+const names={frame:'画面',sound:'声音',subtitle:'字幕',danmaku:'弹幕'}
+for(const c of report.citations){
+  if(c.from===null)continue
+  const button=jump(c.from,names[c.kind]+' '+time(c.from))
+  button.title=c.quote
+  $('evidence').append(button)
+}
+let animation
+function paint(){
+  const ms=Math.round(v.currentTime*1000)
+  pos.value=ms
+  $('clock').textContent=(ms/1000).toFixed(2)
+  $('subline').hidden=!on('subtitle')||!active(sub,ms)
+  $('fly').hidden=!on('danmaku')||!active(dan,ms)
+  if(!$('fly').hidden)$('fly').style.left=(69-65*(ms-dan.from)/(dan.to-dan.from))+'%'
+}
+function tick(){
+  paint()
+  if(!v.paused&&!v.ended)animation=requestAnimationFrame(tick)
+}
+function align(){
+  if(a.readyState&&Math.abs(a.currentTime-v.currentTime)>.075)a.currentTime=v.currentTime
+}
+function audioStart(){
+  if(!on('sound'))return
+  a.currentTime=v.currentTime
+  a.play().catch(()=>{
+    if(!v.paused&&!v.seeking&&on('sound')&&a.paused){
+      $('sound').setAttribute('aria-pressed','false')
+      $('sound').title='声音未能播放，点一下重试'
+    }
+  })
+}
+function setPlayState(){
+  const playing=!v.paused&&!v.ended
+  $('play').setAttribute('aria-label',playing?'暂停':v.ended?'重播':'播放')
+  $('play').querySelector('path').setAttribute('d',playing?'M4 3h4v14H4ZM12 3h4v14h-4Z':'M5 2 18 10 5 18Z')
+}
+function play(){
+  if(!v.paused){v.pause();a.pause();return}
+  if(v.ended||v.currentTime>=8)v.currentTime=0
+  v.play().catch(()=>{a.pause();setPlayState()})
+  audioStart()
+}
+function seek(ms,pause){
+  if(pause){v.pause();a.pause()}
+  v.currentTime=Math.min(8000,Math.max(0,ms))/1000
+  if(a.readyState)a.currentTime=v.currentTime
+  paint()
+}
+v.addEventListener('playing',()=>{
+  cancelAnimationFrame(animation)
+  setPlayState()
+  if(on('sound')&&a.paused)audioStart()
+  align()
+  tick()
+})
+v.addEventListener('pause',()=>{a.pause();cancelAnimationFrame(animation);setPlayState();paint()})
+v.addEventListener('ended',()=>{a.pause();setPlayState();paint()})
+v.addEventListener('waiting',()=>a.pause())
+v.addEventListener('seeked',()=>{paint();setPlayState();align()})
+v.addEventListener('timeupdate',()=>{if(!v.paused&&!a.paused)align()})
+$('play').onclick=v.onclick=play
+pos.oninput=()=>seek(+pos.value,false)
+for(const id of ['sound','subtitle','danmaku']) $(id).onclick=()=>{
+  $(id).setAttribute('aria-pressed',String(!on(id)))
+  if(id==='sound'){
+    if(!on(id))a.pause()
+    else if(!v.paused)audioStart()
+  }
+  paint()
+}
+for(const b of document.querySelectorAll('[data-jump]'))b.onclick=()=>{
+  const ms=+b.dataset.jump
+  seek(ms,true)
+  if(b.closest('details')||innerWidth<=960)v.scrollIntoView({block:'center'})
+}
+const key='soul:175:position:'+report.mediaHash
+let saved=null,local=true
+try{
+  const value=localStorage.getItem(key)
+  if(value!==null&&/^\d{1,4}$/.test(value)&&Number(value)<=8000)saved=Number(value)
+}catch{local=false}
+function mark(){
+  $('bookmark').setAttribute('aria-pressed',String(saved!==null))
+  $('bookmark').querySelector('span').textContent=saved===null?'夹个书签':'取消书签'
+  $('markline').hidden=saved===null
+  if(saved===null)return
+  $('back').textContent='回到 '+time(saved)
+  $('markhint').textContent=local?'只保存在这个浏览器里':'浏览器未开放存储，这次打开期间有效'
+}
+$('bookmark').onclick=()=>{
+  saved=saved===null?Math.round(v.currentTime*1000):null
+  try{
+    if(saved===null)localStorage.removeItem(key)
+    else localStorage.setItem(key,String(saved))
+  }catch{local=false}
+  mark()
+}
+$('back').onclick=()=>{if(saved!==null)seek(saved,true)}
+mark()
+paint()
+</script>
+</body>
+</html>

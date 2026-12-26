@@ -4,7 +4,7 @@
 
 Agent Soul 把原话、约定和人物印象留在本地 SQLite 中。你可以从一条记忆回到它的来源，查看还有哪些记录来自同一条消息，再决定该核对什么。它能作为独立服务运行，也能通过 MCP 或 DeepSeek Harness 接入已有助手。
 
-[离线体验](#离线体验) · [本地运行](#本地运行) · [DSH 运行插件](docs/DSH_RUNTIME.md) · [只读检索与问题复核](docs/RESUME_174.md) · [本次更新](CHANGELOG.md) · [MIT 许可](LICENSE)
+[离线体验](#离线体验) · [本地运行](#本地运行) · [DSH 运行插件](docs/DSH_RUNTIME.md) · [只读检索与问题复核](docs/RESUME_174.md) · [视频与私人收藏](docs/RESUME_175.md) · [本次更新](CHANGELOG.md) · [MIT 许可](LICENSE)
 
 ![肥鱼的一天，桌面首页、六组导航和晚霞手账。画面来自离线演示。](docs/images/companion-home.png)
 
@@ -35,6 +35,8 @@ node scripts/preview_dsh.mjs agent-soul.html --workspace
 </p>
 
 </details>
+
+另有一段独立的[八秒钟短片](docs/RESUME_175.md)。在仓库根目录运行 `npm run demo:video -- video-demo`，用浏览器打开新目录里的《小鱼看见了什么.html》。看看杯子倒下前后，画面、声音、字幕、弹幕和评论分别能告诉你什么。演示只用原创材料，重放已记录的模型判断，无需登录视频平台。
 
 ## 选择接入方式
 
