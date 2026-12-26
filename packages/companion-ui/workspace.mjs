@@ -1,12 +1,11 @@
 // Bundled verbatim in the DSH entry. The editable prototype is never imported.
-export function createWorkspace(root,demo,mount,{paths,nav,css}){
-  // All visible labels come from this UI or the module controller's fixed vocabulary.
-  // The notebook is the only surface that can unlock or display private text.
+export function createWorkspace(root,demo,mount,{paths,nav,css},journalView){
+  // Private text is available only for the life of the notebook's viewing session.
   const $=selector=>root.querySelector(selector)
   const icon=(key,size=19)=>`<svg aria-hidden="true" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`
   const keys=Object.keys(nav)
   let page='home',sub=1,available=false,state={},modules={},facts=summarize({}),snapshot='',closed=false
-  const bridge={frame:root,sync}
+  const bridge={frame:root,sync,publish}
   const style=document.createElement('style')
   style.textContent=css
   root.classList.add('as-workspace')
@@ -16,7 +15,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css}){
       <div class="ws-brand"><span>${icon('star',21)}</span>Agent Soul</div>
       <button type="button" class="ws-profile" data-go="character:1"><i class="ws-avatar"></i><span><b>肥鱼</b><small>查看角色</small></span>${icon('arrow',15)}</button>
       <nav class="ws-nav" aria-label="主要栏目">${keys.map(k=>`<button type="button" data-nav="${k}">${icon(k)}<span>${nav[k][0]}</span></button>`).join('')}</nav>
-      <footer><button type="button" data-go="system:3">${icon('star',16)} Agent Soul · 163</button><small>${demo?'离线示例 · 未连接账号':'本机插件 · 查看需授权'}</small></footer>
+      <footer><button type="button" data-go="system:3">${icon('star',16)} Agent Soul · 164</button><small>${demo?'离线示例 · 未连接账号':'本机插件 · 查看需授权'}</small></footer>
     </aside>
     <button type="button" class="ws-veil" tabindex="-1" data-drawer="close" aria-label="收起菜单"></button>
     <div class="ws-main">
@@ -72,27 +71,95 @@ export function createWorkspace(root,demo,mount,{paths,nav,css}){
     const note=label(t.journal,{ready:'重启去重已启用',failed:'去重记录不可用',inactive:'未启用重启去重'})
     return {channel,link,receipt,memory,model,budget,recognition,voice,initiative,group,note}
   }
+  // Keep private strings out of attributes, links, storage and the module UI.
+  // A number here only indexes this single render. It is never sent to the host.
+  let journal=null,selectedDay='',moments=[],limit=30
+  const safe=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+    .replaceAll('"','&quot;').replaceAll("'",'&#39;')
+  const dateAt=at=>new Date(at+28800000).toISOString().slice(0,10)
+  const shortDate=day=>Number(day.slice(5,7))+' 月 '+Number(day.slice(8,10))+' 日'
+  const onJournal=()=>page==='home'||page==='daily' && sub===2
+  const records=()=>available && (demo?.notebook||journal)
+  const viewFor=day=>records()?journalView(records(),day):null
+  const remember=(tab,row)=>row?`data-moment="${moments.push({tab,row})-1}"`:''
+  const openMoment=(tab,row,label)=>link(`data-open-book="${tab}" ${remember(tab,row)}`,label)
+  const lockLink=()=>journal?link('data-journal="lock"','锁定手账'):''
+  const unlockLink=()=>available?book('journal','解锁手账'):go('system:1','接入检查')
+  function blankDay(view) {
+    const recent=view?.dates.find(d=>d<view.day)
+    return `<div class="ws-quiet"><i class="ws-symbol">${icon(view?'leaf':'memory')}</i><div>
+      <b>${view?'这一天还没有可展示的记录。':available?'今天的小事，留到你翻开再看。':'手账还没打开'}</b>
+      <p>${view?(view.limited?'当前只显示近期可核验的记录。':'可以翻翻别的日子。'):available?'只在本机展示获准内容，90 秒后自动收起。':access()}</p>
+      ${view?(recent?link(`data-show-day="${recent}"`,'翻到 '+shortDate(recent)):''):unlockLink()}</div></div>`
+  }
+  function trace(entry) {
+    const {kind,tab,row,text,time,label,icon:glyph}=entry
+    return `<button type="button" class="ws-trace trace-${kind}" ${remember(tab,row)}>
+      <i class="ws-symbol">${icon(glyph,17)}</i>
+      <span class="ws-copy"><small>${time?`<time>${time}</time>`:''}${label}</small><b>${safe(text)}</b></span>${icon('arrow',15)}</button>`
+  }
   function home(){
-    const now=new Date(Date.now()+480*60000)
-    const date=(now.getUTCMonth()+1)+' 月 '+now.getUTCDate()+' 日',week='星期'+'日一二三四五六'[now.getUTCDay()]
-    const tile=(tab,k,b,desc)=>`<button type="button" data-open-book="${tab}" class="ws-tile"><span>${icon(k,18)}${b}${icon('arrow',16)}</span><strong>${desc}</strong><small>${available?demo?'只读示例':'需解锁查看':'暂未开放查看'}</small></button>`
+    const v=viewFor(''),today=v?.today||dateAt(Date.now())
+    const week='星期'+'日一二三四五六'[new Date(today+'T00:00:00Z').getUTCDay()]
+    const tile=(tab,k,b,row,desc,detail)=>`<button type="button" data-open-book="${tab}" ${remember(tab,row)} class="ws-tile"><span>${icon(k,18)}${b}${icon('arrow',16)}</span><strong>${safe(desc)}</strong><small>${v?detail:available?'需解锁查看':'暂未开放查看'}</small></button>`
+    const m=v?.memory,p=v?.next,person=v?.profile
+    const due=p?.due?shortDate(dateAt(p.due))+' '+new Date(p.due+28800000).toISOString().slice(11,16):'还没约好时间'
+    const plan=p?tile('agenda','clock','还惦记着',p,v.repeated?due:p.text,
+      v.repeated?'打开日程 · '+v.planCount+' 件待办':due+(p.state==='moved'?' · 已改期':'')):
+      state.plans?tile('agenda','clock','约定',null,v?'翻看未结和暂停的约定':'看看还有什么约定','查看日程'):
+      `<button type="button" class="ws-tile" data-go="daily:4"><span>${icon('clock',18)}日程${icon('arrow',16)}</span><strong>约定收在日程里</strong><small>了解查看范围</small></button>`
+    const note=v?.note?.text || (v?v.suspended?'旧日记已暂停展示，需要重新核对。':'今天还没有可以翻开的日记。':available?'日记收在这里。解锁后，就能看见今天这一页。':'日记留在本机，等你允许后再翻开。')
+    const traces=v?.visible.length?v.visible.map(e=>trace(e)).join(''):v?.note?
+      '<p class="ws-single">这一天留下了一篇日记。</p>'+openMoment('diary',v.note,'读这一页'):blankDay(v)
     return `<section class="ws-cover">
-      <div class="ws-day">${icon('sun',17)}${date}　${week}</div>
+      <div class="ws-day">${icon('sun',17)}${demo?'示例 · ':''}${shortDate(today)}　${week}</div>
       <h1>肥鱼的一天 <em>✦</em></h1>
       <p>窗边的手账，<br>装着我们一起记下的小事。</p>
-      <div class="ws-cover-actions"><button type="button" data-open-book="diary">${icon('memory',17)}${demo?'读一篇日记':available?'解锁日记':'日记未开放'}</button>${go('memory:1','查看记忆')}</div>
+      <div class="ws-cover-actions"><button type="button" data-open-book="${available&&!v?'journal':'diary'}" ${remember('diary',v?.note)}>${icon('memory',17)}${v?'读一篇日记':available?'解锁今日手账':'日记未开放'}</button>${journal?lockLink():go('memory:1','查看记忆')}</div>
       <button type="button" data-bg-open class="ws-change" aria-label="选择背景">${icon('photo',16)}<span>换背景</span></button>
     </section>
-    <div class="ws-duo">${card('今天的足迹',
-      moduleRow('listener',facts.channel+' · '+facts.link,'chat')+moduleRow('ownerMemory',facts.memory+(available?' · 可查看来源':''),'memory')+moduleRow('initiative',facts.initiative,'heart'),
-      go('daily:2','查看动态'))}
-      <section class="ws-paper"><div class="ws-line"><h2>${icon('pen',18)}日记一角</h2><i>UTC+8</i></div>
-      <p>${available?demo?'翻开这篇日记，看看一条原话怎样关联到另一段记忆。':'日记收在这里。解锁后，可以按日期翻看日记和当日的原话。':access()}</p>
-      <div class="ws-paper-actions">${available?book('diary','翻开日记'):go('system:1','检查查看权限')}${book('sources','原话与影响预览')}</div></section>
+    <div class="ws-duo">${card('今天的足迹',traces,go('daily:2','查看动态'))}
+      <section class="ws-paper"><div class="ws-line"><h2>${icon('pen',18)}日记一角</h2><i>${v?.note?today.slice(5).replace('-',' / '):'UTC+8'}</i></div>
+      <p>${safe(note)}</p>
+      <div class="ws-paper-actions">${available?openMoment('diary',v?.note,'翻开日记'):go('system:1','检查查看权限')}${book('sources','原话与影响预览')}</div></section>
     </div>
     <div class="ws-line ws-recent"><h2>记在心里的事</h2>${go('memory:1','查看记忆')}</div>
-    <div class="ws-tiles">${tile('sources','memory','记忆来源','从原话看相关的记忆')}${tile('people','people','人物与关系','读一读关于你的印象')}<button type="button" class="ws-tile" data-go="daily:3"><span>${icon('clock',18)}主动开口${icon('arrow',16)}</span><strong>看看她什么时候会接着聊</strong><small>${modules.initiative?.[1]||'待核对'}</small></button></div>`
+    <div class="ws-tiles">${tile('sources','memory','你说过',m,m?.correction?.text||m?.text||(v?.quoteCount?v.quoteCount+' 段可核验的原话':v?'还没有可核验的原话':'从原话看相关的记忆'),m?.correction?'人工纠正 · 待核实':m?shortDate(dateAt(m.at))+' · 原话':'查看来源')}${tile('people','people','关于你',person,person?.text||(v?'暂时没有可展示的印象':'读一读关于你的印象'),person?'已复核的主人印象':'人物与关系')}${plan}</div>`
   }
+  function activity(){
+    const v=viewFor(selectedDay)
+    if (!v) return card('最近动态',blankDay(null),go('home:1','回到首页'))
+    const {day,dates,today,events}=v
+    const earlier=dates.find(d=>d<day),later=dates.filter(d=>d>day).at(-1)
+    const direction=(d,txt)=>`<button type="button" ${d?`data-show-day="${d}"`:'disabled'}>${txt}</button>`
+    const nav=`<div class="ws-calendar"><label>回看日期<input type="date" min="0001-01-01" max="${today}" value="${day}" aria-label="回看日期"></label>
+      <div>${direction(earlier,'上个有记录的日子')}${direction(later,'下个有记录的日子')}${direction(day!==today?today:'','今天')}</div></div>`
+    const header=`<div class="ws-records-title"><b>${shortDate(day)}${day===today?' · 今天':''}</b><small>${events.length?'当天 '+events.length+' 条 · ':''}UTC+8</small></div>`
+    const rows=events.length?events.slice(0,limit).map(e=>trace(e)).join(''):blankDay(v)
+    return card('最近动态',nav+header+'<div class="ws-timeline">'+rows+'</div>'+
+      (events.length>limit?link('data-journal="more"','再看一些'):''),
+      `<div class="ws-journal-links">${go('home:1','回到首页')}${lockLink()}</div>`)+
+      hint((v.limited?'这里只列近期可核验的记录。':'')+'约定按提到的那天归档，日记按写明的日期归档。点一条就能翻到出处。')
+  }
+  function publish(snapshot,first=false) {
+    journal=snapshot
+    if (!snapshot || first) {selectedDay='';limit=30}
+    if (!closed && onJournal()) {
+      draw()
+      if (first) content.querySelector('[data-journal="lock"]')?.focus({preventScroll:true})
+    }
+  }
+  function showDay(value){
+    const v=viewFor('')
+    if (!v || !/^\d{4}-\d\d-\d\d$/.test(value) || value<'0001-01-01'||value>v.today ||
+      !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0,10)!==value) return draw()
+    selectedDay=value===v.today?'':value
+    limit=30
+    if (page==='home') change('daily',2)
+    else draw()
+    content.querySelector('input[type=date]')?.focus({preventScroll:true})
+  }
+  const dateChanged=e=>{if (e.target.matches('.ws-calendar input')) showDay(e.target.value)}
   function memory(){
     switch(sub){
       case 1:return review('sources','记忆内容',state.writable?'查看原话和纠正记录，逐条确认新的说法。':'查看原话、预览影响，或起草一条纠正。')+card('记忆与反思',moduleRow('ownerMemory','绑定当前主人和专库','memory')+moduleRow('reflection','仅处理已确认发送的私聊，查看写入条件','leaf'),go('memory:3','检索测试'))+hint(state.writable?'在“预览影响 → 纠正预览”起草，复核后用独立纠正密钥提交。原话会保留，每条只能纠正一次。':'在“预览影响 → 纠正预览”起草。关闭窗口会清空草稿，原话保持不变。')
@@ -111,7 +178,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css}){
   }
   function daily(){
     if(sub===1)return review('diary','日记','按日期翻看已审核的日记和当日原话。')+card('继续翻阅',item('people','人物印象','查看获准的摘要与更新时间。','','data-go="memory:2"')+item('memory','记忆来源','查看原话并预览遗忘的影响范围。','','data-go="memory:1"'))
-    if(sub===2)return card('最近动态',moduleRow('listener',facts.model+' · '+facts.receipt+' · '+facts.note,'chat')+moduleRow('ownerMemory',facts.memory,'memory')+moduleRow('initiative',facts.initiative,'heart'),go('system:1','接入检查'))+hint('这里展示当前模块状态。私人消息时间线尚未接入。')
+    if(sub===2)return activity()
     if(sub===3)return card('主动开口',moduleRow('initiative','查看是否可以自然续聊、回访到期约定或暂停跟进','heart')+item('clock','自然回访与定时提醒','回访会考虑时间、最近对话和意愿。明确的定时提醒尚未开放设置。'),go('daily:4','日程'))
     if(sub===4)return card('日程',item('daily','还惦记着的事',state.plans?'按时间查看有原话依据的约定。纠正后，先核对暂停中的事项。':'本机尚未授权查看约定。')+moduleRow('initiative','查看自然回访状态与暂停设置','clock'),state.plans?book('agenda','查看约定'):go('system:1','接入检查'))+hint('明确的准点提醒尚未接入。保留一条约定不会开启主动联系。')
     if(sub===5)return card('表情包',moduleRow('stickers','查看表情库是否就绪及临时暂停选项','photo')+item('pen','图库审核','未接入私人图库浏览和纠图功能。此处不显示文件或标注。'))
@@ -139,7 +206,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css}){
   function system(){
     if(sub===1)return ''
     if(sub===2)return card('界面',item('photo','首页背景','在 Q 版与拟人版之间选择，头像同步更新。','','data-bg-open')+item('restore','本机偏好','仅保存内置背景编号。浏览器禁用存储时，选择只在本次页面生效。'))
-    return card('关于此界面',item('star','Agent Soul 163',demo?'离线示例使用虚构内容，不连接账号或模型。':'当前为插件主界面。状态来自宿主，查看私人资料需要独立授权。')+item('system','模块管理','进入接入检查查看权限、状态及临时暂停选项。','','data-go="system:1"')+item('memory','资料来源','只有通过来源与访问核验的内容才可查看。未接入的功能不使用示例填充。','','data-go="memory:1"'))
+    return card('关于此界面',item('star','Agent Soul 164',demo?'离线示例使用虚构内容，不连接账号或模型。':'当前为插件主界面。状态来自宿主，查看私人资料需要独立授权。')+item('system','模块管理','进入接入检查查看权限、状态及临时暂停选项。','','data-go="system:1"')+item('memory','资料来源','只有通过来源与访问核验的内容才可查看。未接入的功能不使用示例填充。','','data-go="memory:1"'))
   }
   function draw(){
     for(const btn of root.querySelectorAll('[data-nav]'))btn.setAttribute('aria-pressed',String(btn.dataset.nav===page))
@@ -148,6 +215,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css}){
     $('.ws-indicator').textContent=badge()
     $('.ws-heading').innerHTML=page==='home'?'':`<h1>${nav[page][0]}</h1><nav class="ws-tabs" aria-label="${nav[page][0]}子页">${nav[page].slice(1).map((n,i)=>`<button type="button" data-sub="${i+1}" aria-pressed="${sub===i+1}">${n}</button>`).join('')}</nav>`
     root.classList.toggle('ws-system',page==='system'&&sub===1)
+    moments=[]
     content.innerHTML=({home,memory,character,daily,platform,model,system})[page]()
     for(const b of root.querySelectorAll('[data-open-book]'))b.disabled=!available
   }
@@ -172,6 +240,8 @@ export function createWorkspace(root,demo,mount,{paths,nav,css}){
     const wasOpen=root.classList.contains('ws-open')
     drawer(false,false)
     page=next;sub=index
+    if (!onJournal()) bridge.hideJournal?.()
+    if (page==='home' || !onJournal()) {selectedDay='';limit=30}
     draw();main.scrollTop=0
     if(wasOpen)menu.focus({preventScroll:true})
   }
@@ -183,6 +253,19 @@ export function createWorkspace(root,demo,mount,{paths,nav,css}){
     if(d.nav)return change(d.nav)
     if(d.sub){change(page,Number(d.sub));$(`[data-sub="${sub}"]`).focus({preventScroll:true});return}
     if(d.go){const [k,i]=d.go.split(':');return change(k,Number(i))}
+    if(d.journal==='lock') {bridge.hideJournal?.();content.querySelector('[data-open-book=journal]')?.focus({preventScroll:true});return}
+    if(d.journal==='more') {
+      const start=limit
+      limit+=30;draw()
+      content.querySelectorAll('.ws-trace')[start]?.focus()
+      return
+    }
+    if(d.showDay)return showDay(d.showDay)
+    if(d.moment!==undefined && available && records()){
+      const entry=moments[Number(d.moment)]
+      if(entry)return bridge.showBook(entry.tab,entry.row)
+      return
+    }
     if(d.openBook&&available)return bridge.showBook(d.openBook)
     if(d.module){change('system',1);bridge.showModule(d.module);return}
     if(d.bgOpen!==undefined)bridge.showGallery()
@@ -190,6 +273,7 @@ export function createWorkspace(root,demo,mount,{paths,nav,css}){
   function keyboard(e){
     if(e.defaultPrevented||!root.getClientRects().length||document.querySelector('dialog[open]'))return
     if(e.key==='Escape'&&root.classList.contains('ws-open')){e.preventDefault();drawer(false);return}
+    if(e.key==='Escape'&&journal){e.preventDefault();bridge.hideJournal?.();return}
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&available&&
         (root.contains(document.activeElement)||document.activeElement===document.body)){
       e.preventDefault();drawer(false,false);bridge.showBook('search')
@@ -197,13 +281,19 @@ export function createWorkspace(root,demo,mount,{paths,nav,css}){
   }
   draw()
   const dispose=mount(runtime,demo,bridge)
-  const resize=new ResizeObserver(()=>{if(root.classList.contains('ws-open')&&!menu.offsetWidth)drawer(false,false)})
+  const resize=new ResizeObserver(()=>{
+    if(root.classList.contains('ws-open')&&!menu.offsetWidth)drawer(false,false)
+    if(journal && (!root.offsetWidth || !root.offsetHeight))bridge.hideJournal?.()
+  })
   resize.observe(root)
   root.addEventListener('click',click)
+  content.addEventListener('change',dateChanged)
   document.addEventListener('keydown',keyboard)
   return ()=>{
     closed=true;resize.disconnect();dispose()
     root.removeEventListener('click',click)
+    content.removeEventListener('change',dateChanged)
+    journal=null;moments=[]
     document.removeEventListener('keydown',keyboard)
     root.replaceChildren();root.classList.remove('as-workspace','ws-open','ws-system')
     root.removeAttribute('aria-busy')

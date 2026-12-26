@@ -1,5 +1,6 @@
 // DSH serves a single JS entry. Keep the exact same pictures and picker in the offline previews.
 import {readFileSync,lstatSync} from 'node:fs'
+import {journalView} from '../packages/companion-ui/daybook.mjs'
 import {createWorkspace} from '../packages/companion-ui/workspace.mjs'
 import {paths,nav} from '../packages/companion-ui/navigation.mjs'
 import {matchesPlanTime} from '../packages/initiative/policy.mjs'
@@ -15,11 +16,11 @@ export function buildClient(){
   const shell='/* EMBED_WORKSPACE */ null'
   if(template.split(shell).length!==2)throw Error('check companion insertion point')
   const design=JSON.stringify({paths,nav,css:read('companion-ui/workspace.css','utf8')})
-  const client=template.replace(shell,()=>'(root,demo)=>('+createWorkspace.toString()+')(root,demo,mount,'+design+')')
+  const client=template.replace(shell,()=>'(root,demo)=>('+createWorkspace.toString()+')(root,demo,mount,'+design+','+journalView.toString()+')')
   const mark='/* EMBED_NOTEBOOK */ null'
   if(client.split(mark).length!==2)throw Error('check notebook insertion point')
   const bookCss=read('companion-ui/notebook.css','utf8')
-  const src=client.replace(mark,()=>'(root,api,demo)=>('+createNotebook.toString()+')(root,api,demo,'+JSON.stringify(bookCss)+','+matchesPlanTime.toString()+')')
+  const src=client.replace(mark,()=>'(root,api,demo,workspace)=>('+createNotebook.toString()+')(root,api,demo,'+JSON.stringify(bookCss)+','+matchesPlanTime.toString()+',workspace)')
   const marker='/* EMBED_GALLERY */ null'
   if(src.split(marker).length!==2)throw Error('check gallery insertion point')
   const images={}

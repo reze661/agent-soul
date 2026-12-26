@@ -164,3 +164,45 @@
   .as-workspace .ws-bar{gap:6px}
 }
 @media print{.as-workspace .ws-runtime dialog[open]{display:none!important}}
+
+/* The same journal is used by the day card and the full history. */
+.as-workspace .ws-content .ws-trace{display:flex;width:100%;align-items:center;gap:14px;min-width:0;padding:12px 0;text-align:left;border-radius:0}
+.as-workspace .ws-trace+.ws-trace{border-top:1px solid #f0edf4}
+.as-workspace .ws-trace:last-child{padding-bottom:3px}
+.as-workspace .ws-trace>svg{color:#938aa6}
+.as-workspace .ws-trace:hover b{color:var(--ws-violet)}
+.as-workspace .ws-trace .ws-copy{display:flex;flex-direction:column;gap:4px}
+.as-workspace .ws-trace time{font-variant-numeric:tabular-nums;color:#635a74;margin-right:10px}
+.as-workspace .ws-trace b{font-size:14px;font-weight:500;white-space:pre-wrap}
+.as-workspace .ws-trace small,.as-workspace .ws-records-title small{font-size:12px;color:#71677e}
+.as-workspace .ws-trace.trace-plan .ws-symbol{background:#fff0e3;color:#ad5422}
+.as-workspace .ws-trace.trace-quote:nth-of-type(3n) .ws-symbol{background:#e7f5ed;color:#337757}
+.as-workspace .ws-trace.trace-diary .ws-symbol{background:#f9efd9;color:#8f5f27}
+.as-workspace .ws-duo .ws-trace b,.as-workspace .ws-tile strong,.as-workspace .ws-paper p{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:2}
+.as-workspace .ws-tile strong{font-size:14px;font-weight:550;white-space:pre-wrap}
+.as-workspace .ws-tile small{margin-top:auto}
+.as-workspace .ws-paper p{-webkit-line-clamp:4;white-space:pre-wrap}
+.as-workspace .ws-quiet{display:flex;align-items:flex-start;gap:13px;padding:26px 3px 34px}
+.as-workspace .ws-quiet p,.as-workspace .ws-single{margin:7px 0 15px;color:var(--ws-hint);line-height:1.8}
+.as-workspace .ws-quiet .ws-link{background:var(--ws-lav);padding:8px 12px}
+.as-workspace .ws-calendar,.as-workspace .ws-calendar div,.as-workspace .ws-calendar label,.as-workspace .ws-records-title,.as-workspace .ws-journal-links{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.as-workspace .ws-calendar{margin:18px 0 24px;justify-content:space-between;color:var(--ws-hint);font-size:13px}
+.as-workspace .ws-calendar input{color:var(--ws-text);font:inherit;border-radius:9px;border:1px solid #dcd7e6;padding:7px 9px;max-width:100%;background:#fff}
+.as-workspace .ws-calendar input:focus-visible{outline:2px solid var(--ws-violet)}
+.as-workspace .ws-calendar button{background:var(--ws-lav);color:#60449d;padding:7px 10px;border-radius:9px}
+.as-workspace .ws-calendar button:disabled{background:#f5f4f6;color:#696174}
+.as-workspace .ws-records-title{justify-content:space-between;color:#5b4a75}
+.as-workspace .ws-quiet b{font-size:15px}
+.as-workspace .ws-timeline{margin-top:8px}
+.as-workspace .ws-timeline .ws-trace{padding-block:17px}
+.as-workspace .ws-timeline .ws-trace b{line-height:1.85}
+.as-workspace .ws-journal-links{gap:16px}
+@container companion (max-width:690px){
+  .as-workspace .ws-content .ws-trace{gap:10px}
+  .as-workspace .ws-trace .ws-symbol{width:31px;height:31px}
+  .as-workspace .ws-trace b,.as-workspace .ws-tile strong{text-wrap:balance}
+  .as-workspace .ws-calendar div{gap:6px}
+  .as-workspace .ws-calendar button{font-size:12px;min-height:34px;padding:5px 8px}
+  .as-workspace .ws-quiet{padding:14px 0}
+  .as-workspace .ws-quiet p{font-size:13px}
+}

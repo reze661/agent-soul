@@ -30,7 +30,7 @@ async function testWidth(browser,width,height){
     async function check(label){
       const problems=await p.evaluate(key=>{
         const issues=[]
-        const regions='.as-workspace,.ws-main,.ws-cover,.ws-nav,.as148,.checks,dialog[open],.book-paper,.book-nav,.book-results,.book-hit,.effect-grid,.book-draft,.draft-original,.draft-checks'
+        const regions='.as-workspace,.ws-main,.ws-cover,.ws-nav,.ws-trace,.ws-tiles,.ws-calendar,.ws-timeline,.as148,.checks,dialog[open],.book-paper,.book-nav,.book-results,.book-hit,.effect-grid,.book-draft,.draft-original,.draft-checks'
         for(const el of [document.documentElement,...document.querySelectorAll(regions)]){
           if(el.clientWidth && el.scrollWidth>el.clientWidth+1)
             issues.push((el.className||el.tagName)+' '+el.scrollWidth+' > '+el.clientWidth)
@@ -92,7 +92,11 @@ async function testWidth(browser,width,height){
       await book.locator('[data-tab="'+tab+'"][aria-pressed=true]').waitFor()
       assert.equal(await book.locator('input[type=password]').count(),0)
       assert.match(await book.innerText(),/离线示例.*虚构/)
-      if(tab==='diary')assert.match(await book.locator('.book-diary').first().innerText(),/薄荷/)
+      if(tab==='diary'){
+        assert.match(await book.locator('.book-diary').first().innerText(),/小陶盆/)
+        await book.locator('[data-step="-1"]').click()
+        assert.match(await book.locator('.book-diary').first().innerText(),/薄荷/)
+      }
       if(tab==='people')assert.match(await book.locator('.book-profile').first().innerText(),/照料植物/)
       if(tab==='sources')await book.locator('.book-quote .book-preview').first().waitFor()
       if(tab==='search'){
@@ -154,6 +158,40 @@ async function testWidth(browser,width,height){
       assert.equal(await p.locator('.as-book .book-entry,.as-book .book-hit,.as-book input').count(),0)
       await cover.waitFor()
     }
+
+    assert.equal(await workspace.locator('.ws-content [data-module]').count(),0)
+    assert.equal(await workspace.locator('.ws-trace').count(),3)
+    assert.match(await workspace.locator('.ws-day').innerText(),/示例.*12 月 25 日/)
+    assert.match(await workspace.locator('.ws-paper').innerText(),/小陶盆/)
+    await workspace.locator('.ws-trace.trace-quote').first().click()
+    await book.locator('.book-quote:focus').waitFor()
+    assert.match(await book.locator('.book-quote:focus').innerText(),/白鹭/)
+    await p.keyboard.press('Escape')
+    await workspace.locator('.trace-plan').click()
+    await book.locator('.agenda-held:focus').waitFor()
+    await book.locator('[data-book=close]').click()
+    await workspace.locator('.ws-duo [data-go="daily:2"]').click()
+    const calendar=workspace.locator('.ws-calendar input')
+    assert.equal(await calendar.inputValue(),'2026-12-25')
+    assert.equal(await workspace.locator('.ws-trace').count(),4)
+    await check('diary timeline')
+    if (width===1366 || width===390) await shot('timeline-'+width,true)
+    await workspace.locator('[data-show-day="2026-12-24"]').click()
+    assert.equal(await calendar.inputValue(),'2026-12-24')
+    assert.match(await workspace.locator('.ws-timeline').innerText(),/四片新叶/)
+    await workspace.locator('.trace-diary').click()
+    await book.locator('.book-diary:focus').waitFor()
+    assert.equal(await book.locator('input[type=date]').inputValue(),'2026-12-24')
+    await book.locator('[data-book=close]').click()
+    await calendar.fill('2026-12-20')
+    await workspace.locator('.ws-quiet').waitFor()
+    assert.equal(await workspace.locator('.ws-trace').count(),0)
+    assert(!/小陶盆|薄荷|火锅/.test(await workspace.locator('.ws-content').innerText()))
+    await check('empty day')
+    await workspace.locator('.ws-calendar button').last().click()
+    assert.equal(await calendar.inputValue(),'2026-12-25')
+    await workspace.locator('[data-go="home:1"]').click()
+    await cover.waitFor()
 
     async function inspectSystem(){
       const panel=workspace.locator('.as148')

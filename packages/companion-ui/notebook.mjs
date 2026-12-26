@@ -1,5 +1,5 @@
 // Embedded by build_client. Only the offline preview supplies sample records.
-export function createNotebook(root,api,demo,css,matchesPlanTime) {
+export function createNotebook(root,api,demo,css,matchesPlanTime,workspace=null) {
   const panel=document.createElement('dialog')
   panel.className='as-book'
   panel.setAttribute('aria-label','日记与人物印象')
@@ -17,7 +17,8 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
   const dayOK=d=>typeof d==='string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && new Date(d).toISOString().startsWith(d)
   const rowOK=r=>typeof r?.text==='string' && r.text.trim() && Number.isSafeInteger(r.at) && r.at>0 && r.at<8640000000000000-480*60000
   function validate(v) {
-    if (v?.schema!==schema || v.offsetMinutes!==480 || !dayOK(v.today) || typeof v.truncated!=='boolean' ||
+    if ((v?.suspended!==undefined && (typeof v.suspended!=='boolean' || (v.suspended && (v.diary?.length || v.people?.length)))) ||
+        (!demo && v?.agenda!==undefined) || v?.schema!==schema || v.offsetMinutes!==480 || !dayOK(v.today) || typeof v.truncated!=='boolean' ||
         !Array.isArray(v.memories) || v.memories.length>200 ||
         !v.memories.every(r=>rowOK(r) && r.text.length<=240 && ['native','migration'].includes(r.source)) ||
         !Array.isArray(v.diary) || v.diary.length>2000 || !v.diary.every(r=>rowOK(r) && dayOK(r.day) && r.day<=v.today) ||
@@ -29,14 +30,24 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
           !c.text.isWellFormed() || /[\p{Cc}\p{Cf}]/u.test(c.text) || c.text!==c.text.trim() ||
           c.text===r.text || dayOf(c)>v.today) throw Error()
     }
+    if (v.memories.some(r=>dayOf(r)>v.today || (r.correction && r.correction.at<r.at)) ||
+        v.people.some(r=>dayOf(r)>v.today)) throw Error()
     if (schema===2 && (!v.memories.every(r=>refOK(r.ref)) ||
         new Set(v.memories.map(r=>r.ref)).size!==v.memories.length)) throw Error()
     return v
   }
   let data=null,revision='',key='',tab='diary',day='',expires=0,poll=0,timeout=0,pending=null
   const tabs=['diary','people','sources','search','agenda'], batch=30
-  let query='',limit=batch
+  let query='',limit=batch,inline=false
+  const visible=()=>panel.open || inline
+  function hideJournal(){
+    if (inline) {
+      inline=false
+      workspace?.publish(null)
+    }
+  }
   function clear() {
+    hideJournal()
     clearTimeout(timeout)
     clearTimeout(poll)
     pending?.abort()
@@ -57,6 +68,7 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
   }
   const heading='<div class="book-top"><h2>日记与人物印象</h2><button type="button" data-book="close">关闭</button></div>'
   function lock(reason='') {
+    if (inline) return close()
     // Keep the requested destination through an unsuccessful first unlock.
     const next=data?'diary':tab
     clear()
@@ -65,6 +77,10 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
     panel.innerHTML=heading+'<form autocomplete="off"><p>仅供已绑定的主人在本机查看。离开页面或打开满 90 秒后自动锁定。</p>'+
       '<label>本机查看密钥<input type="password" autocomplete="off" spellcheck="false" required maxlength="128"></label>'+
       '<div role="alert"></div><button type="submit" class="primary wide">解锁查看</button></form>'
+    if (next==='journal') {
+      pick('h2').textContent='解锁手账'
+      pick('form p').textContent='解锁后，这一页会显示获准的原话、日记和人物印象'+(canSeePlans?'，也会列出可核对的约定':'')+'。离开手账或满 90 秒自动锁定。'
+    }
     pick('[role=alert]').textContent=reason
     pick('form').onsubmit=e=>{
       e.preventDefault()
@@ -249,7 +265,7 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
     if (p.text!==p.original) add(card,'p','book-note','原约定 · '+p.original)
     if (p.updated && p.text!==p.updated) add(card,'p','agenda-revised','纠正记录 · '+p.updated)
     add(card,'small','agenda-origin',stamp(p.at)+(p.source==='native'?'  提到过':'  迁入原话 · 回访另需离线许可'))
-    if (!actions || !canReview) return
+    if (!actions || !canReview) return card
     const tools=add(card,'div','agenda-tools','')
     const options=p.state==='held'?['keep']:['pause']
     if (p.canMove) options.unshift('move')
@@ -259,8 +275,10 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
       button.dataset.plan=action
       button.onclick=e=>{e.stopPropagation();beginDecision(action,p)}
     }
+    return card
   }
-  function paintAgenda(paper) {
+  function paintAgenda(paper,jump) {
+    let reading
     add(paper,'h3','','还惦记着的事')
     add(paper,'p','book-note','只列出有原话依据的未结约定，时间按 UTC+8 显示。回访会看当时是否合适，没有准点提醒。')
     const agenda=data.agenda
@@ -270,14 +288,15 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
     if (held.length) {
       add(paper,'h4','','先核对这几件事 · '+held.length)
       add(paper,'p','book-note','暂停期间，不会把旧约定带入聊天，也不会主动追问。')
-      for (const p of held) planCard(paper,p,true)
+      for (const p of held) {const card=planCard(paper,p,true);if (p===jump) reading=card}
     }
     if (active.length) {
       add(paper,'h4','',(held.length?'其他未结约定':'未结约定')+' · '+active.length)
-      for (const p of active) planCard(paper,p,true)
+      for (const p of active) {const card=planCard(paper,p,true);if (p===jump) reading=card}
     }
     if (!held.length && !active.length) add(paper,'p','book-empty','目前没有可核验的未结约定。')
     if (agenda.truncated) add(paper,'p','book-note','这里只显示前 200 条可核验的约定。')
+    return reading
   }
   function decisionText(d) {
     return {
@@ -732,7 +751,7 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
     if (feedback) {add(paper,'p','agenda-feedback',feedback).setAttribute('role','status');feedback=''}
     if (data.suspended) add(paper,'p','book-note','旧日记和人物印象已暂停展示，需重新审核。')
     if (selected) return paintImpact(paper)
-    if (tab==='agenda') return paintAgenda(paper)
+    if (tab==='agenda') return paintAgenda(paper,jump)
     if (tab==='search') return paintSearch(paper)
     const empty=s=>add(paper,'p','book-empty',s)
     if (tab==='people') {
@@ -744,7 +763,7 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
       add(paper,'h3','','主人原话')
       add(paper,'p','book-note',data.truncated?'按原话时间排列，仅显示最近 200 条可核验摘录。':'按原话时间排列。每条摘录都能在专库中核对来源。')
       if (!data.memories.length) empty('当前没有可核验的主人原话。')
-      for (const r of data.memories) quote(paper,r,true)
+      for (const r of data.memories) {const card=quote(paper,r,true);if (r===jump) reading=card}
     } else {
       const nav=add(paper,'div','book-days','')
       nav.innerHTML='<button data-step="-1" aria-label="前一天">‹</button><input type="date" aria-label="选择日期"><button data-step="1" aria-label="后一天">›</button><button data-book="today">今天</button>'
@@ -779,20 +798,32 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
     }
     return reading
   }
-  function show(v) {
+  function show(v,jump=null) {
     const first=!data
     data=v
+    if (tab==='journal') {
+      if (!workspace?.publish || !workspace.frame.getClientRects().length) return close()
+      inline=true
+      if (panel.open) {panel.close();panel.replaceChildren()}
+      workspace.publish(v,first)
+      return
+    }
     if (first) {
       day=v.diary.map(r=>r.day).sort().at(-1) || (v.memories[0]?dayOf(v.memories[0]):v.today)
+      if (tab==='diary' && jump && v.diary.includes(jump)) day=jump.day
       panel.classList.add('book-open')
       panel.innerHTML=heading+'<div class="book-nav"><button data-tab="diary">日记</button><button data-tab="people">人物印象</button><button data-tab="sources">记忆来源</button>'+(canSeePlans?'<button data-tab="agenda">日程</button>':'')+'<button data-tab="search">搜索</button></div>'+
         '<section class="book-paper"></section><div class="book-bottom"><span></span>'+
         (demo?'':'<button data-book="reload">刷新</button><button data-book="lock">锁定</button>')+'</div>'
       pick('.book-bottom span').textContent=demo?'离线示例 · 虚构内容 · UTC+8':canReview || canForget?'本机复核 · 90 秒后锁定':canApply?'可逐条纠正 · 90 秒后锁定':'本机只读 · UTC+8 · 90 秒后锁定'
     }
-    if (!first && !selected && tab==='search') searchResults()
-    else paint()
-    if (first) pick(tab==='search'?'.book-search':'[data-tab][aria-pressed=true]').focus()
+    if (!first && !selected && tab==='search') return searchResults()
+    const reading=paint(jump)
+    if (reading) {
+      reading.tabIndex=-1
+      reading.focus({preventScroll:true})
+      reading.scrollIntoView({block:'nearest'})
+    } else if (first) pick(tab==='search'?'.book-search':'[data-tab][aria-pressed=true]').focus()
   }
   function interrupt() {
     clearTimeout(poll)
@@ -812,12 +843,12 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
     if (!demo) void read()
   }
   async function read(action='refresh') {
-    if (pending || submitting || !panel.open || demo) return
+    if (pending || submitting || !visible() || demo) return
     clearTimeout(poll)
     const req=pending=new AbortController()
     const target=selected
     let reason='读取失败，已锁定。请核对权限和查看密钥。'
-    const current=()=>pending===req && panel.open
+    const current=()=>pending===req && visible()
     const signal=AbortSignal.any([req.signal,AbortSignal.timeout(4500)])
     const post=async (suffix,extra)=>{
       const r=await fetch(new URL(api+'/notebook'+suffix,location.origin),{
@@ -830,7 +861,11 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
     try {
       const value=validate(await post('',schema===2?{schema}:{}))
       if (!current()) return
-      if (tab==='agenda' && canSeePlans) value.agenda=verifiedAgenda(await post('/agenda',{}))
+      if ((tab==='agenda' || tab==='journal') && canSeePlans) {
+        const page=await post('/agenda',{})
+        if (page?.schema!==1 || verifiedAgenda(page).plans.some(r=>dayOf(r)>value.today)) throw Error()
+        value.agenda=page
+      }
       if (!current()) return
       let result=null
       if (target) {
@@ -879,18 +914,34 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
       if (current()) lock(reason)
     } finally { if (pending===req) pending=null }
   }
-  function open(rev,enabled=false,start='diary',corrections=false,apply=false,flags={}) {
+  function open(rev,enabled=false,start='diary',corrections=false,apply=false,flags={},target=null) {
     if (panel.open || document.hidden) return
+    if (inline) {
+      if (rev!==revision || Date.now()>=expires || !tabs.includes(start) || (start==='agenda' && !canSeePlans)) return close()
+      const snapshot=data
+      if (start!=='agenda') delete snapshot.agenda
+      interrupt()
+      hideJournal()
+      tab=start
+      data=null
+      panel.showModal()
+      show(snapshot,target)
+      // Keep the original clock and the same key. Only a change of surface
+      // occurred, so a pointer into the previous day cannot extend access.
+      void read()
+      return
+    }
     canSeePlans=enabled && (flags.notebookPlans===true || !!demo?.notebook?.agenda)
     canReview=canSeePlans && !demo && flags.notebookReview===true
     canForget=enabled && !demo && flags.notebookForget===true
-    tab=tabs.includes(start) && (start!=='agenda' || canSeePlans)?start:'diary'
+    tab=start==='journal' && workspace?.publish && !demo?'journal':
+      tabs.includes(start) && (start!=='agenda' || canSeePlans)?start:'diary'
     revision=rev
     schema=enabled?2:1
     canDraft=enabled && (corrections || !!demo)
     canApply=canDraft && !demo && apply===true
     panel.showModal()
-    if (demo) show(validate(demo.notebook))
+    if (demo) show(validate(demo.notebook),target)
     else lock()
   }
   panel.onclick=e=>{
@@ -973,14 +1024,15 @@ export function createNotebook(root,api,demo,css,matchesPlanTime) {
     if (!demo && (previous || wasAgenda || tab==='agenda')) {interrupt();void read()}
   }
   panel.oncancel=e=>{e.preventDefault();close()}
-  panel.onclose=()=>{if (!panel.open) clear()}
-  const hidden=()=>{if (document.hidden && panel.open) close()}
+  panel.onclose=()=>{if (!visible()) clear()}
+  const hidden=()=>{if (document.hidden && visible()) close()}
   document.addEventListener('visibilitychange',hidden)
   window.addEventListener('pagehide',close)
   return {
     open,
+    hideJournal(){if (inline || (panel.open && tab==='journal')) close()},
     sync(s,writable){
-      if (panel.open && (![157,161].includes(s?.version) || s.notebook!==true || s.phase!=='running' ||
+      if (visible() && (![157,161].includes(s?.version) || s.notebook!==true || s.phase!=='running' ||
           s.revision!==revision || (schema===2 && s.notebookImpact!==true) ||
           (!demo && ((canSeePlans && s.notebookPlans!==true) || (canReview && s.notebookReview!==true) || (canForget && s.notebookForget!==true))) ||
           (canDraft && !demo && s.notebookCorrection!==true) || (canApply && !writable))) close()

@@ -21,7 +21,7 @@ social:{state:'off',context:false,impression:false,share:false,proactive:false},
 modules:{listener:true,guard:true,ownerMemory:true,reflection:true,persona:true,expression:true,stickers:true,voice:false,initiative:'deliver',group:true}}
 let current=structuredClone(sample)
 ${workspace?'panel.mountWorkspace':'panel.mount'}(document.querySelector('#preview'),{
-  ...(${notebookExample.toString()})(),
+  ...(${notebookExample.toString()})(${workspace}),
   read(reset){if(reset)current=structuredClone(sample);return structuredClone(current)},
   write({module,paused}){
     if(!['initiative','group','stickers'].includes(module))throw Error()
