@@ -1,0 +1,275 @@
+// Explicitly opened, offline, synthetic spaces only. No automatic startup.
+import { randomUUID } from 'node:crypto'
+import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { DatabaseSync } from 'node:sqlite'
+import { advanceRetention, checkRetention, retentionSchema } from '../core-memoryd/owner-retention.mjs'
+import { APPLICATION_ID, schema } from './schema.mjs'
+import { compare, fingerprint, observation, preference, reference, repeatedLabel, timestamp } from './choice.mjs'
+
+export const LEASE_MS = 30_000
+const root = realpathSync(fileURLToPath(new URL('../../', import.meta.url)))
+const status = value => ({ status: value })
+
+function location(directory, soulId, create) {
+  if (typeof soulId !== 'string' || !/^synthetic-[a-z0-9-]{1,48}$/.test(soulId) ||
+      typeof directory !== 'string' || !isAbsolute(directory) || /^[/\\]{2}/.test(directory))
+    throw Error('explicit local synthetic space required')
+  const dir = resolve(directory)
+  const parent = dirname(dir)
+  const rel = relative(root, dir)
+  if (!rel || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) ||
+      relative(realpathSync(parent), parent)) throw Error('outside-repository directory required')
+  if (create) mkdirSync(dir, { mode: 0o700 })
+  if (!lstatSync(dir).isDirectory() || relative(realpathSync(dir), dir)) throw Error('invalid space directory')
+  return join(dir, 'personal.sqlite')
+}
+
+function regular(file) {
+  const stat = lstatSync(file, { throwIfNoEntry: false })
+  if (!stat?.isFile() || stat.nlink !== 1) throw Error('invalid space file')
+  return stat
+}
+
+export function createSpace({ directory, soulId, now }) {
+  timestamp(now)
+  const file = location(directory, soulId, true)
+  const db = new DatabaseSync(file)
+  try {
+    db.exec('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE')
+    db.exec(schema)
+    db.exec(retentionSchema)
+    db.prepare('INSERT INTO space(slot,soul,clock) VALUES(1,?,?)').run(soulId, now)
+    advanceRetention(db, file)
+    db.exec('COMMIT')
+  } finally { db.close() }
+  return openSpace({ directory, soulId })
+}
+
+export function openSpace({ directory, soulId }) {
+  const file = location(directory, soulId, false)
+  const identity = regular(file)
+  regular(file + '.retention')
+  const db = new DatabaseSync(file)
+  const get = (sql, ...params) => db.prepare(sql).get(...params)
+  const all = (sql, ...params) => db.prepare(sql).all(...params)
+  const run = (sql, ...params) => db.prepare(sql).run(...params)
+
+  function binding() {
+    const current = regular(file)
+    if (current.dev !== identity.dev || current.ino !== identity.ino ||
+        get('PRAGMA application_id').application_id !== APPLICATION_ID ||
+        get('PRAGMA user_version').user_version !== 1) throw Error('wrong space file')
+    regular(file + '.retention')
+    checkRetention(db, file)
+    const state = get('SELECT * FROM space WHERE slot=1')
+    if (!state || state.soul !== soulId || !get('SELECT generation FROM owner_retention WHERE slot=1'))
+      throw Error('wrong synthetic identity')
+    return state
+  }
+
+  try {
+    db.exec('PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON')
+    db.exec('BEGIN IMMEDIATE')
+    binding()
+    db.exec('COMMIT')
+  } catch (err) {
+    db.close()
+    throw err
+  }
+
+  function remove(ref, revision) {
+    run('DELETE FROM observations WHERE ref=?', ref)
+    run(`INSERT INTO sources VALUES(?,?,1) ON CONFLICT(ref) DO UPDATE
+         SET revision=excluded.revision,withdrawn=1`, ref, revision)
+  }
+
+  // A short SQLite write lock serializes every decision. Only revocation and
+  // shutdown may proceed on a regressed clock, and neither rewinds the clock.
+  function transaction(now, action, maintenance = false) {
+    timestamp(now)
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const state = binding()
+      if (now < state.clock && !maintenance) {
+        db.exec('ROLLBACK')
+        return status('clock-rollback')
+      }
+      const at = Math.max(now, state.clock)
+      const count = () => get('SELECT total_changes() AS n').n
+      const before = count()
+      if (at > state.clock) run('UPDATE space SET clock=?', at)
+      for (const row of all('SELECT ref,revision FROM observations WHERE expires<=?', at)) {
+        remove(row.ref, row.revision)
+      }
+      run("UPDATE attempts SET state='expired' WHERE state='active' AND until_ms<=?", at)
+      const result = action(state, at)
+      // Like owner retention, a torn file/DB update must fail closed on recovery.
+      if (count() !== before) advanceRetention(db, file)
+      binding()
+      db.exec('COMMIT')
+      return result
+    } catch (err) {
+      try { db.exec('ROLLBACK') } catch { /* Keep the original failure. */ }
+      throw err
+    }
+  }
+
+  function observations() {
+    const rows = all('SELECT * FROM observations ORDER BY observed,ref')
+    for (const row of rows) {
+      if (row.origin !== 'synthetic' || row.fingerprint !== fingerprint(row))
+        throw Error('observation integrity mismatch')
+    }
+    return rows
+  }
+
+  function link(id, rows) {
+    for (const row of rows)
+      run('INSERT OR IGNORE INTO evidence(question,ref) VALUES(?,?)', id, row.ref)
+  }
+
+  function configure({ enabled, budget }, now) {
+    if (typeof enabled !== 'boolean' || !Number.isSafeInteger(budget) || budget < 0 || budget > 1000)
+      throw Error('explicit local policy required')
+    return transaction(now, state => {
+      if (state.enabled !== Number(enabled) || state.budget !== budget) {
+        run('UPDATE space SET enabled=?,budget=?,policy=policy+1', Number(enabled), budget)
+        run("UPDATE attempts SET state='cancelled' WHERE state='active'")
+      }
+      return status(enabled ? 'enabled' : 'off')
+    }, !enabled)
+  }
+
+  function observe(input, now) {
+    if (input?.origin !== 'synthetic') throw Error('synthetic observation required')
+    const { ref, revision } = input
+    reference(ref, revision)
+    const excluded = input.actor !== 'self' || input.scope !== 'self'
+    return transaction(now, (state, at) => {
+      const previous = get('SELECT * FROM sources WHERE ref=?', ref)
+      // A newer permission boundary invalidates old evidence even during pause.
+      if (excluded || (previous && revision > previous.revision && timestamp(input.expiresAt) <= at)) {
+        if (previous && revision > previous.revision) remove(ref, revision)
+        return status('outside-scope')
+      }
+      if (!state.enabled) return status('off')
+      const row = observation(input, at)
+      if (previous && previous.revision >= revision) {
+        if (previous.revision > revision || previous.withdrawn) return status('withdrawn')
+        const old = get('SELECT * FROM observations WHERE ref=?', ref)
+        return status(old?.fingerprint === row.fingerprint && fingerprint(old) === row.fingerprint
+          ? 'duplicate' : 'conflict')
+      }
+      if (previous) run('DELETE FROM observations WHERE ref=?', ref)
+      run(`INSERT INTO sources VALUES(?,?,0) ON CONFLICT(ref) DO UPDATE
+           SET revision=excluded.revision,withdrawn=0`, ref, revision)
+      run(`INSERT INTO observations(ref,revision,topic,kind,depth,scope,actor,observed,expires,content,fingerprint)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?)`, ref, revision, row.topic, row.kind, row.depth, row.scope,
+           row.actor, row.observed, row.expires, row.content, row.fingerprint)
+      return status('observed')
+    }, excluded)
+  }
+
+  function withdraw(ref, revision, now) {
+    reference(ref, revision)
+    return transaction(now, () => {
+      const previous = get('SELECT * FROM sources WHERE ref=?', ref)
+      if (previous && previous.revision > revision) return status('stale')
+      if (!previous?.withdrawn || previous.revision !== revision) remove(ref, revision)
+      return status('withdrawn')
+    }, true)
+  }
+
+  function begin(now) {
+    return transaction(now, state => {
+      if (!state.enabled) return status('off')
+      const rows = observations()
+      const choice = preference(rows, now)
+      if (!choice) return status('rest')
+      const topic = choice.key
+      const existing = get("SELECT id FROM questions WHERE topic=? AND state='open'", topic)
+      if (existing) return { status: 'existing', id: existing.id }
+      const first = rows.findLast(r => r.kind === 'sample' && r.topic === topic)
+      if (!first || get('SELECT 1 FROM questions WHERE first_ref=?', first.ref)) return status('rest')
+      const focus = repeatedLabel(first)
+      if (!focus) return status('rest')
+      const id = randomUUID()
+      const prompt = '这一组里「' + focus + '」出现得最多。下一组还会重复出现吗？'
+      run("INSERT INTO questions VALUES(?,?,?,?,?,?,'open')", id, topic, first.ref, now, focus, prompt)
+      link(id, [first, ...choice.sources])
+      return { status: 'opened', id, prompt }
+    })
+  }
+
+  function claim(id, now) {
+    return transaction(now, state => {
+      if (!state.enabled) return status('off')
+      const q = get('SELECT * FROM questions WHERE id=?', id)
+      if (!q) return status('absent')
+      if (q.state === 'done') return status('done')
+      if (get("SELECT 1 FROM attempts WHERE question=? AND state='active'", id)) return status('busy')
+      const reserved = get("SELECT count(*) AS n FROM attempts WHERE state='active'").n
+      if (state.spent + reserved >= state.budget) return status('budget')
+      const rows = observations()
+      const choice = preference(rows, now)
+      if (choice?.key !== q.topic) return status('rest')
+      const second = rows.find(r => r.kind === 'sample' && r.topic === q.topic && r.observed > q.opened)
+      if (!second) return status('waiting')
+      link(q.id, [second, ...choice.sources])
+      const token = randomUUID()
+      run("INSERT INTO attempts VALUES(?,?,?,?,?,?,'active')",
+        token, id, state.policy, second.ref, now, timestamp(now + LEASE_MS))
+      return { status: 'claimed', token }
+    })
+  }
+
+  function finish(token, now) {
+    return transaction(now, state => {
+      const attempt = get("SELECT * FROM attempts WHERE token=? AND state='active'", token)
+      if (!attempt || !state.enabled || state.policy !== attempt.policy || state.spent >= state.budget)
+        return status('stale')
+      const q = get("SELECT * FROM questions WHERE id=? AND state='open'", attempt.question)
+      const rows = observations()
+      const choice = preference(rows, now)
+      if (!q || choice?.key !== q.topic) {
+        run("UPDATE attempts SET state='cancelled' WHERE token=?", token)
+        return status('rest')
+      }
+      // Recompute the bounded local comparison from both pinned sources.
+      // The worker cannot supply its own answer or replace the evidence.
+      const first = rows.find(r => r.ref === q.first_ref)
+      const second = rows.find(r => r.ref === attempt.second_ref)
+      if (!first || !second || ![first,second].every(r => r.topic === q.topic && r.kind === 'sample') ||
+          repeatedLabel(first) !== q.focus || second.observed <= q.opened) throw Error('invalid evidence')
+      link(q.id, choice.sources)
+      const { before, after } = compare(q, first, second)
+      run('INSERT INTO results VALUES(?,?,?,?,?,?)', q.id, token, second.ref, before, after, now)
+      run("UPDATE attempts SET state='done' WHERE token=?", token)
+      run("UPDATE questions SET state='done' WHERE id=?", q.id)
+      run('UPDATE space SET spent=spent+1')
+      return { status: 'done', id: q.id, before, after, repeated: after >= 2 }
+    })
+  }
+
+  function inspect(now) {
+    return transaction(now, state => {
+      if (!state.enabled) return status('off')
+      const rows = observations()
+      const selected = preference(rows, now)
+      return {
+        status: 'ready', origin: 'synthetic', topic: selected?.key ?? null,
+        policy: state.policy, budget: state.budget, spent: state.spent,
+        reserved: get("SELECT count(*) AS n FROM attempts WHERE state='active'").n,
+        observations: rows.map(({ content, actor, ...info }) => info),
+        questions: all('SELECT id,topic,prompt,opened,state FROM questions ORDER BY opened,id')
+          .map(q => ({ ...q, evidence: all('SELECT ref FROM evidence WHERE question=? ORDER BY ref', q.id).map(e => e.ref) })),
+        results: all(`SELECT question,before_count AS 'before',after_count AS 'after',verified
+                      FROM results ORDER BY verified,question`).map(r => ({ ...r, repeated: r.after >= 2 }))
+      }
+    })
+  }
+
+  return Object.freeze({ configure, observe, withdraw, begin, claim, finish, inspect, close: () => db.close() })
+}
