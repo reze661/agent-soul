@@ -17,7 +17,7 @@ node --no-warnings scripts/autonomy_demo.mjs
 | report.json 的 id | 变化 | 可核对的结果 |
 | --- | --- | --- |
 | window | 过去留意小猫，第一组有三次窗边 | 第二组只有一次，没有重复 |
-| changeFirst | 只改变第一组地点 | 追踪的标签换成纸箱，次日出现两次 |
+| changeFirst | 只改变第一组地点 | 追踪的标签换成纸箱，次日出现一次 |
 | changeNext | 只改变第二组地点 | 问题仍关于窗边，三次，结论翻转 |
 | sky | 过去留意配色，材料与 window 相同 | 选择另一组材料，蓝从两次变成三次 |
 | other | 印象的主体换成他人 | 保持空白，无问题和结果 |
