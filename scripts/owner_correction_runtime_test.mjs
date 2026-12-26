@@ -20,10 +20,12 @@ const token='RUNTIME-ADAPTER-TOKEN-abcdefghijklmnopqrstuvwxyz'
 const panel='RUNTIME-PANEL-KEY-abcdefghijklmnopqrstuvwxyz'
 const notebook='RUNTIME-NOTEBOOK-KEY'.padEnd(128,'N')
 const correctionKey='RUNTIME-CORRECTION-KEY'.padEnd(128,'C')
+const forgetKey='RUNTIME-FORGET-KEY'.padEnd(128,'F')
+const plan='周六去花市看看花盆'
 const modelKey='RUNTIME-MODEL-KEY-abcdefghijklmnopqrstuvwxyz'
 const sendUrl='http://127.0.0.1:9'
 const env={TEST_CORRECTION_TOKEN:token,TEST_CORRECTION_MODEL:modelKey,TEST_CORRECTION_SEND:sendUrl,
-  AGENT_SOUL_PANEL_KEY:panel,AGENT_SOUL_NOTEBOOK_KEY:notebook,AGENT_SOUL_CORRECTION_KEY:correctionKey}
+  AGENT_SOUL_PANEL_KEY:panel,AGENT_SOUL_NOTEBOOK_KEY:notebook,AGENT_SOUL_CORRECTION_KEY:correctionKey,AGENT_SOUL_FORGET_KEY:forgetKey}
 const fact='今天午饭吃了青团', replacement='午饭是青团和茶 🍵，配料写着 "薄荷": 新鲜。'.padEnd(240,'修')
 const at=Date.now()-5000, key=n=>JSON.stringify([selfId,'private',ownerId,String(n)])
 const fixture={paths:{dataDir},persona,channels:{onebot:{selfId,ownerId,ownerWriter:'agent-soul',legacyWriterStopped:true,
@@ -43,7 +45,7 @@ async function api(method,path,body,status,overrides={}) {
   const chunks=[];for await(const chunk of res)chunks.push(chunk)
   assert.equal(res.headers['cache-control'],'no-store')
   const text=Buffer.concat(chunks).toString('utf8')
-  for (const secret of [notebook,correctionKey,panel,token,modelKey,location.binding,home]) assert(!text.includes(secret))
+  for (const secret of [notebook,correctionKey,forgetKey,panel,token,modelKey,location.binding,home]) assert(!text.includes(secret))
   if (path!=='/notebook') assert(!text.includes(fact) && !text.includes('薄荷'))
   const result=JSON.parse(text)
   if (res.statusCode!==200) assert.deepEqual(result,{ok:false})
@@ -54,7 +56,7 @@ async function api(method,path,body,status,overrides={}) {
 try {
   mkdirSync(dataDir)
   seed=openWriter(fixture,()=>Date.now()-1000)
-  seed.save([{input:key(1),output:key(2),text:fact,at}],sessionId,{items:[{source:0,kind:'fact',quote:fact}]},()=>true)
+  seed.save([{input:key(1),output:key(2),text:fact+'。'+plan,at}],sessionId,{items:[{source:0,kind:'fact',quote:fact},{source:0,kind:'plan',quote:plan}]},()=>true)
   seed.close();seed=null
   const db=new DatabaseSync(location.path)
   db.exec('CREATE TABLE owner_handoff (slot INTEGER PRIMARY KEY, binding TEXT NOT NULL, id TEXT NOT NULL, state TEXT NOT NULL)')
@@ -67,7 +69,7 @@ try {
       sessionId,revision,allowOwnerContext:true,allowedPrivateUsers:[ownerId],allowedGroups:[],participantsInformed:true,
       allowModelProcessing:true,ownerWriter:'agent-soul',deliveryEnabled:true,allowReflection:true,readOwnerStore:true,
       legacyWriterStopped:true,handoffId,tokenEnv:'TEST_CORRECTION_TOKEN',sendUrlEnv:'TEST_CORRECTION_SEND',
-      inbound:{quotes:true,images:false,records:false},notebook:{enabled:true,readOwnerStore:true,allowCorrections:true,
+      inbound:{quotes:true,images:false,records:false},notebook:{enabled:true,readOwnerStore:true,allowCorrections:true,readPlans:true,allowPlanReview:true,allowForgetting:true,
         legacyDbPath:'',legacyReviewPath:'',legacyReviewSha256:''}}}}
   writeFileSync(configPath,JSON.stringify(config)+'\n')
   Object.assign(process.env,env)
@@ -176,6 +178,76 @@ try {
     character:persona.characterId,ownerRef:persona.ownerId})
   try { assert.deepEqual(reader.read(fixture.channels.onebot,'青团',Date.now()).memories,[replacement]) } finally { reader.close() }
   console.log('PASS live loopback apply requires an independent key, commits once, exposes a correction overlay and updates recall')
+  assert(status.notebookPlans && status.notebookReview && status.notebookForget)
+  const gate={key:notebook,revision:status.revision}, schedule='/notebook/agenda', inspect='/notebook/impact'
+  const decide='/notebook/action', finish=decide+'/apply'
+  const send=(body,code=409,headers)=>api('POST',finish,body,code,headers)
+  const list=async()=>{const v=await api('POST',schedule,gate,200);assert.equal(v.schema,1);return v.plans}
+  const held=(await list())[0]
+  assert.equal(held.state,'held')
+  assert.equal(held.text,plan)
+  assert.equal(held.canMove,false)
+  assert(!JSON.stringify(status).includes(plan))
+  await api('POST',schedule,{...gate,id:1},400)
+  await api('POST',schedule,{...gate,key:panel},403)
+  await api('POST',schedule,gate,404,{origin:'https://example.invalid'})
+  const reviewAction=async(action,ref,guard=ref,due=null)=>{
+    const prepared=await api('POST',decide,{...gate,action,ref,guard,due},200)
+    assert.equal(prepared.kind,'decision-review')
+    assert.match(prepared.ticket,/^[a-f0-9]{64}$/)
+    const {ticket,digest}=prepared
+    return {...gate,action,ref,due,digest,ticket,confirmed:true,writeKey:action==='forget'?forgetKey:correctionKey}
+  }
+  const target=after.memories[0].ref
+  const preview=()=>api('POST',inspect,{...gate,ref:target},200)
+  const former=await preview()
+  assert.equal(former.agenda.plans[0].ref,held.ref)
+  await api('POST',decide,{...gate,ref:target,guard:target,action:'forget',due:null},409)
+  await api('POST',decide,{...gate,ref:held.ref,guard:held.ref,action:'move',due:Date.now()+86400000},409)
+  const keep=await reviewAction('keep',held.ref)
+  await send({...keep,confirmed:false},400)
+  await send({...keep,writeKey:forgetKey},403)
+  await send({...keep,id:'unexpected'},400)
+  await send('{"key":"duplicate",'+JSON.stringify(keep).slice(1),400)
+  await send({...keep,action:'cancel'})
+  await send(keep)
+  const latest=await reviewAction('keep',held.ref)
+  await list()
+  await send(latest,200)
+  assert.equal((await list())[0].state,'kept')
+  await api('POST',decide,{...gate,ref:target,guard:former.guard,action:'forget',due:null},409)
+  const forget=()=>preview().then(v=>reviewAction('forget',target,v.guard))
+  const expired=await forget()
+  try {Date.now=()=>realNow()+120001;await send(expired)} finally {Date.now=realNow}
+  await send(expired)
+  const wrong=await forget()
+  await send({...wrong,writeKey:correctionKey},403)
+  await send(wrong,404,{origin:'https://example.invalid'})
+  const active=await forget()
+  await send(wrong)
+  await send({...active,action:'pause'},403)
+  await send({...active,action:'pause',writeKey:correctionKey})
+  await send(active)
+  const changedPlan=await forget()
+  observer.exec('UPDATE open_loops SET updated_at=updated_at+1')
+  await send(changedPlan)
+  observer.exec('UPDATE open_loops SET updated_at=updated_at-1')
+  const interrupted=await forget()
+  writeFileSync(stop,'fixture',{flag:'wx'})
+  try {await send(interrupted,404)} finally {rmSync(stop)}
+  await send(interrupted)
+  assert.equal((await list()).length,1)
+  const approved=await forget()
+  await list();await preview()
+  const race=await Promise.all([send(approved,null),send(approved,null)])
+  assert.deepEqual(race.map(r=>r.code).sort(),[200,409])
+  await send(approved)
+  assert.equal((await list()).length,0)
+  assert.equal(observer.prepare('SELECT count(*) n FROM owner_revoked').get().n,1)
+  assert.equal(observer.prepare('SELECT count(*) n FROM owner_corrections').get().n,0)
+  assert.equal(observer.prepare('SELECT count(*) n FROM owner_plan_reviews').get().n,0)
+  assert.equal(observer.prepare("SELECT count(*) n FROM memory_events WHERE action='forget'").get().n,1)
+  console.log('PASS agenda, separate permissions, exact scope, time, STOP, changed decision, read-only polls and single-use source withdrawal')
 } finally {
   if (cleanup) await cleanup()
   await close(web)

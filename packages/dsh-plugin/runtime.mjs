@@ -6,7 +6,7 @@ import { lstatSync,existsSync } from 'node:fs'
 import { isStopped,matchStopPhrase,triggerStop } from '../guard-proxy/stop.mjs'
 import { createGuardProxyServer } from '../guard-proxy/server.mjs'
 import { openInboxJournal } from '../channels/onebot-qq/journal.mjs'
-import { readOwnerNotes, readNotebookIndex, readOwnerImpact, readCorrectionSnapshot } from '../core-memoryd/owner-notebook.mjs'
+import { readOwnerNotes, readNotebookIndex, readOwnerImpact, readCorrectionSnapshot, readDecisionSnapshot, readOwnerAgenda } from '../core-memoryd/owner-notebook.mjs'
 import { checkCorrectionSnapshot } from '../core-memoryd/owner-correction.mjs'
 import { readReviewedNotebook } from '../core-memoryd/legacy-notebook.mjs'
 import { canHear } from '../channels/onebot-qq/inbound.mjs'
@@ -93,9 +93,14 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     const notebook=ready && !stale && !stopped && active.canNotebook &&
       active.adapter.orchestrator.ownerContext.store?.authorized?.()===true
     const notebookApply=notebook && active.canCorrect && writing
+    const notebookPlans=!!(notebook && c.notebook.readPlans)
+    const notebookReview=!!(notebookPlans && active.canReview && writing)
+    const notebookForget=!!(notebook && active.canForget && writing)
+    const decision=active?.decisionReceipt
+    if (decision && (!(decision.action==='forget'?notebookForget:notebookReview) || !fresh(decision))) active.decisionReceipt=null
     // Once observed, a STOP, expired ticket or lost lease cannot be undone by a later poll.
     if (active?.correctionReceipt && (!notebookApply || !fresh(active.correctionReceipt))) active.correctionReceipt=null
-    return {version:161,notebookImpact:notebook,notebookCorrection:notebook,notebookApply,notebookConfirm:notebookApply,
+    return {version:161,notebookPlans,notebookReview,notebookForget,notebookImpact:notebook,notebookCorrection:notebook,notebookApply,notebookConfirm:notebookApply,
       ...(ready ? {inbound:{
         quotes:c.inbound.quotes,images:!c.inbound.images?'off':typeof vision==='function'?'configured':'missing',
         records:!c.inbound.records?'off':canHear(voice)?'configured':'missing',
@@ -137,22 +142,23 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       // Legacy dates refer to the day recorded in the diary, fixed at UTC+8.
       // Read current owner evidence last, after the slower snapshot checks.
       const now=Date.now()
-      const {diary,people}=readReviewedNotebook(r.cfg,now)
+      const {diary,people,suspended}=readReviewedNotebook(r.cfg,now)
       let data
       if (correction) {
         const evidence=readCorrectionSnapshot(r.cfg,Date.now(),r.referenceKey,ref)
         if (evidence.writerActive!==status().modules.reflection) return {code:409}
         data=checkCorrectionSnapshot(r.referenceKey,revision,evidence,{diary,people},digest)
       } else if (ref!==null) {
-        const {counts,related,unlisted}=readOwnerImpact(r.cfg,now,r.referenceKey,ref)
+        const {counts,related,unlisted,guard,agenda}=readOwnerImpact(r.cfg,now,r.referenceKey,ref)
         // Snapshot totals describe the manual review scope only. Never infer
         // provenance from matching days, names, text or account identifiers.
         const configured=!!r.cfg.channels.onebot.notebook.legacyDbPath
-        data={schema:1,ref,counts,related,unlisted,legacy:{configured,diary:diary.length,people:people.length}}
+        data={schema:1,ref,counts,related,unlisted,...(agenda?{agenda}:{}),...(status().notebookForget && guard?{guard}:{}),
+          legacy:{configured,diary:diary.length,people:people.length,...(suspended?{suspended}: {})}}
       } else {
         const {memories,truncated}=schema===2 ? readNotebookIndex(r.cfg,now,r.referenceKey,true) : readOwnerNotes(r.cfg,now)
         const today=new Date(now+480*60000).toISOString().slice(0,10)
-        data={schema,today,offsetMinutes:480,memories,truncated,diary,people}
+        data={schema,today,offsetMinutes:480,memories,truncated,diary,people,...(suspended?{suspended}: {})}
       }
       if (r!==active || !status().notebook || revision!==r.revision) return {code:403}
       // Ordinary draft reads and automatic polls never issue, replace or renew a ticket.
@@ -160,6 +166,7 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       if (draftHash!==null) {
         if (!data.rechecked || !data.writerActive || !status().notebookConfirm) return {code:409}
         const ticket=randomBytes(32).toString('hex')
+        r.decisionReceipt=null
         r.correctionReceipt={revision,ref,digest,draftHash,ticket,at:Date.now(),started:performance.now()}
         data.ticket=ticket
       }
@@ -186,9 +193,50 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       return {code:200,data}
     } catch { return {code:409} }
   }
+  function action(v,commit=false) {
+    const r=active
+    const forget=v.action==='forget'
+    const available=()=>r===active && !!r && status()[forget?'notebookForget':'notebookReview'] && v.revision===r.revision
+    if (!available()) return {code:409}
+    if (!sameKey(v.key,r.notebookKey)) return {code:403}
+    const {ref,action,due,revision}=v
+    if (commit && !sameKey(v.writeKey,forget?r.forgetKey:r.correctionKey)) return {code:403}
+    const receipt=r.decisionReceipt
+    if (commit) {
+      if (!receipt || !sameKey(v.ticket,receipt.ticket)) return {code:409}
+      r.decisionReceipt=null
+      if (!fresh(receipt) || !v.confirmed || receipt.action!==action || receipt.ref!==ref ||
+          receipt.due!==due || receipt.revision!==revision || !sameKey(receipt.digest,v.digest)) return {code:409}
+    }
+    try {
+      const {diary,people}=readReviewedNotebook(r.cfg,Date.now())
+      const input={action,ref,due,revision,secret:r.referenceKey,guard:commit?receipt.guard:v.guard,legacy:{diary,people}}
+      if (!commit) {
+        const {digest}=readDecisionSnapshot(r.cfg,Date.now(),input)
+        if (!available()) return {code:409}
+        const ticket=randomBytes(32).toString('hex')
+        r.decisionReceipt={action,ref,due,revision,digest,guard:v.guard,ticket,at:Date.now(),started:performance.now()}
+        r.correctionReceipt=null
+        return {code:200,data:{schema:1,kind:'decision-review',action,ref,due,digest,ticket}}
+      }
+      const data=r.adapter.reflection.decide({...input,digest:v.digest,confirmed:true},()=>available() && fresh(receipt))
+      return {code:200,data}
+    } catch {return {code:409}}
+  }
+  function agenda(v) {
+    const r=active
+    if (!r || !status().notebookPlans || !sameKey(v.key,r.notebookKey)) return {code:403}
+    if (v.revision!==r.revision) return {code:409}
+    try {
+      const data=readOwnerAgenda(r.cfg,Date.now(),r.referenceKey)
+      if (active!==r || !status().notebookPlans || v.revision!==r.revision) return {code:409}
+      return {code:200,data:{schema:1,...data}}
+    } catch {return {code:409}}
+  }
   function invalidate(r) {
     if (!r || r.aborted)return
     r.aborted=true
+    r.decisionReceipt=null
     r.correctionReceipt=null
     r.referenceKey.fill(0)
     r.cfg.channels.onebot.paused=true
@@ -255,10 +303,18 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
         /^[!-~]{32,128}$/.test(notebookKey) && ![secret,token,key,env[cfg.llm?.apiKeyEnv],
           env[cfg.embedding?.apiKeyEnv]].some(value=>typeof value==='string' && value.trim()===notebookKey)
       const correctionKey=env.AGENT_SOUL_CORRECTION_KEY
-      const canCorrect=cfg.channels.onebot.notebook.allowCorrections===true && typeof correctionKey==='string' &&
+      const forgetKey=env.AGENT_SOUL_FORGET_KEY
+      const canEdit=typeof correctionKey==='string' &&
         /^[!-~]{32,128}$/.test(correctionKey) && ![secret,token,key,notebookKey,env[cfg.llm?.apiKeyEnv],
           env[cfg.embedding?.apiKeyEnv]].some(value=>typeof value==='string' && value.trim()===correctionKey)
-      r={cfg,controller,canManage,canNotebook,canCorrect,notebookKey,correctionKey,correctionReceipt:null,referenceKey:randomBytes(32),
+      const options=cfg.channels.onebot.notebook
+      const canCorrect=canEdit && options.allowCorrections===true
+      const canReview=canEdit && options.allowPlanReview===true
+      const canForget=options.allowForgetting===true && typeof forgetKey==='string' &&
+        /^[!-~]{32,128}$/.test(forgetKey) && ![secret,token,key,notebookKey,correctionKey,env[cfg.llm?.apiKeyEnv],
+          env[cfg.embedding?.apiKeyEnv]].some(value=>typeof value==='string' && value.trim()===forgetKey)
+      r={cfg,controller,canManage,canNotebook,canCorrect,canReview,canForget,forgetKey,decisionReceipt:null,
+        notebookKey,correctionKey,correctionReceipt:null,referenceKey:randomBytes(32),
         paused:new Set(),revision:randomBytes(16).toString('hex'),lock:lock(cfg.paths.dataDir)}
       const check=()=>{if(generation!==epoch)throw new ConfigError('cancelled')}
       check()
@@ -321,10 +377,11 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
     else active.paused.delete(module)
     active.adapter.invalidateModule(module)
     active.correctionReceipt=null
+    active.decisionReceipt=null
     active.referenceKey.fill(0)
     active.referenceKey=randomBytes(32)
     active.revision=randomBytes(16).toString('hex')
     return true
   }
-  return Object.freeze({start,stop,status,change,notebook,applyCorrection})
+  return Object.freeze({start,stop,status,change,notebook,applyCorrection,agenda,action})
 }

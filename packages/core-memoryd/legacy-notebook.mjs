@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { ownerLocation } from './owner-writer.mjs'
+import { checkRetention } from './owner-retention.mjs'
 
 export const LEGACY_NOTEBOOK_LIMITS = Object.freeze({
   maxDbBytes: 64 * 1024 * 1024,
@@ -117,16 +118,22 @@ function requireTable(db, name, pk, type, columns) {
 }
 
 function verifyHandoff(context) {
+  let blocked=false
   const { binding, handoffId, path } = context
   regularFile(path)
   withReadOnlyDb(path, db => {
+    checkRetention(db,path)
     requireTable(db, 'owner_handoff', 'slot', 'INTEGER', ['id', 'binding', 'state'])
     requireTable(db, 'owner_writer', 'slot', 'INTEGER', ['binding'])
     const h = db.prepare('SELECT id,binding,state FROM owner_handoff WHERE slot=1').get()
     const w = db.prepare('SELECT binding FROM owner_writer WHERE slot=1').get()
     if (h?.state !== 'active' || h.id !== handoffId || h.binding !== binding || w?.binding !== binding)
       fail('owner handoff not active')
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_review_blocks'").get()) {
+      blocked=!!db.prepare('SELECT 1 FROM owner_review_blocks WHERE digest=?').get(String(context.notebook.legacyReviewSha256).toLowerCase())
+    }
   })
+  return !blocked
 }
 
 function diaryText(content, at) {
@@ -300,12 +307,12 @@ export function readReviewedNotebook(cfg, now = Date.now()) {
     if (!stamp(now)) fail('invalid current time')
     if (emptyConfig(cfg)) return { diary: [], people: [] }
     const context = configContext(cfg)
-    verifyHandoff(context)
+    if (!verifyHandoff(context)) return {diary:[],people:[],suspended:true}
     const { review, first, path } = loadReview(context, start)
     const candidates = readCandidates(context, now, start, review.sourceSha256)
     const chosen = reviewedSelection(review, candidates.items)
     verifySnapshot(path, first, start, false)
-    verifyHandoff(context)
+    if (!verifyHandoff(context)) return {diary:[],people:[],suspended:true}
     budget(start)
     return {
       diary: chosen.filter(item => item.kind === 'diary').map(({ day, text, at }) => ({ day, text, at })),

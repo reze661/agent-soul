@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, openSync, statSync, lstatSync, realpathSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { initializeOwnerDb, ownerLocation } from './owner-writer.mjs'
+import { checkRetention } from './owner-retention.mjs'
 import { factProof } from './owner-notebook.mjs'
 import { canProve, planProof, generation } from './owner-plan-proof.mjs'
 import { createOpenLoop } from './mind.mjs'
@@ -88,6 +89,10 @@ function outputHash(db) {
   // After the last correction is removed, memory_events still covers its audit trail.
   if (has(db,'owner_corrections') && db.prepare('SELECT 1 FROM owner_corrections LIMIT 1').get())
     tables.push(['SELECT * FROM owner_corrections ORDER BY memory_id',[]])
+  for (const [name,column] of [['owner_plan_reviews','plan_id'],['owner_retention','slot'],['owner_review_blocks','digest']]) {
+    if (has(db,name) && db.prepare('SELECT 1 FROM '+name+' LIMIT 1').get())
+      tables.push(['SELECT * FROM '+name+' ORDER BY '+column,[]])
+  }
   return fingerprint(db,tables)
 }
 function getPending(db,p){
@@ -253,6 +258,7 @@ export function stageOwner(cfg,old) {
     // New file only. Never overwrite a native database or merge into a running owner.
     closeSync(openSync(p.path,'wx',0o600))
     dst=new DatabaseSync(p.path,{allowExtension:false})
+    checkRetention(dst,p.path)
     dst.exec("CREATE TABLE owner_handoff(slot INTEGER PRIMARY KEY CHECK(slot=1),id TEXT NOT NULL,binding TEXT NOT NULL,origin TEXT NOT NULL,state TEXT NOT NULL,source_hash TEXT,target_hash TEXT,report TEXT)")
     dst.prepare("INSERT INTO owner_handoff(slot,id,binding,origin,state) VALUES(1,?,?,?,'building')").run(id,p.binding,p.origin)
     initializeOwnerDb(dst)
@@ -289,6 +295,7 @@ export function transitionOwner(cfg,old,id,action) {
       const writer=db.prepare('SELECT * FROM owner_writer WHERE slot=1').get()
       need(writer.binding===p.binding && writer.token===null,'writer not released')
       const report=JSON.parse(row.report)
+      checkRetention(db,p.path)
       const changed=outputHash(db)!==row.target_hash
       if(action==='inspect')return {state:row.state,changed,report}
       need(!changed,'native data changed; preserve and reconcile before switching')
@@ -323,6 +330,7 @@ function freezeState(cfg,id,from,to,expected) {
       need(row?.binding===binding && row.id===id && from.includes(row.state),'invalid recovery state')
       need(writer.binding===binding && writer.token===null,'writer not released')
       healthy(db)
+      checkRetention(db,path)
       const digest=outputHash(db)
       if(expected)need(digest===expected,'primary changed after backup')
       db.prepare('UPDATE owner_handoff SET state=? WHERE slot=1').run(to)

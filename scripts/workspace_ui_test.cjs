@@ -200,6 +200,16 @@ async function testWidth(browser,width,height){
         assert.equal(await workspace.locator('[data-sub][aria-pressed=true]').getAttribute('data-sub'),number)
         await check(key+' '+title)
         if(key==='memory' && i===0 && width===1366)await shot('memory-1366',true)
+        if(key==='daily' && i===3) {
+          await workspace.locator('[data-open-book=agenda]').click()
+          await book.locator('.agenda-held').waitFor()
+          assert.equal(await book.locator('.agenda-card').count(),3)
+          assert.equal(await book.locator('[data-plan],.book-decision,input[type=password]').count(),0)
+          assert.match(await book.locator('.agenda-held').innerText(),/暂停.*待核对[\s\S]*周六[\s\S]*周日/)
+          await check('read-only schedule')
+          if (width===1366 || width===390) await shot('agenda-'+width)
+          await book.locator('[data-book=close]').click()
+        }
         if(key==='system' && i===0)await inspectSystem()
         visited++
       }

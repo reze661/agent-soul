@@ -130,6 +130,16 @@ function run() {
   })
   const expected = { diary: [{ day, text, at: now - 20000 }], people: [{ text: profileText, at: now - 1000 }] }
   assert.deepEqual(read(configured, now), expected)
+  withDb(location.path, db => {
+    db.exec('CREATE TABLE owner_review_blocks(digest TEXT PRIMARY KEY NOT NULL)')
+    db.prepare('INSERT INTO owner_review_blocks VALUES(?)').run(configured.channels.onebot.notebook.legacyReviewSha256)
+  })
+  assert.deepEqual(read(configured, now), {diary:[],people:[],suspended:true})
+  assert.deepEqual(readFileSync(source),before)
+  withDb(location.path, db => db.exec("DELETE FROM owner_review_blocks"))
+  writeFileSync(location.path+'.retention','independent marker',{flag:'wx'})
+  try { assert.throws(()=>read(configured,now),/legacy notebook/) }
+  finally { unlinkSync(location.path+'.retention') }
   assert.deepEqual(read(saveReview({ ...overview, items: overview.items.map(item => ({ ...item, selected: false })) }), now),
     { diary: [], people: [] })
   assert.deepEqual(read(saveReview(review), now), expected)

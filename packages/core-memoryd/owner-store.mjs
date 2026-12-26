@@ -4,6 +4,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
 import { dirname, isAbsolute } from 'node:path'
 
+import { eligiblePlans } from './owner-agenda.mjs'
+import { checkRetention } from './owner-retention.mjs'
 import { rank, unsafe } from './owner-match.mjs'
 import { reviewState } from './owner-plan-proof.mjs'
 import { validCorrectionContent } from './owner-correction.mjs'
@@ -23,6 +25,9 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
     // Only the embedded, dedicated reader supplies this binding. A staged,
     // rolled back or unrelated DB must never become a read-only shortcut.
     const authorized = () => {
+      if (native) {
+        try {checkRetention(db,path)} catch {return false}
+      }
       if (!handoff) return true
       try {
         const owner = db.prepare('SELECT binding FROM owner_writer WHERE slot=1').get()
@@ -95,8 +100,10 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
       "AND (p.source_memory_id IS NOT NULL OR p.source_message_id IS NOT NULL OR p.source='manual')",
     ].join(' ')
     const topics=db.prepare(evidence+' '+base+' AND coalesce(p.last_touched_at,p.updated_at,p.created_at)>$now-1209600000')
+    const hasReviews=native && !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_plan_reviews'").get()
+    const moved=hasReviews ? " OR EXISTS (SELECT 1 FROM owner_plan_reviews pr WHERE pr.plan_id=p.id AND pr.decision='move')" : ''
     const dueRows=native && db.prepare(evidence+' '+base+
-      " AND p.kind='followup' AND p.due_at BETWEEN $now-43200000 AND $now AND p.created_at<=p.due_at"+
+      " AND p.kind='followup' AND (p.due_at BETWEEN $now-43200000 AND $now"+moved+") AND p.created_at<=p.due_at"+
       " AND p.title=p.quote AND p.source IN ('migration','reflect') AND EXISTS ("+
       "SELECT 1 FROM raw_messages r WHERE r.id=p.source_message_id AND r.at<=p.due_at AND r.content=p.quote"+
       " AND ((p.source='reflect' AND r.source='owner-span') OR (p.source='migration' AND r.source='migration-span')))"+
@@ -112,7 +119,10 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
         db.exec('BEGIN')
         try {
           if (!authorized()) return []
-          for (const row of dueRows.iterate(params)) {
+          const eligible=eligiblePlans(db,identity,handoff,now)
+          for (const original of dueRows.iterate(params)) {
+            const row=eligible(original)
+            if (!row || !Number.isSafeInteger(row.due) || row.due>now || now-row.due>43200000) continue
             if (!Number.isSafeInteger(row.due) || !Number.isSafeInteger(row.at) || row.at>now ||
                 typeof row.text!=='string' || unsafe.test(row.text)) continue
             if (origin.get(row.id).source==='reflect') result.push(row)
@@ -152,7 +162,14 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
               }
             }
             const matches = rank(correctedFacts(), query, false, now)
-            const pending = rank(topics.iterate(params), query, true, now)
+            function* activePlans() {
+              const eligible=native?eligiblePlans(db,identity,handoff,now):row=>row
+              for (const row of topics.iterate(params)) {
+                const candidate=eligible(row)
+                if (candidate) yield candidate
+              }
+            }
+            const pending = rank(activePlans(), query, true, now)
             const fingerprint = createHash('sha256').update(JSON.stringify([matches,pending])).digest('hex')
             return { revision, fingerprint, uncertain:matches.flatMap((r,i)=>r.weak?[i]:[]), selected:[...matches,...pending].map(r=>JSON.stringify(r)), memories:matches.map(r=>r.text), plans:pending.map(r=>r.text) }
           } finally { db.exec('ROLLBACK') }
@@ -162,7 +179,7 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
         const valid = () => {
           if (expired) return false
           try {
-            if (stable() === revision) return true
+            if (stable() === revision) return authorized()
             const current = select()
             if (current.fingerprint === initial.fingerprint && current.revision === stable()) {
               revision = current.revision
@@ -178,7 +195,7 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
         const retained=()=>{
           if(lost)return false
           try {
-            if(stable()===retainedVersion)return true
+            if(stable()===retainedVersion)return authorized()
             const next=select()
             if(next.revision===stable() && initial.selected.every(x=>next.selected.includes(x))){
               retainedVersion=next.revision

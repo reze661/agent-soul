@@ -25,7 +25,7 @@ const FORBIDDEN_CONTENT = [
 ]
 
 const FORBIDDEN_BASENAME = /^(?:\.env|soul\.config\.json|cookie\.txt|jar\.txt|pids\.json|autonomy-budget-state\.json)$/i
-const FORBIDDEN_EXT = /\.(db|db-wal|db-shm|sqlite|sqlite-wal|sqlite-shm|sqlite-journal|log)$/i
+const FORBIDDEN_EXT = /\.(db|db-wal|db-shm|sqlite|sqlite-wal|sqlite-shm|sqlite-journal|retention|generation|log)$/i
 
 function isGitIgnored(relPath) {
   const r = spawnSync('git', ['check-ignore', '-q', relPath], { cwd: ROOT, stdio: 'ignore' })

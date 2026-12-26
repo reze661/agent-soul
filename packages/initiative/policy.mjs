@@ -58,3 +58,21 @@ export function acceptable(p,text) {
   if (p.kind==='plan')return p.subject.test(text) && !/肯定|一定|又挂|考砸|没考过|恭喜|祝贺|果然|知道你|成功了|通过了|我就知道/.test(text)
   return !/刷到|新闻|早报|播报|我看到|我刚看|我刚才去/.test(text)
 }
+// Kept self-contained: build_client embeds exactly this check in the notebook.
+// Only validate explicit, unambiguous weekday and time-of-day words. Never
+// infer a due date from a relative expression or turn an edit into a reminder.
+export function matchesPlanTime(text,ms) {
+  if (typeof text!=='string' || !Number.isSafeInteger(ms)) return false
+  const d=new Date(ms+480*60000), h=d.getUTCHours()
+  if (!Number.isFinite(d.getTime())) return false
+  for (const [,weekday] of text.matchAll(/(?:周|星期|礼拜)([日天一二三四五六末])/gu)) {
+    const n=d.getUTCDay()
+    if (weekday==='末' ? n!==0 && n!==6 : n!=='日一二三四五六'.indexOf(weekday==='天'?'日':weekday)) return false
+  }
+  const ranges=[[/凌晨/,0,6],[/早晨|早上|清晨/,5,11],[/上午/,5,12],[/中午|正午/,11,14],[/下午/,12,19],[/傍晚/,16,21],[/晚上|夜里/,18,24]]
+  for (const [word,lo,hi] of ranges) if (word.test(text) && (h<lo || h>=hi)) return false
+  for (const [,hr,min] of text.matchAll(/(?:^|[^\d])([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)/gu)) {
+    if (Number(min)!==d.getUTCMinutes() || (Number(hr)!==h && !(Number(hr)+12===h && /下午|晚上|傍晚/.test(text)))) return false
+  }
+  return true
+}

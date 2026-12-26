@@ -2,6 +2,8 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { lstatSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
+import { readAgenda, checkPlanAction } from './owner-agenda.mjs'
+import { checkRetention } from './owner-retention.mjs'
 import { ownerLocation } from './owner-writer.mjs'
 import { validCorrectionContent } from './owner-correction.mjs'
 
@@ -231,6 +233,11 @@ function correctionSnapshot(db, c, now, secret, selected, impact) {
     }
     if (seen !== expected) unavailable()
   }
+  for (const [kind,table,key] of [['fact','owner_corrections','memory_id'],['plan','owner_plan_reviews','plan_id']]) {
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)) continue
+    const query='SELECT * FROM '+table+' WHERE '+key+' IN (SELECT item FROM owner_artifact WHERE '+scope+' AND kind=?) ORDER BY '+key
+    for (const row of db.prepare(query).iterate(batch,input,kind)) bind([table,row])
+  }
   return { selected: { text, at, source, ref }, impact: { schema: 1, ref, ...impact },
     snapshot: mac.digest('hex'), writerActive }
 }
@@ -239,7 +246,10 @@ function notebookSelection(db, location, c, now, index) {
   // Check permission, the visible list and all affected rows in one snapshot.
   const { binding, identity } = location
   const impact = index && Object.hasOwn(index, 'ref')
-  checkHandoff(db, binding, c.handoffId, impact)
+  checkRetention(db,location.path)
+  checkHandoff(db, binding, c.handoffId, impact || !!index?.agenda)
+  if (index?.agenda) return readAgenda(db,location,c,now,index.secret)
+  if (index?.request) return decisionSnapshot(db,location,c,now,index)
   const rows = readFacts(db, location, c.handoffId, now)
   const truncated = rows.length > LIMIT
   if (truncated) rows.pop()
@@ -265,7 +275,16 @@ function notebookSelection(db, location, c, now, index) {
       const selected = rows.find(row => timingSafeEqual(Buffer.from(row.ref, 'hex'), requested))
       if (!selected) unavailable()
       const result = impactFor(db, identity, rows, selected)
-      if (!index.correction) return result
+      if (!index.correction) {
+        if (c.notebook.readPlans===true) result.agenda=readAgenda(db,location,c,now,index.secret,{source:selected})
+        const known=result.counts.plans===0 || result.agenda?.plans.length===result.counts.plans
+        if (c.notebook.allowForgetting===true && !result.unlisted && known) {
+          const snap=correctionSnapshot(db,c,now,index.secret,selected,result)
+          if (snap.writerActive) result.guard=snap.snapshot
+        }
+        if (index.forgetTarget) return {guard:result.guard,input:selected.input,batch:selected.batch}
+        return result
+      }
       const evidence = correctionSnapshot(db, c, now, index.secret, selected, result)
       if (!index.target) return evidence
       if (selected.correction) unavailable()
@@ -328,4 +347,43 @@ export function readCorrectionSnapshot(cfg, now, secret, ref) {
 
 export function readOwnerImpact(cfg, now, secret, ref) {
   return readNotebook(cfg, now, { secret, ref })
+}
+
+// The browser sees opaque handles. The keyed proof includes the active lease,
+// host revision, decision and exact scope. No bearer token or row id leaves here.
+function decisionSnapshot(db,location,c,now,index) {
+  const {secret,ref,request}=index
+  const {action,due,revision,guard,legacy}=request
+  const writer=db.prepare('SELECT token,until_ms FROM owner_writer WHERE slot=1').get()
+  if (c.ownerWriter!=='agent-soul' || !nonempty(writer.token) || writer.until_ms<=now ||
+      !nonempty(revision) || !Array.isArray(legacy?.diary) || !Array.isArray(legacy?.people)) unavailable()
+  let target
+  if (action==='forget') {
+    if (due!==null || c.notebook.allowForgetting!==true) unavailable()
+    target=notebookSelection(db,location,c,now,{secret,ref,forgetTarget:true})
+    if (!target.guard || target.guard!==guard) unavailable()
+  } else {
+    if (c.notebook.allowPlanReview!==true || guard!==ref) unavailable()
+    const {info}=readAgenda(db,location,c,now,secret,{target:ref})
+    checkPlanAction(info,action,due,now)
+    target={info}
+  }
+  const digest=createHmac('sha256',secret).update(JSON.stringify([
+    'owner-decision-v1',revision,location.binding,c.handoffId,c.sessionId,c.revision,writer.token,
+    action,due,ref,guard,legacy.diary,legacy.people,c.notebook.legacyReviewSha256,
+  ])).digest('hex')
+  return index.target?{...target,digest}:{digest}
+}
+export function decisionTarget(db,cfg,now,request) {
+  const c=cfg.channels.onebot
+  checkAccess(c)
+  if (!db.isTransaction || !Buffer.isBuffer(request.secret) || request.secret.length!==32 ||
+      !Number.isSafeInteger(now) || now<=0 || !/^[a-f0-9]{64}$/.test(request.ref)) unavailable()
+  return notebookSelection(db,ownerLocation(cfg),c,now,{secret:request.secret,ref:request.ref,request,target:true})
+}
+export function readDecisionSnapshot(cfg,now,request) {
+  return readNotebook(cfg,now,{secret:request.secret,ref:request.ref,request})
+}
+export function readOwnerAgenda(cfg,now,secret) {
+  return readNotebook(cfg,now,{secret,agenda:true})
 }

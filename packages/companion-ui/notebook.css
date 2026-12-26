@@ -144,3 +144,29 @@
  .as148 .as-book .confirm-key input[type=password]{font-size:16px}
  .as148 .as-book .confirm-actions button{width:100%}
 }
+
+/* Private schedule and action confirmation share the locked notebook. */
+.as148 .as-book .agenda-card{margin:10px 0;padding:14px 17px;border-radius:13px;border:1px solid var(--line);background:var(--card);overflow-wrap:anywhere}
+.as148 .as-book .agenda-card.agenda-held{border-inline-start:4px solid var(--gold)}
+.as148 .as-book .agenda-top,.as148 .as-book .agenda-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.as148 .as-book .agenda-top{justify-content:space-between;color:var(--sub);font-size:13px}
+.as148 .as-book .agenda-top small,.as148 .as-book .agenda-tools button{border-radius:9px;font-size:12px;font-weight:600;background:var(--mint);color:var(--teal);padding:4px 10px}
+.as148 .as-book .agenda-held .agenda-top small,.as148 .as-book .agenda-revised{background:var(--sand);color:var(--gold)}
+.as148 .as-book .agenda-title{font-size:16px;font-weight:550;margin:6px 0;line-height:1.7;color:var(--ink)}
+.as148 .as-book .agenda-revised,.as148 .as-book .agenda-feedback{margin:8px 0;padding:9px 12px;border-radius:9px;font-size:14px;line-height:1.65}
+.as148 .as-book .agenda-feedback{color:var(--teal);background:var(--mint)}
+.as148 .as-book .agenda-origin{font-size:12px;color:var(--sub);display:block;line-height:1.7}
+.as148 .as-book .agenda-tools{margin-top:12px}
+.as148 .as-book .agenda-tools button{min-height:34px;padding:7px 12px;font-size:13px}
+.as148 .as-book .agenda-tools .risky,.as148 .as-book .agenda-forget{background:var(--sand);color:var(--gold)}
+.as148 .as-book .agenda-forget{padding:11px 16px;font-size:14px;margin-top:8px}
+.as148 .as-book .book-decision .danger{background:#993f34;color:#fff}
+.as148 .as-book .book-decision .decision-time{display:block;margin:8px 0 15px;width:100%;min-width:0;max-width:100%;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:10px;color:var(--ink);background:var(--card)}
+.as148 .as-book .book-decision .confirm-check{margin:14px 0}
+.as148 .as-book .book-decision .effect-head{margin-bottom:15px}
+@media(max-width:460px){
+ .as148 .as-book .book-nav{gap:2px;padding-inline:10px}
+ .as148 .as-book .book-nav button{padding:7px 6px;font-size:13px}
+ .as148 .as-book .agenda-card{padding:12px}
+ .as148 .as-book .agenda-tools button{padding-inline:10px;min-height:38px}
+}

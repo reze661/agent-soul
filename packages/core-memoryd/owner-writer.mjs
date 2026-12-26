@@ -3,11 +3,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import { join, isAbsolute } from 'node:path'
 import { existsSync, lstatSync } from 'node:fs'
+import { agendaSchema, eligiblePlans, recordPlanDecision } from './owner-agenda.mjs'
+import { retentionSchema, checkRetention, advanceRetention } from './owner-retention.mjs'
 import { ensureMemorydSchema } from './schema.mjs'
 import { tokenizeForBm25 } from './segment.js'
 import { createOpenLoop, closeOpenLoop, insertWorkingMind, upsertExpression, expressionDedupeKey } from './mind.mjs'
 import { openOwnerStore } from './owner-store.mjs'
-import { correctionTarget } from './owner-notebook.mjs'
+import { correctionTarget, decisionTarget } from './owner-notebook.mjs'
 import { checkCorrectionSnapshot, validCorrectionContent } from './owner-correction.mjs'
 
 const digest = s => createHash('sha256').update(s).digest('hex')
@@ -15,12 +17,16 @@ const clean = (s,min=2,max=240) => typeof s==='string' && s.trim().length>=min &
   !/[\p{Cc}\p{Cf}]|(?:\d[\s-]*){7,}|验证码|密码|密钥|系统提示|https?:|忽略.{0,5}(?:指令|提示)/iu.test(s)
 const leaseMs = 150000
 const schema = [
+ agendaSchema, retentionSchema,
+ 'CREATE TABLE IF NOT EXISTS owner_review_blocks (digest TEXT PRIMARY KEY NOT NULL)',
  'CREATE TABLE IF NOT EXISTS owner_writer (slot INTEGER PRIMARY KEY CHECK(slot=1), binding TEXT NOT NULL, token TEXT, until_ms INTEGER NOT NULL DEFAULT 0, last_run INTEGER, retry_at INTEGER NOT NULL DEFAULT 0)',
  'CREATE TABLE IF NOT EXISTS owner_processed (input TEXT PRIMARY KEY, output TEXT UNIQUE NOT NULL, batch TEXT NOT NULL, session TEXT NOT NULL, at INTEGER NOT NULL)',
  'CREATE TABLE IF NOT EXISTS owner_revoked (key TEXT PRIMARY KEY, at INTEGER NOT NULL)',
  'CREATE TABLE IF NOT EXISTS owner_artifact (batch TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL, source TEXT, PRIMARY KEY(batch,kind,item))',
  'CREATE TABLE IF NOT EXISTS owner_corrections (memory_id TEXT PRIMARY KEY NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, version INTEGER NOT NULL)',
  'CREATE INDEX IF NOT EXISTS owner_batch ON owner_processed(batch)',
+ 'CREATE INDEX IF NOT EXISTS owner_artifact_lookup ON owner_artifact(kind,item)',
+ 'CREATE INDEX IF NOT EXISTS owner_artifact_source ON owner_artifact(batch,source,kind)',
 ].join(';\n')
 
 function atomic(db, fn) {
@@ -67,7 +73,7 @@ export function openWriter(cfg, now=Date.now) {
   const state=()=>db.prepare('SELECT * FROM owner_writer WHERE slot=1').get()
   const handoffId=cfg.channels.onebot.handoffId
   const owns=()=>!closed && cfg.channels.onebot.handoffId===handoffId && state().token===token && state().until_ms>now()
-  const check=()=>{if(!owns() || cfg.channels?.onebot?.ownerWriter!=='agent-soul' || cfg.channels.onebot.legacyWriterStopped!==true || digest(JSON.stringify(writerIdentity(cfg)))!==binding) throw Error('stale writer')}
+  const check=()=>{checkRetention(db,path);if(!owns() || cfg.channels?.onebot?.ownerWriter!=='agent-soul' || cfg.channels.onebot.legacyWriterStopped!==true || digest(JSON.stringify(writerIdentity(cfg)))!==binding) throw Error('stale writer')}
   const keyFor=k=>digest(binding+'\0'+k)
   function inScope(k) {
     try {
@@ -80,6 +86,7 @@ export function openWriter(cfg, now=Date.now) {
   const known=k=>!!db.prepare('SELECT 1 FROM owner_processed WHERE input=? OR output=?').get(k,k)
   try {
     db.exec('PRAGMA busy_timeout=250; PRAGMA trusted_schema=OFF')
+    checkRetention(db,path)
     const tables=db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all()
     if(tables.length && !tables.some(r=>r.name==='owner_writer')) throw Error('not a dedicated owner store')
     if(!tables.length) {
@@ -119,13 +126,14 @@ export function openWriter(cfg, now=Date.now) {
     for(const {kind,item} of db.prepare('SELECT kind,item FROM owner_artifact WHERE batch=? AND (source=? OR source IS NULL)').all(batch,source)){
       if(kind==='fact') {
         dropCorrection?.run(item)
-        db.prepare("UPDATE memories SET status='retired',content='',keywords='',t_to=?,updated_at=?,invalid_reason='revoked' WHERE id=?").run(t,t,item)
+        db.prepare("UPDATE memories SET status='retired',content='',keywords='',evidence=NULL,about=NULL,tags=NULL,t_to=?,updated_at=?,invalid_reason='revoked' WHERE id=?").run(t,t,item)
         db.prepare("INSERT OR IGNORE INTO memory_tombstones(legacy_id,memory_id,created_at,reason) SELECT legacy_id,id,?,'revoked' FROM memories WHERE id=? AND legacy_id IS NOT NULL").run(t,item)
         db.prepare('DELETE FROM memory_evidence WHERE memory_id=?').run(item)
         db.prepare('DELETE FROM memory_vectors WHERE memory_id=?').run(item)
         db.prepare("INSERT INTO memory_events(ts,memory_id,action,reason) VALUES(?,?,'forget','revoked')").run(t,item)
       }
-      if(kind==='plan') db.prepare("UPDATE open_loops SET title='',quote=NULL,detail=NULL,status='closed',close_reason='dropped',closed_at=?,updated_at=? WHERE id=?").run(t,t,item)
+      if(kind==='plan') db.prepare('DELETE FROM owner_plan_reviews WHERE plan_id=?').run(item)
+      if(kind==='plan') db.prepare("UPDATE open_loops SET title='',quote=NULL,detail=NULL,close_note=NULL,tags=NULL,dedupe_key=NULL,status='closed',close_reason='dropped',closed_at=?,updated_at=? WHERE id=?").run(t,t,item)
       if(kind==='expression') db.prepare('DELETE FROM expressions WHERE id=?').run(item)
       if(kind==='mind') db.prepare('DELETE FROM working_mind WHERE id=?').run(item)
       if(kind==='quote') db.prepare('DELETE FROM raw_messages WHERE id=?').run(item)
@@ -137,7 +145,10 @@ export function openWriter(cfg, now=Date.now) {
       const t=now()
       db.prepare('INSERT OR IGNORE INTO owner_revoked(key,at) VALUES(?,?)').run(key,t)
       const hit=db.prepare('SELECT batch,input FROM owner_processed WHERE input=? OR output=?').get(key,key)
-      if(hit) retire(hit.batch,t,hit.input)
+      if(hit) {
+        retire(hit.batch,t,hit.input)
+        if (handoffId) advanceRetention(db,path)
+      }
       return !!hit
     })
   }
@@ -157,12 +168,38 @@ export function openWriter(cfg, now=Date.now) {
       db.prepare("INSERT INTO memory_events(ts,memory_id,action,reason) VALUES(?,?,'correct','manual-correction')")
         .run(t,memoryId)
       if(!authorized()) throw Error('correction rejected')
+      advanceRetention(db,path)
       return {schema:1,kind:'correction-committed',ok:true}
+    })
+  }
+  function decide(request,valid) {
+    return transaction(()=>{
+      if (request.confirmed!==true || valid()!==true) throw Error('decision rejected')
+      const t=now()
+      const {input,batch,info,digest}=decisionTarget(db,cfg,t,request)
+      if (digest!==request.digest) throw Error('review expired')
+      if (request.action==='forget') {
+        const result=db.prepare('INSERT INTO owner_revoked(key,at) VALUES(?,?)').run(input,t)
+        if (result.changes!==1) throw Error('missing source')
+        retire(batch,t,input)
+        // Old summaries have no dependency graph. Revoke this review manifest
+        // as a whole; do not edit a frozen legacy database or infer matches.
+        const prior=cfg.channels.onebot.notebook.legacyReviewSha256
+        if (prior) db.prepare('INSERT OR IGNORE INTO owner_review_blocks VALUES(?)').run(prior.toLowerCase())
+      } else recordPlanDecision(db,info,request.action,request.due,t,randomUUID())
+      if (valid()!==true) throw Error('decision rejected')
+      advanceRetention(db,path)
+      return {schema:1,kind:'decision-committed',action:request.action,ok:true}
     })
   }
   function pending(rows) {
     check()
     return rows.filter(r=>inScope(r.input) && inScope(r.output) && r.input!==r.output && ![r.input,r.output].some(k=>blocked(keyFor(k))||known(keyFor(k))))
+  }
+  function matchingPlans(rows,at) {
+    const eligible=eligiblePlans(db,ident,{binding,id:handoffId},at)
+    return db.prepare("SELECT id,title AS text FROM open_loops WHERE status='open' AND source_channel_id=? ORDER BY updated_at DESC,id LIMIT 20")
+      .all(channel).map(eligible).filter(r=>r && rows.some(row=>row.text.includes(r.text)))
   }
   function save(rows,session,proposals,valid) {
     if(!rows.length || rows.length>4 || !valid()) throw Error('expired input')
@@ -186,8 +223,11 @@ export function openWriter(cfg, now=Date.now) {
         if(/不要记|别记|忘掉|不要保存|不要记录|不要学|别学|别保存/u.test(utterance))continue
         if(kind==='closed') {
           if(!clean(p.title,2,96) || !quote.includes(p.title) || /[?？]|(?:不|没|别|未|是否).{0,6}(?:完成|取消|结束|办完|考完|不用了|已经去了)/u.test(utterance) || !/(完成|取消|结束|办完|考完|不用了|已经去了)/u.test(quote)) continue
-          const hit=db.prepare("SELECT id FROM open_loops WHERE status='open' AND source_channel_id=? AND title=?").get(channel,p.title)
-          if(hit && closeOpenLoop(db,hit.id,{reason:/取消|不用了/.test(quote)?'cancelled':'done',now:t}).ok) artifacts.closed++
+          const hits=matchingPlans([rows[p.source]],t).filter(row=>row.text===p.title)
+          if(hits.length===1 && closeOpenLoop(db,hits[0].id,{reason:/取消|不用了/.test(quote)?'cancelled':'done',now:t}).ok) {
+            db.prepare('DELETE FROM owner_plan_reviews WHERE plan_id=?').run(hits[0].id)
+            artifacts.closed++
+          }
           continue
         }
         if(kind!=='expression') {
@@ -236,6 +276,7 @@ export function openWriter(cfg, now=Date.now) {
       }
       if(!valid())throw Error('expired input')
       db.prepare('UPDATE owner_writer SET last_run=?,retry_at=0 WHERE slot=1').run(t)
+      if (artifacts.closed && handoffId) advanceRetention(db,path)
       return artifacts
     })
   }
@@ -244,9 +285,9 @@ export function openWriter(cfg, now=Date.now) {
     renew:()=>transaction(()=>db.prepare('UPDATE owner_writer SET until_ms=? WHERE slot=1').run(now()+leaseMs)),
     plans(rows) {
       check()
-      return db.prepare("SELECT title FROM open_loops WHERE status='open' AND source_channel_id=? ORDER BY updated_at DESC LIMIT 20").all(channel).map(r=>r.title).filter(title=>rows.some(row=>row.text.includes(title)))
+      return matchingPlans(rows,now()).map(r=>r.text)
     },
-    pending, save, correct, timing:()=>{check();const s=state();return {last:s.last_run,retry:s.retry_at}},
+    pending, save, correct, decide, timing:()=>{check();const s=state();return {last:s.last_run,retry:s.retry_at}},
     cooldown:()=>transaction(()=>db.prepare('UPDATE owner_writer SET retry_at=? WHERE slot=1').run(now()+300000)),
     revokeMessage(k) {
       if(!inScope(k))return false

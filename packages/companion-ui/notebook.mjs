@@ -1,5 +1,5 @@
 // Embedded by build_client. Only the offline preview supplies sample records.
-export function createNotebook(root,api,demo,css) {
+export function createNotebook(root,api,demo,css,matchesPlanTime) {
   const panel=document.createElement('dialog')
   panel.className='as-book'
   panel.setAttribute('aria-label','日记与人物印象')
@@ -34,7 +34,7 @@ export function createNotebook(root,api,demo,css) {
     return v
   }
   let data=null,revision='',key='',tab='diary',day='',expires=0,poll=0,timeout=0,pending=null
-  const tabs=['diary','people','sources','search'], batch=30
+  const tabs=['diary','people','sources','search','agenda'], batch=30
   let query='',limit=batch
   function clear() {
     clearTimeout(timeout)
@@ -43,6 +43,7 @@ export function createNotebook(root,api,demo,css) {
     pending=null
     key=''; day=''; tab='diary'; data=null; expires=0
     query=''; limit=batch
+    clearDecision();feedback=''
     discardDraft()
     selected=''; impact=null; mode='forget'; scroll=0
     for (const el of panel.querySelectorAll('input,textarea')) el.value=''
@@ -51,7 +52,7 @@ export function createNotebook(root,api,demo,css) {
   function close() {
     clear()
     revision=''
-    canDraft=false; canApply=false
+    canDraft=false; canApply=false; canSeePlans=false; canReview=false; canForget=false
     panel.close()
   }
   const heading='<div class="book-top"><h2>日记与人物印象</h2><button type="button" data-book="close">关闭</button></div>'
@@ -112,6 +113,8 @@ export function createNotebook(root,api,demo,css) {
         c.facts<links.length+1 || (c.facts>links.length+1)!==result.unlisted ||
         typeof old?.configured!=='boolean' || old.diary!==index.diary.length || old.people!==index.people.length ||
         (!old.configured && (old.diary || old.people))) throw Error()
+    if (result.agenda && (!canSeePlans || verifiedAgenda(result.agenda).plans.length>c.plans)) throw Error()
+    if (result.guard && (!canForget || !refOK(result.guard))) throw Error()
     return result
   }
   function quote(paper,r,full) {
@@ -210,6 +213,202 @@ export function createNotebook(root,api,demo,css) {
     }
     searchResults()
   }
+  const actionNames={pause:'暂停跟进',keep:'沿用原约定',move:'确认改期',cancel:'取消约定',forget:'遗忘整条来源'}
+  const states={open:'未完',held:'已暂停 · 待核对',kept:'已核对',moved:'已改期'}
+  let canSeePlans=false,canReview=false,canForget=false,choice=null,feedback=''
+  function verifiedAgenda(v) {
+    if (!v || !Array.isArray(v.plans) || v.plans.length>200 || typeof v.truncated!=='boolean' ||
+        v.plans.some(p=>!rowOK(p) || p.text.length>96 || !refOK(p.ref) || !Object.hasOwn(states,p.state) ||
+          typeof p.original!=='string' || !p.original.trim() || p.original.length>96 ||
+          !['native','migration'].includes(p.source) || typeof p.canMove!=='boolean' ||
+          typeof p.updated!=='string' || p.updated.length>96 ||
+          (p.due!==null && !(Number.isSafeInteger(p.due) && p.due>0 && p.due<8640000000000000-28800000))) ||
+        new Set(v.plans.map(p=>p.ref)).size!==v.plans.length) throw Error()
+    return v
+  }
+  function clearDecision() {
+    if (choice) {choice.receipt=null;choice=null}
+    for (const field of panel.querySelectorAll('.book-decision input')) {field.value='';field.checked=false}
+    pick('.book-decision')?.remove()
+  }
+  function beginDecision(action,row) {
+    if (demo || choice || submitting || (action==='forget'?!canForget || !impact?.guard:!canReview)) return
+    interrupt()
+    choice={action,row,receipt:null}
+    paint()
+    pick('.book-paper').scrollTop=0
+    pick('[data-book=return-decision]').focus({preventScroll:true})
+    void read()
+  }
+  function planCard(parent,p,actions) {
+    const card=add(parent,'article','agenda-card agenda-'+p.state,'')
+    const top=add(card,'div','agenda-top','')
+    add(top,'time','',p.due?stamp(p.due)+' · '+days[new Date(p.due+28800000).getUTCDay()]:'还没有约好时间')
+    add(top,'small','',states[p.state])
+    add(card,'p','agenda-title',p.text)
+    if (p.text!==p.original) add(card,'p','book-note','原约定 · '+p.original)
+    if (p.updated && p.text!==p.updated) add(card,'p','agenda-revised','纠正记录 · '+p.updated)
+    add(card,'small','agenda-origin',stamp(p.at)+(p.source==='native'?'  提到过':'  迁入原话 · 回访另需离线许可'))
+    if (!actions || !canReview) return
+    const tools=add(card,'div','agenda-tools','')
+    const options=p.state==='held'?['keep']:['pause']
+    if (p.canMove) options.unshift('move')
+    for (const action of [...options,'cancel']) {
+      const button=add(tools,'button',action==='cancel'?'risky':'',action==='move'?'按新说法改期':actionNames[action])
+      button.type='button'
+      button.dataset.plan=action
+      button.onclick=e=>{e.stopPropagation();beginDecision(action,p)}
+    }
+  }
+  function paintAgenda(paper) {
+    add(paper,'h3','','还惦记着的事')
+    add(paper,'p','book-note','只列出有原话依据的未结约定，时间按 UTC+8 显示。回访会看当时是否合适，没有准点提醒。')
+    const agenda=data.agenda
+    if (!agenda) {add(paper,'p','book-empty','正在核对约定…');return}
+    const held=agenda.plans.filter(r=>r.state==='held')
+    const active=agenda.plans.filter(r=>r.state!=='held').sort((a,b)=>(a.due??Infinity)-(b.due??Infinity))
+    if (held.length) {
+      add(paper,'h4','','先核对这几件事 · '+held.length)
+      add(paper,'p','book-note','暂停期间，不会把旧约定带入聊天，也不会主动追问。')
+      for (const p of held) planCard(paper,p,true)
+    }
+    if (active.length) {
+      add(paper,'h4','',(held.length?'其他未结约定':'未结约定')+' · '+active.length)
+      for (const p of active) planCard(paper,p,true)
+    }
+    if (!held.length && !active.length) add(paper,'p','book-empty','目前没有可核验的未结约定。')
+    if (agenda.truncated) add(paper,'p','book-note','这里只显示前 200 条可核验的约定。')
+  }
+  function decisionText(d) {
+    return {
+      keep:'这会重新采用原来的内容和时间。只有原约定仍然准确时才保留。原有回访权限不会扩大。',
+      pause:'这条约定将暂时退出聊天检索和主动回访。可以稍后回来核对。',
+      cancel:'这条约定会结束，今后不再跟进。原话保留，页面不能撤销这次取消。',
+      move:'请按新说法核对时间。保留原话，只在约定中采用你确认的新时间和新说法。',
+      forget:'同一条消息产生的记忆、纠正、原话片段及相关记录会一起失效。页面无法撤销。平台聊天和历史备份仍会保留。'
+    }[d.action]
+  }
+  function paintDecision(paper) {
+    const d=choice, forget=d.action==='forget'
+    const box=add(paper,'section','book-decision','')
+    const head=add(box,'div','effect-head','')
+    add(head,'button','','‹  返回').dataset.book='return-decision'
+    add(head,'strong','',actionNames[d.action])
+    add(head,'small','','未提交')
+    if (forget) {
+      showCorrection(entry(box,'选中的原话',d.row.text,'book-selected'),d.row)
+      const c=impact.counts
+      add(box,'p','agenda-revised',c.facts+' 条记忆、'+c.quotes+' 段原话、'+c.plans+' 条未结约定、'+c.closedPlans+' 条已结约定、'+c.expressions+' 条表达、'+c.minds+' 条心境')
+      for (const other of data.memories) if (impact.related.includes(other.ref)) add(box,'p','effect-related',other.text)
+      for (const p of impact.agenda?.plans||[]) planCard(box,p,false)
+      if (impact.legacy.configured) add(box,'p','book-note','已审核的旧日记和人物印象将暂停展示，需另行重新审核。旧资料原件不会被修改。')
+    } else planCard(box,d.row,false)
+    add(box,'p','book-note',decisionText(d))
+    let date,calendarHint
+    if (d.action==='move') {
+      const label=add(box,'label','confirm-key','新时间 · UTC+8')
+      date=add(label,'input','decision-time','')
+      date.type='datetime-local';date.required=true;date.autocomplete='off'
+      date.min=stamp(Date.now()+60000).replace(' ','T')
+      date.max=stamp(Date.now()+365*86400000).replace(' ','T')
+      calendarHint=add(box,'p','book-note','')
+      calendarHint.setAttribute('role','status')
+    }
+    const line=add(box,'label','confirm-check','')
+    const check=add(line,'input','','')
+    check.type='checkbox';check.autocomplete='off'
+    add(line,'span','',forget?'我已核对整条来源及全部关联记录，了解无法在页面撤销。':'我已核对约定、时间和跟进意愿。')
+    const review=add(box,'button','primary','复核本次操作')
+    review.dataset.book='review-decision'
+    const update=()=>{
+      d.receipt=null
+      const pass=box.querySelector('[type=password]')
+      if (pass) pass.value=''
+      box.querySelector('.decision-confirm')?.remove()
+      if (date) {
+        const due=Date.parse(date.value+':00+08:00')
+        const match=matchesPlanTime(d.row.updated,due)
+        date.setCustomValidity(date.value && !match?'星期或时段与新说法不符。':'')
+        calendarHint.textContent=!date.value?'请手动选择准确日期和时间。':!match?'星期或时段与新说法不符，请重新选择。':
+          date.validity.valid?pretty(stamp(due).slice(0,10))+' · '+stamp(due).slice(11):'时间应在未来一年内。'
+      }
+      review.disabled=!check.checked || !!(date && (!date.value || !date.validity.valid))
+    }
+    check.onchange=update
+    if (date) date.oninput=()=>{check.checked=false;update()}
+    update()
+  }
+  function confirmDecision(d) {
+    const box=add(pick('.book-decision'),'form','decision-confirm draft-confirm','')
+    box.autocomplete='off'
+    add(box,'strong','',actionNames[d.action]+(d.due?' · '+stamp(d.due)+' UTC+8':''))
+    if (d.action==='move') add(box,'p','agenda-revised',d.row.updated)
+    if (d.action==='forget') add(box,'p','agenda-revised','整条来源 · '+d.row.text+'（含 '+impact.counts.facts+' 条记忆、'+impact.counts.plans+' 条未结约定）')
+    const label=add(box,'label','confirm-key',d.action==='forget'?'独立遗忘密钥':'独立纠正密钥')
+    const pass=add(label,'input','','')
+    pass.type='password';pass.autocomplete='off';pass.required=true;pass.maxLength=128;pass.spellcheck=false
+    const line=add(box,'label','confirm-check','')
+    const check=add(line,'input','','')
+    check.type='checkbox';check.autocomplete='off'
+    add(line,'span','','我确认执行「'+actionNames[d.action]+'」。')
+    const bar=add(box,'div','confirm-actions','')
+    add(bar,'span','confirm-note','仅提交给本机宿主。提交后立即核对结果。')
+    const done=add(bar,'button','primary'+(['forget','cancel'].includes(d.action)?' danger':''),'确认'+(d.action==='move'?'改期':actionNames[d.action]))
+    done.type='submit';done.dataset.book='apply-decision'
+    const update=()=>{done.disabled=!pass.value || !check.checked || !d.receipt || submitting}
+    pass.oninput=update
+    check.onchange=()=>{if (!check.checked) {pass.value='';d.receipt=null;box.remove();pick('[data-book=review-decision]').disabled=false} else update()}
+    update()
+    box.onsubmit=e=>{e.preventDefault();if(!done.disabled) void decide(true)}
+    pass.focus()
+  }
+  async function decide(commit) {
+    const d=choice, box=pick('.book-decision')
+    if (!d || !box || demo || submitting || !panel.open || (d.action==='forget'?!canForget:!canReview)) return
+    const check=box.querySelector('.confirm-check input'), date=box.querySelector('.decision-time')
+    const due=date?Date.parse(date.value+':00+08:00'):null
+    if (!check.checked || (date && (!date.validity.valid || !Number.isSafeInteger(due) || due<=Date.now()))) return
+    const pass=box.querySelector('input[type=password]')
+    if (commit && (!d.receipt || !pass?.value || d.due!==due || !box.querySelector('.decision-confirm [type=checkbox]').checked)) return
+    const {action,row}=d, ref=row.ref
+    const payload={key,revision,ref,action,due,...(commit?{...d.receipt,writeKey:pass.value,confirmed:true}:{guard:action==='forget'?impact.guard:ref})}
+    if (pass) pass.value=''
+    d.receipt=null
+    interrupt()
+    submitting=true
+    for(const el of box.querySelectorAll('button,input')) el.disabled=true
+    const req=pending=new AbortController()
+    const current=()=>pending===req && choice===d && panel.open
+    try {
+      const res=await fetch(new URL(api+'/notebook/action'+(commit?'/apply':''),location.origin),{
+        method:'POST',mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',
+        headers:{'content-type':'application/json','x-agent-soul':'panel'},body:JSON.stringify(payload),
+        signal:AbortSignal.any([req.signal,AbortSignal.timeout(4500)])})
+      if (!res.ok) throw Error()
+      const result=await res.json()
+      if (!current()) return
+      if (document.hidden || Date.now()>=expires) return close()
+      if (result?.schema!==1 || result.action!==action) throw Error()
+      if (commit) {
+        if (result.kind!=='decision-committed' || result.ok!==true) throw Error()
+        feedback=action==='forget'?'这条来源已遗忘。相关记录不再用于聊天。':'已完成「'+actionNames[action]+'」。'
+        clearDecision()
+        selected='';impact=null;data=null;mode='forget';query=''
+        pick('.book-paper').replaceChildren()
+        pending=null;submitting=false
+        return void read()
+      }
+      if (result.kind!=='decision-review' || result.ref!==ref || result.due!==due ||
+          !refOK(result.digest) || !refOK(result.ticket)) throw Error()
+      d.due=due
+      d.receipt={digest:result.digest,ticket:result.ticket}
+      for (const el of box.querySelectorAll('input,button:not([data-book=review-decision])')) el.disabled=false
+      submitting=false
+      confirmDecision(d)
+      poll=setTimeout(read,5000)
+    } catch {if(current()) lock(commit?'提交结果未确认，请重新解锁核对。不会自动重试。':'来源或权限已变化，请重新解锁核对。')}
+    finally {if (pending===req){pending=null;submitting=false}}
+  }
   // A manual recheck can authorize one exact wording. Polls only check the source.
   let canDraft=false,canApply=false,draft=null,ticket='',approvedText='',submitting=false
   async function sha256(text) {
@@ -267,6 +466,7 @@ export function createNotebook(root,api,demo,css) {
     field.spellcheck=false
     field.autocapitalize='off'
     field.maxLength=240
+    for (const p of impact.agenda?.plans||[]) planCard(box,p,false)
     const scope=add(box,'div','draft-checks','')
     const c=impact.counts
     const labels=['我已对照原话，核实说话人和时间。']
@@ -276,7 +476,7 @@ export function createNotebook(root,api,demo,css) {
     }
     const summary=[['plans','条未结约定'],['closedPlans','条已结约定'],['expressions','条表达'],['minds','条心境']]
       .filter(([k])=>c[k]).map(([k,name])=>c[k]+' '+name).join('、')
-    if (summary) labels.push('我知道还有 '+summary+'，需要另行核对。')
+    if (summary) labels.push('我知道还有 '+summary+'，需要另行核对。'+(c.plans && canApply?'同一来源的未结约定会先暂停。':''))
     if (impact.legacy.configured) labels.push('旧日记和人物印象要单独核对。')
     labels.push(canApply?'只纠正选中的一条，保留原话和其他记录。':'只核对这份草稿，保留原话和其他记录。')
     const checks=labels.map(text=>{
@@ -487,14 +687,25 @@ export function createNotebook(root,api,demo,css) {
     if (c.minds) effects.push(correcting?'核对这一批对话共同形成的心境。':'同批对话共同形成的心境也会被移除。')
     if (!correcting) effects.push('专库里的同源摘录会被清除，平台聊天记录不受影响。')
     if (effects.length) add(paper,'p','book-note',effects.join(''))
+    if (impact.agenda?.plans.length) {
+      add(paper,'h4','','这条消息里的未结约定')
+      for (const p of impact.agenda.plans) planCard(paper,p,false)
+    }
+    if (c.plans && canSeePlans && (impact.agenda?.plans.length||0)<c.plans)
+      add(paper,'p','book-note','部分约定缺少可核验的完整原话，不能执行整条遗忘。')
     if (c.facts>1) {
       add(paper,'h4','',correcting?'还需核对的同源记忆':'会同时失效的其他记忆')
       for (const other of data.memories) if (impact.related.includes(other.ref))
         add(paper,'p','effect-related',other.text)
       if (impact.unlisted) add(paper,'p','book-note','还有同源记忆不在当前可见列表内，只计入数量。')
     }
+    if (!correcting && canForget) {
+      if (impact.guard) add(paper,'button','agenda-forget','复核并遗忘整条来源').dataset.book='forget-source'
+      else add(paper,'p','book-note','部分同源记录不可见或缺少核验依据，暂不能提交遗忘。')
+    }
     const manual=add(paper,'section','effect-manual','')
     add(manual,'strong','','旧日记与人物印象 · 需人工核对')
+    if (impact.legacy.suspended) {add(manual,'p','','原审核清单已暂停，需重新核对旧资料。');return}
     if (!impact.legacy.configured) {
       add(manual,'p','','未接入旧资料，无法核对历史引用。')
       return
@@ -517,7 +728,11 @@ export function createNotebook(root,api,demo,css) {
     const paper=pick('.book-paper')
     paper.replaceChildren()
     for (const el of panel.querySelectorAll('[data-tab]')) el.setAttribute('aria-pressed',String(el.dataset.tab===tab))
+    if (choice) return paintDecision(paper)
+    if (feedback) {add(paper,'p','agenda-feedback',feedback).setAttribute('role','status');feedback=''}
+    if (data.suspended) add(paper,'p','book-note','旧日记和人物印象已暂停展示，需重新审核。')
     if (selected) return paintImpact(paper)
+    if (tab==='agenda') return paintAgenda(paper)
     if (tab==='search') return paintSearch(paper)
     const empty=s=>add(paper,'p','book-empty',s)
     if (tab==='people') {
@@ -570,10 +785,10 @@ export function createNotebook(root,api,demo,css) {
     if (first) {
       day=v.diary.map(r=>r.day).sort().at(-1) || (v.memories[0]?dayOf(v.memories[0]):v.today)
       panel.classList.add('book-open')
-      panel.innerHTML=heading+'<div class="book-nav"><button data-tab="diary">日记</button><button data-tab="people">人物印象</button><button data-tab="sources">记忆来源</button><button data-tab="search">搜索</button></div>'+
+      panel.innerHTML=heading+'<div class="book-nav"><button data-tab="diary">日记</button><button data-tab="people">人物印象</button><button data-tab="sources">记忆来源</button>'+(canSeePlans?'<button data-tab="agenda">日程</button>':'')+'<button data-tab="search">搜索</button></div>'+
         '<section class="book-paper"></section><div class="book-bottom"><span></span>'+
         (demo?'':'<button data-book="reload">刷新</button><button data-book="lock">锁定</button>')+'</div>'
-      pick('.book-bottom span').textContent=demo?'离线示例 · 虚构内容 · UTC+8':canApply?'可逐条纠正 · 90 秒后锁定':'本机只读 · UTC+8 · 90 秒后锁定'
+      pick('.book-bottom span').textContent=demo?'离线示例 · 虚构内容 · UTC+8':canReview || canForget?'本机复核 · 90 秒后锁定':canApply?'可逐条纠正 · 90 秒后锁定':'本机只读 · UTC+8 · 90 秒后锁定'
     }
     if (!first && !selected && tab==='search') searchResults()
     else paint()
@@ -615,6 +830,8 @@ export function createNotebook(root,api,demo,css) {
     try {
       const value=validate(await post('',schema===2?{schema}:{}))
       if (!current()) return
+      if (tab==='agenda' && canSeePlans) value.agenda=verifiedAgenda(await post('/agenda',{}))
+      if (!current()) return
       let result=null
       if (target) {
         reason='原话或关联记录已变化，请重新解锁核对。'
@@ -624,6 +841,7 @@ export function createNotebook(root,api,demo,css) {
       if (!current()) return
       if (document.hidden || Date.now()>=expires) return close()
       const changed=JSON.stringify(data)!==JSON.stringify(value) || JSON.stringify(impact)!==JSON.stringify(result)
+      if (choice && changed) throw Error()
       if (draft || action==='draft') {
         if (changed) throw Error()
         const previous=draft
@@ -661,9 +879,12 @@ export function createNotebook(root,api,demo,css) {
       if (current()) lock(reason)
     } finally { if (pending===req) pending=null }
   }
-  function open(rev,enabled=false,start='diary',corrections=false,apply=false) {
+  function open(rev,enabled=false,start='diary',corrections=false,apply=false,flags={}) {
     if (panel.open || document.hidden) return
-    tab=tabs.includes(start)?start:'diary'
+    canSeePlans=enabled && (flags.notebookPlans===true || !!demo?.notebook?.agenda)
+    canReview=canSeePlans && !demo && flags.notebookReview===true
+    canForget=enabled && !demo && flags.notebookForget===true
+    tab=tabs.includes(start) && (start!=='agenda' || canSeePlans)?start:'diary'
     revision=rev
     schema=enabled?2:1
     canDraft=enabled && (corrections || !!demo)
@@ -681,7 +902,11 @@ export function createNotebook(root,api,demo,css) {
     if (a==='lock') return lock()
     if (submitting) return
     if (a==='reload') return void read()
-    if (a==='apply') return
+    if (a==='apply' || a==='apply-decision') return
+    if (a==='review-decision') return void decide(false)
+    if (a==='forget-source') return beginDecision('forget',data.memories.find(r=>r.ref===selected))
+    if (a==='return-decision') {interrupt();clearDecision();paint();void read();return}
+    if (choice) {interrupt();clearDecision();void read()}
     if (a==='draft' || a==='recheck') return draftAction(a==='recheck')
     if (a==='discard') {
       interrupt()
@@ -717,6 +942,7 @@ export function createNotebook(root,api,demo,css) {
       return
     }
     const previous=selected
+    const wasAgenda=tab==='agenda'
     if (previous) {
       interrupt()
       discardDraft()
@@ -744,7 +970,7 @@ export function createNotebook(root,api,demo,css) {
       reading.focus({preventScroll:true})
       reading.scrollIntoView({block:'nearest'})
     }
-    if (previous && !demo) void read()
+    if (!demo && (previous || wasAgenda || tab==='agenda')) {interrupt();void read()}
   }
   panel.oncancel=e=>{e.preventDefault();close()}
   panel.onclose=()=>{if (!panel.open) clear()}
@@ -756,6 +982,7 @@ export function createNotebook(root,api,demo,css) {
     sync(s,writable){
       if (panel.open && (![157,161].includes(s?.version) || s.notebook!==true || s.phase!=='running' ||
           s.revision!==revision || (schema===2 && s.notebookImpact!==true) ||
+          (!demo && ((canSeePlans && s.notebookPlans!==true) || (canReview && s.notebookReview!==true) || (canForget && s.notebookForget!==true))) ||
           (canDraft && !demo && s.notebookCorrection!==true) || (canApply && !writable))) close()
     },
     dispose(){

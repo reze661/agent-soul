@@ -8,6 +8,8 @@ backups/
 *.sqlite-wal
 *.sqlite-shm
 *.sqlite-journal
+*.retention
+*.retention.*
 owner-recovery-*/
 *.log
 *.jsonl

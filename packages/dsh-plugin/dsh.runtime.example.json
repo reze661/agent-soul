@@ -36,6 +36,9 @@
       "notebook": {
         "enabled": false,
         "allowCorrections": false,
+        "readPlans": false,
+        "allowPlanReview": false,
+        "allowForgetting": false,
         "readOwnerStore": true,
         "legacyDbPath": "",
         "legacyReviewPath": "",

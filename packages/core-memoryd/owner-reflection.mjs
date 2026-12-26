@@ -120,6 +120,14 @@ export function startReflection(app,{now=Date.now,generate=guardedReflection,aut
       context.reset()
       return receipt
     },
+    decide(request,valid){
+      const current=binding(cfg)
+      const ready=()=>enabled() && !busy && binding(cfg)===current && valid()===true
+      if (!ready()) throw Error('writer unavailable')
+      const receipt=writer.decide(request,ready)
+      context.reset()
+      return receipt
+    },
     forget(id){
       if(!enabled())return false
       const changed=writer.forget(id)

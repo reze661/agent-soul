@@ -12,7 +12,7 @@ const files=[
   'packages/shared/config.mjs','packages/channels/archive/index.mjs',
   ...['server','delivery','forward','inbound','recognize','journal','social','social-store','social-policy','group-pacing','public-reply'].map(n=>'packages/channels/onebot-qq/'+n+'.mjs'),
   ...['index','ingress','owner-context','pending-turns'].map(n=>'packages/channels/core-protocol/'+n+'.mjs'),
-  ...['core.js','mind.mjs','owner-migration.mjs','owner-reflection.mjs','owner-store.mjs','owner-notebook.mjs','legacy-notebook.mjs','owner-writer.mjs','owner-match.mjs','owner-plan-proof.mjs','owner-plan-review.mjs','owner-correction.mjs',
+  ...['core.js','mind.mjs','owner-migration.mjs','owner-reflection.mjs','owner-store.mjs','owner-notebook.mjs','legacy-notebook.mjs','owner-writer.mjs','owner-match.mjs','owner-plan-proof.mjs','owner-plan-review.mjs','owner-correction.mjs','owner-agenda.mjs','owner-retention.mjs',
       'p2_style.mjs','schema.mjs','segment.js','state_hint.js','state_tick.mjs'].map(n=>'packages/core-memoryd/'+n),
   ...['gif','owner','pack','review','rules','stage','style'].map(n=>'packages/expression/'+n+'.mjs'),
   ...['growth','interests','profile','review','stage','tone'].map(n=>'packages/persona/'+n+'.mjs'),

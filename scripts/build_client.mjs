@@ -2,6 +2,7 @@
 import {readFileSync,lstatSync} from 'node:fs'
 import {createWorkspace} from '../packages/companion-ui/workspace.mjs'
 import {paths,nav} from '../packages/companion-ui/navigation.mjs'
+import {matchesPlanTime} from '../packages/initiative/policy.mjs'
 import {createNotebook} from '../packages/companion-ui/notebook.mjs'
 import {createGallery} from '../packages/companion-ui/backgrounds.mjs'
 function read(name,encoding) {
@@ -18,7 +19,7 @@ export function buildClient(){
   const mark='/* EMBED_NOTEBOOK */ null'
   if(client.split(mark).length!==2)throw Error('check notebook insertion point')
   const bookCss=read('companion-ui/notebook.css','utf8')
-  const src=client.replace(mark,()=>'(root,api,demo)=>('+createNotebook.toString()+')(root,api,demo,'+JSON.stringify(bookCss)+')')
+  const src=client.replace(mark,()=>'(root,api,demo)=>('+createNotebook.toString()+')(root,api,demo,'+JSON.stringify(bookCss)+','+matchesPlanTime.toString()+')')
   const marker='/* EMBED_GALLERY */ null'
   if(src.split(marker).length!==2)throw Error('check gallery insertion point')
   const images={}

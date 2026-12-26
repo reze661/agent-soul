@@ -13,8 +13,11 @@ function sameHost(req) {
       u.origin===h.origin && u.host===h.host
   } catch {return false}
 }
-async function notebookRequest(req,runtime,impact,correction,commit) {
-  if (commit) {
+async function notebookRequest(req,runtime,impact,correction,commit,kind) {
+  if (kind) {
+    const s=runtime.status()
+    if (!sameHost(req) || !s.notebook || (kind==='agenda' ? !s.notebookPlans : !(s.notebookReview || s.notebookForget))) return {code:404}
+  } else if (commit) {
     if (!sameHost(req) || !runtime.status().notebookConfirm) return {code:404}
   } else if (!sameHost(req) || !runtime.status().notebook) return {code:403}
   const limit=commit?4096:1024
@@ -36,6 +39,16 @@ async function notebookRequest(req,runtime,impact,correction,commit) {
     const strings=raw.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)
     if (Array.from(strings).filter(m=>m[1]).length!==Object.keys(v).length) return {code:400}
     const hex=value=>typeof value==='string' && /^[0-9a-f]{64}$/.test(value)
+    if (kind==='agenda') return fields==='key,revision'?runtime.agenda(v):{code:400}
+    if (kind) {
+      if (!['pause','keep','cancel','move','forget'].includes(v.action) || !hex(v.ref) ||
+          (v.action==='move' ? !Number.isSafeInteger(v.due) : v.due!==null)) return {code:400}
+      if (commit) {
+        if (fields!=='action,confirmed,digest,due,key,ref,revision,ticket,writeKey' ||
+            !hex(v.digest) || !hex(v.ticket) || typeof v.writeKey!=='string' || v.confirmed!==true) return {code:400}
+      } else if (fields!=='action,due,guard,key,ref,revision' || !hex(v.guard)) return {code:400}
+      return runtime.action(v,commit)
+    }
     if (commit) {
       if (fields!=='confirmed,correctionKey,digest,key,ref,replacement,revision,ticket' ||
           typeof v.correctionKey!=='string' || typeof v.replacement!=='string' || v.confirmed!==true ||
@@ -115,8 +128,11 @@ export async function apply(ctx,options={}) {
       const correction=req.url==='/api/agent-soul-runtime/notebook/correction'
       const correctionApply=req.url==='/api/agent-soul-runtime/notebook/correction/apply'
       const impact=req.url==='/api/agent-soul-runtime/notebook/impact'
-      if (!disposed && req.method==='POST' && (impact || correction || correctionApply || req.url==='/api/agent-soul-runtime/notebook')) {
-        const result=await notebookRequest(req,runtime,impact,correction,correctionApply)
+      const kind=req.url==='/api/agent-soul-runtime/notebook/agenda'?'agenda':
+        req.url==='/api/agent-soul-runtime/notebook/action'?'review':
+        req.url==='/api/agent-soul-runtime/notebook/action/apply'?'apply':''
+      if (!disposed && req.method==='POST' && (kind || impact || correction || correctionApply || req.url==='/api/agent-soul-runtime/notebook')) {
+        const result=await notebookRequest(req,runtime,impact,correction,correctionApply || kind==='apply',kind)
         res.setHeader('x-content-type-options','nosniff')
         res.writeHead(result.code)
         res.end(result.data ? JSON.stringify(result.data) : '{"ok":false}')

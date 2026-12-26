@@ -1,4 +1,5 @@
 // Local maintenance API. No chat route, model, timer or automatic approval.
+import { checkRetention } from './owner-retention.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { lstatSync } from 'node:fs'
@@ -15,6 +16,7 @@ function offline(cfg,now,write,job) {
   try {
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=250')
     db.exec(write?'BEGIN IMMEDIATE':'PRAGMA query_only=ON; BEGIN')
+    checkRetention(db,path)
     const h=db.prepare("SELECT id,binding FROM owner_handoff WHERE slot=1 AND state='active'").get()
     const writer=db.prepare('SELECT binding,token FROM owner_writer WHERE slot=1').get()
     if (h?.id!==c.handoffId || h.binding!==binding || writer?.binding!==binding || writer.token!==null)

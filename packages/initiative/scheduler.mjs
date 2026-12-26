@@ -117,7 +117,7 @@ export function startInitiative(app,{url,send=null,social=null,available=()=>tru
       const row=plans[0]
       const current=()=>{try {
         const rows=due(now())
-        return rows.length===1 && rows[0].id===row.id && rows[0].due===row.due && rows[0].text===row.text && rows[0].approval===row.approval
+        return rows.length===1 && rows[0].id===row.id && rows[0].due===row.due && rows[0].text===row.text && rows[0].approval===row.approval && rows[0].review===row.review
       }catch{return false}}
       return {kind:'plan',reason:'这件事原先约在较早的时候，可能已有进展。关心具体的事，不报时、不提醒打卡，不认定他已经去了或完成。没把握就不打扰。',
         anchor:a.ref,id:hash(['plan',row.id,row.due]),subject:row.subject,evidence:{原先提过:row.text},live:current,retained:current}
