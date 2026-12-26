@@ -60,6 +60,11 @@ try {
   assert.equal(report.trials.length,2)
   const html=readFileSync(join(root,'小鱼去查了什么.html'),'utf8')
   assert(html.includes('胶点以外') && !/<(?:script|img|iframe)\s+src=/i.test(html))
+  const asset=readFileSync(new URL('../packages/companion-ui/chibi.png',import.meta.url))
+  const cover=html.match(/\.cover\s*\{[^}]*url\(data:image\/png;base64,([A-Za-z0-9+/=]+)\)/)
+  assert(cover && html.includes('img-src data:') && html.includes("connect-src 'none'"))
+  assert(Buffer.from(cover[1],'base64').equals(asset),'the notebook cover must use the original illustration')
+  assert.equal(html.split('data:image/png;base64,').length,2)
   for(const trial of [...report.scenarios,...report.trials]) {
     for(const src of trial.sources) assert.equal(src.hash,digest(src.quote))
   }

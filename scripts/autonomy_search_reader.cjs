@@ -46,93 +46,8 @@ function validate(report) {
   }
 }
 
-// Original inline artwork. All paint references resolve inside the SVG.
-const pond = `<svg aria-hidden="true" class="pond" viewBox="0 0 640 260" preserveAspectRatio="xMaxYMid slice">
-<defs>
-  <linearGradient id="sky" x1=".12" y1=".37" x2=".92" y2=".8">
-    <stop stop-color="#f9e6d9"/><stop offset=".45" stop-color="#f4deda"/><stop offset="1" stop-color="#c6cce8"/>
-  </linearGradient>
-  <linearGradient id="water" x2=".48" y2="1">
-    <stop stop-color="#ffebc6"/><stop offset=".38" stop-color="#e5dce4"/><stop offset="1" stop-color="#aabbd7"/>
-  </linearGradient>
-  <linearGradient id="fin" x2=".82" y2=".85">
-    <stop stop-color="#a1d8ee"/><stop offset=".42" stop-color="#76a6d8"/><stop offset="1" stop-color="#475795"/>
-  </linearGradient>
-  <linearGradient id="whale" x1=".42" y1=".06" x2=".55" y2=".96">
-    <stop stop-color="#8cc6e7"/><stop offset=".38" stop-color="#608ccb"/><stop offset=".84" stop-color="#495b9f"/><stop offset="1" stop-color="#849bd0"/>
-  </linearGradient>
-  <linearGradient id="sun" x2=".7" y2="1"><stop stop-color="#fffbdf"/><stop offset="1" stop-color="#ffe1b1"/></linearGradient>
-  <radialGradient id="halo"><stop stop-color="#fff9e3"/><stop offset="1" stop-color="#ffedce" stop-opacity="0"/></radialGradient>
-  <path id="glint" d="M0-10Q1-1 8 0Q1 1 0 10Q-1 1-8 0Q-1-1 0-10Z"/>
-  <path id="leaf" d="M0 0Q5-24 37-19Q26 3 0 0Z"/>
-</defs>
-<path fill="url(#sky)" d="M0 0h640v260H0z"/>
-<ellipse cx="290" cy="90" rx="219" ry="170" fill="url(#halo)"/>
-<circle cx="278" cy="95" r="66" fill="url(#sun)"/>
-<g fill="#fff8ec" opacity=".73">
-  <path d="M147 71q15-3 38-3c23 0 25-9 50-5l35 2q-3 5-29 4l-35 1q-36 6-59 1Z"/>
-  <path d="M314 46q36-1 46-5 18-5 29 0l25 2-48 3q-44 3-52 0Z"/>
-</g>
-<path d="M0 167q93-35 151-25t105 0c65-22 91-9 145-19 88-17 101-42 239-25v162H0Z" fill="#e1d5e1"/>
-<path d="M0 144c123 21 173-5 251-2s144-20 223-22c56-2 116 0 166-14v154H0Z" fill="url(#water)"/>
-<g fill="none" stroke-linecap="round">
-  <path d="M174 155h89m-49 7h77m-83 10h56m-83 12h90m-59 21h115m-177 8h100m39-44h44m-92 49h46m-43 11h73" stroke="#fff2d9" stroke-width="3"/>
-  <path d="M459 211q84 10 181-14m-166 23q81 9 152-9m-80-72q47-3 80-14M36 235q58-26 157-13m-7 16q80 8 139 0" stroke="#9096bf" opacity=".66"/>
-  <path d="M433 226q79 22 198-4m-281 9q-40 5-77 1m229-108 138-9m-125 14 51-2M121 187h66" stroke="#fff" stroke-width="1.6" opacity=".72"/>
-</g>
-<g transform="translate(151 76)">
-  <ellipse cx="78" cy="98" rx="79" ry="7" fill="#b58498" opacity=".17"/>
-  <g stroke="#fffdf2" stroke-width="1.6" fill="none">
-    <path d="M21 95Q-8 97 6 101Q25 107 83 106m37-2q75-7 14-12M16 110q46 8 121 0"/>
-  </g>
-  <path d="M9 61 68 79l68-27-29 42H47Z" fill="#f3bb8c"/>
-  <path d="m55 76 26-57 24 48Z" fill="#fffaf0"/>
-  <path d="m81 19 4 47-30 10Z" fill="#ffdeac"/>
-  <path d="m9 61 45 20 20 12-27 1Z" fill="#ffefce"/>
-  <path d="m136 52-29 42-60 0Z" fill="#fffaf2"/>
-  <path d="m47 94 89-42-57 33Z" fill="#efd5ba"/>
-</g>
-<g fill="none" stroke="#fff6e9" stroke-linecap="round">
-  <path d="M326 197c-30 7-8 16 48 13m45-1q59-6 31-11m-29 18c-61 10-134-1-121-15m28 22q35 6 61 4" stroke-width="1.6"/>
-  <path d="M466 174c-15 4-3 8 33 8s61-11 29-11m-48 17q39 5 74-11" stroke-width="1.4"/>
-</g>
-<g transform="translate(0 1)">
-  <path d="M487 119c26-2 37-19 44-42-41-4-49-29-54-48 21 4 46-1 62 28 12-26 42-19 62-28-8 35-29 51-56 51-7 34-28 56-58 65Z" fill="url(#fin)"/>
-  <path d="M481 33q30 39 52 36m14-1q30-6 50-34" fill="none" stroke="#b9d4ed" stroke-width="2" opacity=".75"/>
-  <path d="M436 112q17-28 43-22-11 9-9 27Z" fill="#7199d0"/>
-  <path d="M303 143c0-38 36-67 83-67 63 0 89 61 137 28-16 49-72 85-140 85-45 0-80-17-80-46Z" fill="url(#whale)"/>
-  <path d="M304 151q22 14 47-1c48-24 94 29 167-39-30 64-95 80-145 78-38-2-64-16-69-38Z" fill="#fff3de"/>
-  <g stroke="#e9c7be" stroke-width="1.5" fill="none" stroke-linecap="round">
-    <path d="M323 159q5 11 23 21m-8-23q5 18 26 28m-11-32q7 23 27 33m-10-36q8 25 27 34"/>
-  </g>
-  <path d="M304 151q16 9 34 4" fill="none" stroke="#364174" stroke-width="2.6" stroke-linecap="round"/>
-  <path d="M400 141c17-1 29 20 56 23-6 17-46 17-61-14Z" fill="url(#fin)"/>
-  <path d="M402 143q20 20 48 22" stroke="#aecdea" stroke-width="2" fill="none" opacity=".64"/>
-  <path d="M326 104q14-16 42-20" stroke="#bde6f5" stroke-width="4" stroke-linecap="round" fill="none"/>
-  <circle cx="351" cy="127" r="9.3" fill="#314170"/><circle cx="348" cy="123.5" r="3" fill="white"/>
-  <circle cx="354" cy="131" r="1.5" fill="#95cdff"/>
-  <ellipse cx="364" cy="141" rx="10" ry="4.6" fill="#ffb4af" opacity=".93"/>
-  <g fill="#c3dcf1"><ellipse cx="416" cy="102" rx="6" ry="4" transform="rotate(20 416 102)"/><circle cx="430" cy="111" r="3"/><circle cx="444" cy="115" r="2"/><circle cx="405" cy="108" r="2.4"/></g>
-  <path d="M366 74c-5-16-23-32-34-21-8 9 6 14 9 8 7-1 17 7 25 13Zm5-2c1-10 12-30 25-29 12 0 9 15-1 13-7-3-16 6-24 16Zm-3-8c-8-15-6-27-2-28 8-2 5 11 2 28Z" fill="#77a7d5"/>
-</g>
-<g fill="none" stroke="#fff9ee" stroke-width="1.8">
-  <circle cx="300" cy="135" r="4"/><circle cx="310" cy="110" r="7"/><circle cx="287" cy="96" r="3"/>
-  <circle cx="488" cy="54" r="4.6"/><circle cx="499" cy="44" r="2.2"/>
-</g>
-<g fill="#fff9e2"><use href="#glint" x="437" y="58"/><use href="#glint" x="566" y="154"/><use href="#glint" x="149" y="133"/></g>
-<g fill="#f3ac67"><use href="#glint" transform="translate(173 85) scale(.64)"/><use href="#glint" transform="translate(334 69) scale(.75)"/></g>
-<g fill="#6b749d" opacity=".87">
-  <path d="M533 260q41-48 107-54v54Z" fill="#777ca6"/>
-  <path d="M573 260q15-59 67-85v85Z" fill="#575e8d"/>
-  <use href="#leaf" transform="translate(591 237) rotate(-99) scale(1.2)"/>
-  <use href="#leaf" transform="translate(565 251) rotate(-138) scale(1.2)"/>
-  <use href="#leaf" transform="translate(607 220) rotate(-73) scale(1.3)"/>
-  <use href="#leaf" transform="translate(625 198) rotate(-113)"/>
-  <use href="#leaf" transform="translate(619 244) rotate(-153) scale(1.75)" fill="#9b9cc3"/>
-  <use href="#leaf" transform="translate(573 260) rotate(-157) scale(1.65)" fill="#8489b4"/>
-</g>
-<g fill="#f9dfa3"><circle cx="558" cy="222" r="3.1"/><circle cx="552" cy="214" r="1.9"/><circle cx="603" cy="183" r="2.4"/></g>
-</svg>`;
+// The same window-side diary illustration used by the notebook and 170–172.
+const cover = fs.readFileSync(require('node:path').join(__dirname,'../packages/companion-ui/chibi.png')).toString('base64');
 const css = `
 *{box-sizing:border-box}
 :root{color-scheme:light;--ink:#302e46;--muted:#6a6379;--violet:#634c8e;--paper:#fffefc;--rule:#e9e3de}
@@ -144,11 +59,11 @@ header,footer{padding:20px 2px;font-size:14px;color:var(--muted)}
 .brand{font-size:17px;color:var(--violet);gap:10px;letter-spacing:.3px}
 .brand svg,.search svg,.paperline svg{flex:none}
 p,h1,h2,h3,h4,blockquote,dl,dd{margin:0}
-.cover{position:relative;isolation:isolate;overflow:hidden;border-radius:24px;background:linear-gradient(114deg,#fff0d8,#f8e6dd 55%,#dee0ec);min-height:244px;padding:38px 5%;display:flex;align-items:center}
-.pond{position:absolute;inset:0 0 0 auto;height:100%;width:59%;z-index:-2;mask-image:linear-gradient(90deg,transparent,#000 26%);-webkit-mask-image:linear-gradient(90deg,transparent,#000 26%)}
+.cover{position:relative;isolation:isolate;overflow:hidden;border-radius:24px;background:#ffeddd url(data:image/png;base64,${cover}) 66% 45%/cover no-repeat;min-height:254px;padding:38px 5%;display:grid;align-content:center}
+.cover::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#fff1dcfa,#fff0deea 27%,#fff1dfae 43%,transparent 66%)}
 .eyebrow{gap:15px;color:#825439;font-size:13px;letter-spacing:2px}
 .eyebrow i{display:inline-block;width:1px;height:12px;transform:rotate(23deg);background:#b79072}
-h1{font-size:clamp(33px,3.4vw,46px);margin:9px 0 10px;line-height:1.4;color:#422f42;letter-spacing:1px}
+h1{font-size:clamp(30px,3.3vw,46px);margin:10px 0;line-height:1.4;color:#422f3e}
 .cover p{color:#604344;font-size:16px}
 .layout{display:grid;grid-template-columns:214px minmax(0,1fr);gap:24px;margin-top:24px;align-items:start}
 aside h2{margin:8px 0 11px 13px;font-size:14px;letter-spacing:1.2px;color:#665e75;font-weight:500}
@@ -208,13 +123,11 @@ dd{color:#514c63;font:13px/1.75 Consolas,"Courier New",monospace}
 .trial .paper p{margin-top:8px;font-size:14px}
 .trial .paper blockquote{margin-top:5px}
 .trial .evidence blockquote{white-space:normal}
-.trail{color:var(--violet);font-size:14px;display:inline-block;margin-top:10px;text-underline-offset:4px}
+.trail{color:var(--violet);font-size:14px;display:inline-block;margin:9px 0 0 13px;text-underline-offset:4px}
 footer{font-size:13px;flex-wrap:wrap;gap:4px 12px;padding-bottom:26px}
 @media (max-width:950px){
   .cover{min-height:216px;padding:28px 4.5%}
   .cover p{font-size:15px}
-  .pond{width:59%;height:auto;inset:auto 0 0 auto;mask-image:linear-gradient(90deg,transparent,#000 27%),linear-gradient(transparent,#000 16%);mask-composite:intersect}
-  .cover{background:linear-gradient(115deg,#fff0d8,#f8e6dd 52%,#c8cce7)}
   .layout{grid-template-columns:193px minmax(0,1fr);gap:16px}
   section{padding:22px}
   button{font-size:14px}
@@ -226,6 +139,7 @@ footer{font-size:13px;flex-wrap:wrap;gap:4px 12px;padding-bottom:26px}
   .layout{grid-template-columns:minmax(0,1fr);gap:15px;margin-top:15px}
   aside h2{font-size:13px;margin:0 0 8px}
   aside p{display:none}
+  .trail{margin:9px 0 0 2px;font-size:13px}
   nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
   button{padding:8px 5px;border:1px solid #e6e0ed;justify-content:center;min-height:43px;line-height:1.5;text-align:center}
   button[aria-pressed=true]{border-color:#e5dbf4}
@@ -236,14 +150,12 @@ footer{font-size:13px;flex-wrap:wrap;gap:4px 12px;padding-bottom:26px}
   .fine strong{display:block}
   .brand{font-size:16px;gap:7px}
 }
-@media (max-width:670px){
-  .cover{display:block;min-height:0;padding:0 0 20px;border-radius:20px;background:linear-gradient(135deg,#f9dfd3 0%,#c6cce8 38%,#ffedd8 65%)}
-  .cover:after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(0deg,#ffeedb 0,#ffeedb 42%,transparent 68%)}
-  .pond{position:relative;display:block;width:112%;height:auto;inset:auto;margin:-1% 0 -3% -12%;mask-image:none;-webkit-mask-image:none}
-  .intro{padding:0 5.5%}
+@media (max-width:660px){
+  .cover{padding:clamp(160px,46vw,270px) 18px 18px;background-size:auto 81%;background-position:76% 0;border-radius:18px}
+  .cover::before{background:linear-gradient(0deg,#ffefdc 0%,#ffefdc 30%,#ffefdcd4 42%,transparent 60%)}
   .eyebrow{font-size:12px;gap:12px;letter-spacing:1.2px}
-  h1{font-size:clamp(24px,6.9vw,33px);margin:4px 0 3px;letter-spacing:.5px}
-  .cover p{font-size:14px;line-height:1.7}
+  h1{font-size:clamp(24px,6.5vw,34px);margin:3px 0}
+  .cover p,.eyebrow{font-size:13px}
   .line{font-size:13px}
   .line em{font-size:12px;padding:3px 9px}
   section h2{font-size:20px;margin:11px 0 8px}
@@ -277,7 +189,7 @@ footer{font-size:13px;flex-wrap:wrap;gap:4px 12px;padding-bottom:26px}
 }
 @media print{
   body{background:white}
-  aside,footer,.pond{display:none}
+  aside,footer{display:none}
   .cover{min-height:auto;padding:0 0 14px}
   .layout,section[hidden]{display:block!important}
   section{box-shadow:none;break-inside:avoid;margin-bottom:16px}
@@ -376,19 +288,17 @@ function render(report) {
   return `<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
 <title>小鱼去查了什么 · 174</title>
 <style>${css}</style>
 <noscript><style>aside{display:none}.layout,section[hidden]{display:block!important}section{margin-bottom:16px}</style></noscript>
 </head><body><main>
 <header><strong class="brand">${star}Agent Soul</strong><span>生活手记　·　174</span></header>
 <div class="cover">
-  ${pond}
   <div class="intro">
     <div class="eyebrow">小鱼的方向<i></i>离线实验</div>
     <h1>小鱼去查了什么？</h1>
     <p>五月八日，栖灯院的雨停了。<br>哪边的石阶先干？两份手记各有说法。</p>
-    <a class="trail" href="#ferry">再去渡口看看，纸条的事有下文了 ↓</a>
   </div>
 </div>
 <div class="layout">
@@ -396,6 +306,7 @@ function render(report) {
     <h2 id="selection">换一种情形</h2>
     <nav aria-labelledby="selection">${buttons}</nav>
     <p>七次回放，同一个问题。<br>看看每次能读到哪一步。</p>
+    <a class="trail" href="#ferry">回到渡口，看看那几张纸条 ↓</a>
   </aside>
   <div aria-live="polite" aria-atomic="true">${rows.map(panel).join('\n')}</div>
 </div>
