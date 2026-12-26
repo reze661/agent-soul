@@ -347,7 +347,9 @@ export function openSpace({ directory, soulId }) {
     return transaction(now, state => {
       // Expiry or lease recovery in transaction() may have marked new work.
       const pending = clockRow().pending === 1
-      const offer = pending && inquiry.queue(state, now)
+      // A new present record first gets one chance to revisit an existing question.
+      const reviewOffer = pending && inquiry.reviewQueue(state, now)
+      const offer = reviewOffer || (pending && inquiry.queue(state, now))
       // Exhausting the free-form allowance must not strand a label comparison.
       const hasComparison = offer && Boolean(get('SELECT 1 FROM wake_samples LIMIT 1') ||
         get("SELECT 1 FROM questions WHERE state='open' LIMIT 1"))
@@ -357,7 +359,9 @@ export function openSpace({ directory, soulId }) {
       const missed = Math.floor((now - row.next_at) / row.interval_ms)
       // A burst may include a second sample for this question AND a newer
       // sample for the next one. Keep exactly one review opportunity for it.
-      const more = (decision.status === 'inquiry-ready' && hasComparison) ||
+      const hasFresh = inquiry.canObserve() && Boolean(get('SELECT 1 FROM inquiry_fresh LIMIT 1'))
+      const more = ((['inquiry-review-ready','inquiry-review-budget'].includes(decision.status) && hasFresh) ||
+        (decision.status === 'inquiry-ready' && hasComparison)) ||
         decision.status === 'done' && Boolean(get(`
         SELECT 1 FROM results AS r
         JOIN observations AS used ON used.ref=r.second_ref
@@ -390,7 +394,9 @@ export function openSpace({ directory, soulId }) {
     })
   }
 
-  const { setInquiry, takeInquiry, finishInquiry, inquiries } = inquiry
+  const { setInquiry, setReview, takeInquiry, finishInquiry, inquiries,
+    takeReview, finishReview, reviewOnce } = inquiry
   return Object.freeze({ configure, observe, withdraw, begin, claim, finish, inspect, schedule,
-    clockState, wake, setInquiry, takeInquiry, finishInquiry, inquiries, close: () => db.close() })
+    clockState, wake, setInquiry, setReview, takeInquiry, finishInquiry, inquiries,
+    takeReview, finishReview, reviewOnce, close: () => db.close() })
 }
