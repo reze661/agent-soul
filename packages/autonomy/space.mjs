@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { advanceRetention, checkRetention, retentionSchema } from '../core-memoryd/owner-retention.mjs'
 import { inquiryStore } from './inquiry.mjs'
+import { journeyStore } from './three-days.mjs'
 import { searchStore } from './search.mjs'
 import { videoStore } from './video.mjs'
 import { pieceStore } from './piece.mjs'
@@ -133,7 +134,9 @@ export function openSpace({ directory, soulId }) {
     }
   }
 
-  const inquiry = inquiryStore({ db, get, all, run, transaction })
+  const journal = journeyStore({ db, get, all, run, transaction,
+    presence: (state,at) => windows.availability(state,at) })
+  const inquiry = inquiryStore({ db, get, all, run, transaction, journal })
   const search = searchStore({ db, get, all, run, transaction, inquiry })
   const video = videoStore({ db, get, all, run, transaction, soulId })
   const windows = windowStore({ db, get, run, transaction, soulId })
@@ -416,5 +419,6 @@ export function openSpace({ directory, soulId }) {
   return Object.freeze({ configure, observe, withdraw, begin, claim, finish, inspect, schedule,
     clockState, wake, setInquiry, setReview, takeInquiry, finishInquiry, inquiries,
     takeReview, finishReview, reviewOnce, ...search.api, ...video.api, ...pieces.api, ...windows.api,
-    ...advice.api, close: () => { windows.dispose(); db.close() } })
+    ...advice.api, ...journal.api, finishDay: inquiry.finishDay,
+    close: () => { windows.dispose(); db.close() } })
 }

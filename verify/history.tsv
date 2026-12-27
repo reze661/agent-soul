@@ -1,0 +1,16 @@
+ts	id	event	commit	hash	note	result
+2026-12-27T09:21:43Z	day-sharing	add	2a4ba92	5eb7388f13b89b6e	A local preview requires an explicit question, current permission, fresh free status and live evidence at completion.	unchecked
+2026-12-27T09:21:43Z	day-sharing	run	2a4ba92	5eb7388f13b89b6e	exit 0, 2.9 s	holds
+2026-12-27T09:23:41Z	public-lookup	add	2a4ba92	c35eeca540805496	Read only explicitly approved keywords, accept one current public item, discard late answers after cancellation.	unchecked
+2026-12-27T09:23:41Z	public-lookup	run	2a4ba92	c35eeca540805496	exit 0, 0.2 s	holds
+2026-12-27T09:23:49Z	day-sharing	mutate	2a4ba92	5eb7388f13b89b6e	killed 6, survived 2, invalid 0. 8 planted of 48 possible, seed 1. Report in verify/mutation/day-sharing.txt	killed 6 of 8
+2026-12-27T09:24:00Z	public-lookup	mutate	2a4ba92	c35eeca540805496	killed 5 (1 by a timeout), survived 3, invalid 0. 8 planted of 289 possible, seed 1. Report in verify/mutation/public-lookup.txt	killed 5 of 8
+2026-12-27T09:26:29Z	day-sharing	run	2a4ba92	0503302bea2868a5	exit 0, 2.9 s	holds
+2026-12-27T09:26:32Z	day-sharing	sync	2a4ba92	0503302bea2868a5	Work is computed at acceptance and checked at readback, within existing source and visibility gates.	holds
+2026-12-27T09:26:40Z	day-sharing	mutate	2a4ba92	0503302bea2868a5	killed 6, survived 2, invalid 0. 8 planted of 48 possible, seed 1. Report in verify/mutation/day-sharing.txt	killed 6 of 8
+2026-12-27T09:26:51Z	public-lookup	mutate	2a4ba92	c35eeca540805496	killed 7 (1 by a timeout), survived 1, invalid 0. 8 planted of 289 possible, seed 1. Report in verify/mutation/public-lookup.txt	killed 7 of 8
+2026-12-27T11:01:21Z	day-sharing	run	2a4ba92	7c731e50da263047	exit 0, 3.3 s	holds
+2026-12-27T11:01:24Z	day-sharing	sync	2a4ba92	7c731e50da263047	Strict whole-clause measurements reject signed, partial, compound and clipped evidence. Published work is rechecked from source.	holds
+2026-12-27T11:01:32Z	day-sharing	mutate	2a4ba92	7c731e50da263047	killed 6, survived 2, invalid 0. 8 planted of 48 possible, seed 1. Report in verify/mutation/day-sharing.txt	killed 6 of 8
+2026-12-27T11:05:13Z	day-sharing	run	2a4ba92	64ef88cd5e0b51be	exit 0, 3.1 s	holds
+2026-12-27T11:05:16Z	day-sharing	sync	2a4ba92	64ef88cd5e0b51be	Reject truncated numbers after a full-width separator and check the original quote boundaries.	holds

@@ -1,0 +1,28 @@
+$ node --no-warnings scripts/public_search_test.mjs
+mutate public-lookup
+files packages/autonomy/public-search.mjs (lines 165 to 218)
+planted 8 of 289 possible edits (sampled, seed 1, at most 8).
+killed    7 (1 by a timeout). The check failed on a planted defect.
+survived  1. The check passed with the defect in place.
+invalid   0. The edit left code that does not parse, so it was not run.
+score     7 of 8 caught of the defects that ran, 87.5%. Without the 1 that only ran out of time: 6 of 8, 75%.
+
+survivors. Each is a defect the check did not notice.
+  packages/autonomy/public-search.mjs:217  word: 'identity' becomes 'query'
+
+next. Read each survivor: is it a gap in the check, or an edit that changes nothing? For a gap, add a case that fails with that defect in, then run this again. --min <percent> makes a lower score exit 1.
+
+What this cannot show. A survivor is a defect the check did not notice, or an edit that changes nothing a person could see (an equivalent defect). Only a reader can tell which.
+A count is about the defects planted and says nothing about the ones that were not.
+Edits are single and come from a fixed list, so a defect that needs two is not measured.
+The automatic edits read JavaScript and TypeScript. --edits takes a list of edits for any other language.
+
+every defect
+  killed    packages/autonomy/public-search.mjs:172  word: 'timeoutMs' becomes 'approveQuery'. exit 1
+  killed    packages/autonomy/public-search.mjs:188  word: 'abort' becomes 'off'. timed out after 10 s
+  killed    packages/autonomy/public-search.mjs:194  word: 'lite' becomes 'live'. exit 1
+  killed    packages/autonomy/public-search.mjs:198  compare: !== becomes ===. exit 1
+  killed    packages/autonomy/public-search.mjs:198  throw: delete throw Error('duplicate'). exit 1
+  killed    packages/autonomy/public-search.mjs:201  word: 'headline' becomes 'provider'. exit 1
+  killed    packages/autonomy/public-search.mjs:205  word: 'rejected' becomes 'off'. exit 1
+  survived  packages/autonomy/public-search.mjs:217  word: 'identity' becomes 'query'

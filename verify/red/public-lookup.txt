@@ -1,0 +1,26 @@
+# made by 100x verify mutate
+# command: node --no-warnings scripts/public_search_test.mjs
+# defect: packages/autonomy/public-search.mjs:172 word: 'timeoutMs' becomes 'approveQuery'
+# exit: 1
+# digest: b0d80f6057c4208f
+FAIL  public-lookup. a planted defect made the check fail at packages/autonomy/public-search.mjs:172: word: 'timeoutMs' becomes 'approveQuery' (exit 1)
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
++ actual - expected
+
++ 'rejected'
+- 'timeout'
+
+    at file://<project>/scripts/public_search_test.mjs:168:8 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 'rejected',
+  expected: 'timeout',
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v24.24.0
