@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>哪艘纸船更快？ · 小鱼的工作台</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{--ink:#343149;--grey:#706d7b;--line:#e9e4dd;--green:#236d68;--orange:#ad522e;--white:#fffefa}
+body{margin:0;background:#f8f7f4;color:var(--ink);font:16px/1.65 "Microsoft YaHei UI","PingFang SC",sans-serif}
+main{width:min(1080px,92%);margin:auto}
+header,.top,.legend,.options,.actions,.lead,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{font-size:14px;padding:22px 3px 17px;color:#625d72;letter-spacing:.045em}
+header strong{font-size:17px;color:var(--ink);letter-spacing:.02em}
+header svg{width:26px;height:26px;vertical-align:-7px;margin-right:8px}
+.cover{position:relative;isolation:isolate;overflow:hidden;border-radius:24px;background:#ffeddd url(data:image/png;base64,@@art@@) 66% 45%/cover no-repeat;min-height:254px;padding:38px 5%;display:grid;align-content:center;color:#402f40}
+.cover::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#fff1dcfa,#fff0deea 27%,#fff1dfae 43%,transparent 66%)}
+.eyebrow{font-size:14px;color:#96502d;letter-spacing:.11em}
+h1{font-size:clamp(31px,3.7vw,46px);line-height:1.28;margin:13px 0 9px;letter-spacing:.01em}
+h2,h3,p{margin:0}
+h2{font-size:20px}
+.top{margin:22px 2px 13px;flex-wrap:wrap}
+.top span,.sub,footer{font-size:13px;color:var(--grey)}
+.layout{display:grid;grid-template-columns:minmax(0,1.58fr) minmax(0,1fr);align-items:stretch;gap:20px}
+.panel{padding:22px 24px;background:var(--white);border:1px solid var(--line);border-radius:20px}
+h3{font-size:17px}
+.legend{justify-content:flex-start;font-size:13px;color:var(--grey);flex-wrap:wrap}
+.lead{align-items:baseline;flex-wrap:wrap}
+.legend i{vertical-align:-1px;display:inline-block;margin-right:5px;width:9px;height:9px;background:#716b7b;border-radius:50%}
+.legend .flag{border-radius:0;background:none;height:13px;width:0;border-left:2px solid #40344d;vertical-align:-2px}
+.row{--c:var(--green);--tint:#d6ece6;margin:21px 0 0}
+.row.coral{--c:var(--orange);--tint:#fae1d6}
+.boat{display:flex;align-items:center;gap:8px;color:var(--c);font-weight:600;font-size:15px}
+.boat svg{width:35px;height:24px;flex:none}
+.value{margin-left:auto;color:var(--ink);font-size:14px;font-weight:400;text-align:right;font-variant-numeric:tabular-nums}
+.plot{position:relative;height:49px;margin:7px 7px 0}
+.plot::before{content:"";position:absolute;left:0;right:0;top:50%;height:2px;background:var(--tint)}
+.dot{position:absolute;transform:translate(-50%,-50%);width:11px;height:11px;border:1.5px solid var(--white);border-radius:50%;background:var(--c)}
+.tick{position:absolute;top:5px;bottom:5px;border-left:2px solid #3c354b;transform:translateX(-1px)}
+.axis{display:flex;justify-content:space-between;gap:6px;color:var(--grey);font-size:12px;border-top:1px dashed #e3ddd5;padding-top:6px;font-variant-numeric:tabular-nums}
+.outcome{margin-top:17px;border-radius:14px;background:#f6f2e9;padding:15px 17px}
+.outcome strong{font-size:17px}
+.outcome p{font-size:14px;margin-top:4px;color:#5b5262}
+.options{margin-bottom:14px;flex-wrap:wrap;gap:6px}
+button,input{font:inherit}
+button,summary{cursor:pointer}
+button{border:0;border-radius:10px;color:var(--ink);padding:7px 14px;background:#f1eeea;font-size:14px}
+.options div{display:flex;gap:2px;padding:3px;background:#f1eeea;border-radius:10px}
+.options button{padding:5px 12px;border-radius:8px}
+.options button[aria-pressed=true]{background:var(--ink);color:white}
+label{display:block;font-weight:600;font-size:14px;color:var(--green);margin:10px 0 5px}
+label[for="right"]{color:var(--orange)}
+input{border:1px solid #dcd7cf;background:#fff;border-radius:10px;padding:9px 12px;width:100%;min-width:0;outline-offset:1px;color:var(--ink);font-variant-numeric:tabular-nums}
+input[aria-invalid=true]{border-color:#bc4026}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #da8754;outline-offset:2px}
+button:hover{box-shadow:inset 0 0 0 1px #877069}
+.hint{font-size:13px;color:var(--grey);margin-top:9px}
+.actions{margin-top:14px;flex-wrap:wrap;justify-content:flex-start;gap:8px}
+#calculate{background:var(--green);color:white}
+#example{background:#fff0d9;color:#794523}
+#error{color:#983b27;font-size:14px;margin-top:12px}
+.info{margin-top:18px}
+summary{font-size:16px;font-weight:600}
+#method,.info p{font-size:14px;color:#584e5e;margin-top:9px;overflow-wrap:anywhere}
+footer{margin:16px 2px 32px;align-items:flex-start;flex-wrap:wrap}
+@media(max-width:950px){.layout{grid-template-columns:1fr}.layout{gap:14px}.panel{padding:18px 22px}}
+@media(max-width:660px){
+header{font-size:12px;padding:16px 1px 13px}
+header strong{font-size:15px}
+header svg{width:22px;height:22px;margin-right:4px}
+.cover{padding:clamp(160px,46vw,270px) 18px 18px;background-size:auto 81%;background-position:76% 0;min-height:0;border-radius:19px}
+.cover::before{background:linear-gradient(0deg,#ffefdc 0%,#ffefdc 30%,#ffefdcd4 42%,transparent 60%)}
+.eyebrow{font-size:12px}
+h1{font-size:clamp(25px,6.7vw,33px);margin:5px 0 4px}
+.cover p{font-size:14px}
+.top{margin:17px 1px 10px;gap:7px}
+h2,h3{font-size:16px}
+.top span{font-size:12px}
+.panel{padding:15px;border-radius:16px}
+.lead{gap:6px}
+.row{margin-top:14px}
+.value{font-size:13px}
+.boat{font-size:14px;flex-wrap:wrap;gap:4px}
+.actions{gap:6px}
+button{padding:7px 10px}
+.outcome{padding:12px 13px}
+.outcome strong{font-size:16px}
+.info{margin-top:14px}
+footer{gap:3px}
+}
+@media(max-width:360px){.eyebrow{display:none}.actions button{font-size:13px;padding:7px 8px}}
+</style>
+</head>
+<body>
+<main>
+<header><strong><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#638499" d="M2 12c5-4 11-4 15 1s8 5 13 0v4c-4 6-11 7-16 1S6 14 2 17Z"/><path fill="#e09a68" d="M3 20q6-4 12 1t13 0q-5 9-15 3-4-3-10-2Z"/><circle cx="22" cy="7" r="4" fill="#e09a68"/></svg>Agent Soul</strong><span>小鱼的生活手记　/　178</span></header>
+<div class="cover">
+<div class="eyebrow">小鱼的工作台　/　离线实验</div>
+<h1>哪艘纸船更快？</h1>
+<p>两艘小船，同一段水路。<br>换个算法，答案会不会变？</p>
+</div>
+<div class="top"><h2>从小桥到芦苇丛</h2><span>模拟航程　·　用时越短越快</span></div>
+<div class="layout">
+<section class="panel" aria-label="两组试航结果">
+<div class="lead"><h3 id="chartTitle">每一趟用了多久</h3><div class="legend"><span><i></i>每次用时</span><span><i class="flag"></i><span id="legend">平均数</span></span></div></div>
+<div id="chart">
+<div class="row"><div class="boat"><svg viewBox="0 0 44 28" aria-hidden="true"><path fill="currentColor" d="m1 8 21 7 21-7-10 15H11Z"/><path fill="#73b6a4" d="m12 10 9-10v14Zm11 4V3l9 7Z"/><path fill="#b0dacf" d="m3 25 17-1 21 1-18 2Z"/></svg>青叶号<span class="value" id="leftValue"></span></div><div id="leftPlot" class="plot" role="img"></div></div>
+<div class="row coral"><div class="boat"><svg viewBox="0 0 44 28" aria-hidden="true"><path fill="currentColor" d="m1 8 21 7 21-7-10 15H11Z"/><path fill="#f0a572" d="m12 10 9-10v14Zm11 4V3l9 7Z"/><path fill="#f2cbad" d="m3 25 17-1 21 1-18 2Z"/></svg>橘子号<span class="value" id="rightValue"></span></div><div id="rightPlot" class="plot" role="img"></div></div>
+<div class="axis" id="axis"></div>
+</div>
+<div class="outcome" role="status"><strong id="winner"></strong><p id="explain"></p></div>
+</section>
+<section class="panel" aria-label="试航记录">
+<div class="options"><h3>换个算法</h3><div role="group" aria-label="选一种算法"><button id="mean" aria-pressed="true">平均数</button><button id="median" aria-pressed="false">中位数</button></div></div>
+<form id="form" novalidate autocomplete="off">
+<label for="left">青叶号　/　秒</label><input id="left" maxlength="384" spellcheck="false" required>
+<label for="right">橘子号　/　秒</label><input id="right" maxlength="384" spellcheck="false" required>
+<p class="hint">每组填 1 至 32 个整数，范围 0 到 1,000,000。用逗号或空格分开。</p>
+<div class="actions"><button id="calculate" type="submit">重新计算</button><button id="example" type="button">试试平局</button><button id="reset" type="button">恢复原样</button></div>
+<p id="error" role="alert" hidden></p>
+</form>
+</section>
+</div>
+<details class="panel info"><summary>这两种算法差在哪儿？</summary>
+<p>平均数把每趟用时加起来，再除以次数。中位数先把用时排好，取最中间的一个。碰到偶数趟，就取中间两个数的平均值。</p>
+<p id="method"></p><p>慢得出奇的那一趟会把平均数往上拉。它可能值得再跑一遍。仅凭这些数字，还不知道那一趟发生了什么。</p>
+</details>
+<footer><span>两组初始数据都是虚构的。你改的数字只留在这个页面，刷新就会恢复。</span><span>小鱼的工作台　·　178</span></footer>
+<noscript>请使用启用了 JavaScript 的浏览器打开本页。</noscript>
+</main>
+<script type="application/json" id="initial">@@input@@</script>
+<script>
+'use strict'
+@@calculate@@
+const $=id=>document.getElementById(id)
+const original=JSON.parse($('initial').textContent)
+const groups=['left','right'],names={left:'青叶号',right:'橘子号'}
+const label={mean:'平均数',median:'中位数'}
+const number=n=>String(Number(n.toFixed(4)))
+let metric='mean'
+function parse(id){
+  const value=$(id).value.trim()
+  if(!/^\d{1,7}(?:(?:[\s]*[,，][\s]*|[\s]+)\d{1,7})*$/.test(value))throw Error('请检查'+names[id]+'，只填整数，两个逗号之间别留空。')
+  const values=value.split(/[\s,，]+/).map(Number)
+  if(values.length>32||values.some(x=>x>1000000))throw Error(names[id]+'最多填 32 次，每次不超过 1,000,000 秒。')
+  return values
+}
+function chart(data,result){
+  const limit=Math.max(result.left.max,result.right.max,1)
+  const percent=n=>(n/limit*100)+'%'
+  for(const id of groups){
+    const values=data[id],summary=result[id],plot=$(id+'Plot')
+    $(id+'Value').textContent=summary.count+' 趟　'+label[metric]+' '+number(summary[metric])+' 秒'
+    plot.replaceChildren()
+    plot.setAttribute('aria-label',names[id]+'用时，单位秒，'+values.join('、'))
+    const levels=[],points=[]
+    for(const v of [...values].sort((a,b)=>a-b)){
+      const x=(v/limit)*plot.clientWidth
+      const index=levels.findIndex(n=>x-n>=11)
+      const lane=index<0?levels.length:index
+      levels[lane]=x
+      points.push({v,lane})
+    }
+    const height=Math.max(49,levels.length*11+10)
+    plot.style.height=height+'px'
+    for(const {v,lane} of points){
+      const point=document.createElement('i')
+      point.className='dot'
+      point.title=v+' 秒'
+      point.style.left=percent(v)
+      point.style.top=(height/2+11*Math.ceil(lane/2)*(lane%2?-1:1))+'px'
+      plot.append(point)
+    }
+    const tick=document.createElement('div')
+    tick.className='tick'
+    tick.style.left=percent(summary[metric])
+    plot.append(tick)
+  }
+  $('axis').replaceChildren()
+  for(const step of $('axis').clientWidth<370?[0,.5,1]:[0,.25,.5,.75,1]){
+    const mark=document.createElement('span')
+    mark.textContent=number(step*limit)+(step===1?' 秒':'')
+    $('axis').append(mark)
+  }
+}
+function update(){
+  $('legend').textContent=label[metric]
+  for(const id of ['mean','median'])$(id).setAttribute('aria-pressed',String(id===metric))
+  for(const id of groups)$(id).removeAttribute('aria-invalid')
+  $('error').hidden=true
+  const data={}
+  for(const id of groups){
+    try{data[id]=parse(id)}catch(err){
+      $(id).setAttribute('aria-invalid','true')
+      $('chart').hidden=true
+      $('error').textContent=err.message
+      $('error').hidden=false
+      $('winner').textContent='有一处记录需要核对'
+      $('explain').textContent='等两组都填好，再算一次吧。'
+      $('method').textContent=''
+      return
+    }
+  }
+  const result=compareTrials(data.left,data.right),choice=result.faster[metric],other=metric==='mean'?'median':'mean'
+  $('chart').hidden=false
+  chart(data,result)
+  $('winner').textContent=choice==='tie'?'这回两艘船一样快':names[choice]+'快了 '+number(Math.abs(result.difference[metric]))+' 秒'
+  const second=result.faster[other]
+  $('explain').textContent='换成'+label[other]+'，'+(second==='tie'?'两艘船会打成平手。':
+    names[second]+(choice===second?'仍然':'会')+'更快。')
+  $('method').textContent=groups.map(id=>{
+    const r=result[id]
+    return names[id]+'共用 '+r.sum+' 秒，平均数是 '+number(r.mean)+' 秒，中位数是 '+number(r.median)+' 秒。'
+  }).join('')+'页面最多显示四位小数，比较时采用未舍入的值。'
+}
+function fill(data){
+  for(const id of groups)$(id).value=data[id].join('，')
+  update()
+}
+for(const id of ['mean','median'])$(id).onclick=()=>{metric=id;update()}
+for(const id of groups)$(id).oninput=update
+$('form').onsubmit=event=>{event.preventDefault();update()}
+$('example').onclick=()=>fill({left:[8,10,12],right:[9,11]})
+$('reset').onclick=()=>{metric='mean';fill(original)}
+window.addEventListener('resize',update)
+fill(original)
+</script>
+</body>
+</html>
