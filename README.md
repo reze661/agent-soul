@@ -42,6 +42,8 @@ node scripts/preview_dsh.mjs agent-soul.html --workspace
 
 还可以在[隔离工作台](docs/RESUME_178.md)换两组用时，看看平均数和中位数会不会选出不同的船。演示命令为 `npm run demo:studio -- ../studio-demo`，请用一个尚不存在的目录。另见[选定窗口的共享范围](docs/RESUME_177.md)和[求助前后的核验](docs/RESUME_179.md)。
 
+[试装和回退](docs/RESUME_180.md)使用内置合成声明。运行 `npm run demo:extension -- extension-demo` 可生成一次试装记录。工作台、求助、窗口和试装实验都不会自动接入日常插件。
+
 ## 选择接入方式
 
 | 想做什么 | 使用入口 | 如何开始 |
