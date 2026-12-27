@@ -1,26 +1,194 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none';form-action 'none'">
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>小鱼留下了什么 · 176</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f8f7f4;color:#343149;font:16px/1.75 "Microsoft YaHei UI","PingFang SC",sans-serif}main{width:min(980px,92%);margin:auto}
-header{padding:22px 2px 16px;color:#706d7b;display:flex;justify-content:space-between}header strong{color:#343149;font-size:17px}
-.cover{position:relative;isolation:isolate;overflow:hidden;min-height:230px;padding:34px 5%;border-radius:23px;background:#ffeddd url(data:image/png;base64,@@cover@@) 66% 45%/cover no-repeat;display:grid;align-content:center}.cover:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#fff1dcfa,#fff0deea 30%,#fff1dfaa 48%,transparent 70%)}.eyebrow{color:#96502d;font-size:14px;letter-spacing:.1em}h1{font-size:clamp(30px,4vw,46px);margin:10px 0 6px;line-height:1.2}h2{font-size:20px;margin:0 0 12px}p{margin:0}.quiet{color:#706d7b;font-size:13px}
-section{margin-top:21px;background:#fffefa;border:1px solid #e9e4dd;border-radius:19px;padding:22px;box-shadow:0 5px 17px #47352204}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.card{padding:17px;background:#f6f2ea;border-radius:13px}.tag{display:inline-block;padding:3px 9px;border-radius:7px;background:#e4f2ec;color:#24696d;font-size:13px}.steps{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.step{background:#f0edfa;color:#655199;border-radius:8px;padding:5px 10px;font-size:14px}.callout{border-left:4px solid #d88754;padding:7px 14px;margin-top:15px;color:#694a35}.foot{margin:17px 2px 30px;color:#706d7b;font-size:13px}@media(max-width:660px){.cover{padding:clamp(150px,45vw,240px) 18px 18px;background-size:auto 81%;background-position:76% 0}.cover:before{background:linear-gradient(0deg,#ffefdc 0%,#ffefdc 30%,#ffefdcd4 45%,transparent 62%)}.grid{grid-template-columns:1fr}section{padding:17px;border-radius:16px}header{font-size:13px}}
-</style></head><body><main>
-<header><strong>✧ Agent Soul</strong><span>小鱼的生活手记　/　176</span></header>
-<div class="cover"><div class="eyebrow">小鱼的方向　/　一份小作品</div><h1>两条纸船，谁走得快？</h1><p>先自己比一遍。等你有空，再决定要不要讲。</p></div>
-<section><h2>我留下的比较</h2><div id="sources" class="grid"></div><div class="callout" id="choice"></div></section>
-<section><h2>试过的路</h2><p class="quiet">第一条路要求两边一一对应，样本数不一样，所以停了下来。</p><div class="steps" id="steps"></div><p id="result"></p></section>
-<section><h2>现在的决定</h2><p id="decision"></p><p class="quiet" style="margin-top:8px">这里是隔离材料的重放。没有发消息，没有把这份记录自动交给别人。</p></section>
-<p class="foot">没有合适的时机时，可以先留给自己。撤回任意一条来源，这份比较就不再可用。</p>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{--ink:#343149;--light:#706d7b;--line:#e9e4dd;--sea:#226764;--paper:#fffefa}
+body{margin:0;background:#f8f7f4;color:var(--ink);font:16px/1.75 "Microsoft YaHei UI","PingFang SC",sans-serif}
+main{width:min(1080px,92%);margin:auto}
+header,.heading,footer,.entry,.source-head,.answer{display:flex;justify-content:space-between;align-items:center;gap:10px}
+header{font-size:14px;padding:22px 3px 17px;letter-spacing:.045em;color:#625d72}
+header strong{font-size:17px;letter-spacing:.02em;color:var(--ink)}
+header svg{width:26px;height:26px;vertical-align:-7px;margin-right:8px}
+.cover{position:relative;isolation:isolate;overflow:hidden;min-height:254px;border-radius:24px;background:#ffeddd url(data:image/png;base64,@@cover@@) 66% 45%/cover no-repeat;padding:38px 5%;display:grid;align-content:center;color:#402f40}
+.cover:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#fff1dcfa,#fff0deea 27%,#fff1dfae 43%,transparent 66%)}
+.eyebrow{font-size:14px;color:#96502d;letter-spacing:.11em}
+h1{font-size:clamp(27px,3.45vw,43px);line-height:1.28;margin:13px 0 9px}
+h2,h3,p,figure{margin:0}
+h2{font-size:20px}
+.heading{margin:23px 2px 13px}
+.quiet,footer{font-size:13px;color:var(--light)}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+button,summary{font:inherit;cursor:pointer;color:inherit}
+button{border:1px solid var(--line);background:var(--paper);border-radius:13px;padding:12px 8px;line-height:1.45}
+button span{margin-right:12px;color:#908a9d;font:14px Georgia,serif;font-style:italic}
+button[aria-pressed=true]{background:#346968;color:white;border-color:transparent;box-shadow:0 3px 9px #2c686216}
+button[aria-pressed=true] span{color:#d5eeea}
+button:hover:not([aria-pressed=true]){border-color:#7daaa3;background:#f5fcfa}
+button:focus-visible,summary:focus-visible{outline:3px solid #db874d;outline-offset:3px}
+.paper{margin-top:17px;border-radius:21px;overflow:hidden;border:1px solid var(--line);background:var(--paper);box-shadow:0 6px 14px #47352204}
+.entry{gap:0}
+.scene{width:49%;align-self:stretch;min-height:260px;overflow:hidden}
+.scene svg{width:100%;height:100%;min-height:260px;display:block}
+.note{flex:1;padding:26px 4%}
+.label{display:inline-block;color:#855023;background:#fff0dc;letter-spacing:.05em;border-radius:8px;font-size:13px;padding:3px 10px;margin-bottom:10px}
+.note h3{font-size:23px;margin-bottom:7px}
+.note p{max-width:26em}
+.note small{display:block;color:var(--sea);font-size:14px;border-top:1px dashed #dcd5c9;padding-top:11px;margin-top:16px}
+#work{padding:23px 27px 22px}
+.answer{justify-content:flex-start;align-items:baseline;flex-wrap:wrap;gap:0 13px}
+.answer h3{font-size:23px}
+#conclusion{font-size:15px;color:var(--sea)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin:16px 0}
+.card{--accent:#356d7a;--paperwash:#edf4f4;--bar:#6095a0;min-width:0;padding:17px 20px;border-radius:14px;background:var(--paperwash)}
+.card:nth-child(2){--accent:#955526;--paperwash:#fff0df;--bar:#df945b}
+.source-head{color:var(--accent)}
+.source-head strong{font-size:17px}
+.source-head b{font-size:23px;letter-spacing:.02em}
+.source-head small{font-size:13px}
+.track{margin:7px 0 9px;height:8px;border-radius:8px;background:#fffefa}
+.bar{height:100%;background:var(--bar);border-radius:8px}
+.samples{font-variant-numeric:tabular-nums;font-size:15px}
+#attempts{padding:0;list-style:none;margin:0}
+#attempts li{display:flex;align-items:baseline;gap:15px;padding:10px 0;border-top:1px dashed var(--line);font-size:15px}
+#attempts b{font-size:14px;font-weight:500;flex:none;color:var(--sea)}
+#attempts li:first-child b{color:#935735}
+details{border-top:1px solid var(--line);padding-top:11px;font-size:14px;color:#605b70}
+summary{color:var(--sea)}
+details p{margin-top:8px;overflow-wrap:anywhere}
+details code{display:block;font-size:12px}
+footer{margin:17px 2px 32px;align-items:baseline}
+footer span:last-child{white-space:nowrap}
+@media(max-width:840px){
+ .note{padding:19px 3%}.scene{width:45%}.note h3{font-size:21px}.grid{gap:12px}.card{padding:14px}
+}
+@media(max-width:660px){
+ header{font-size:12px;padding:16px 1px 13px}header strong{font-size:15px}header svg{width:22px;height:22px;margin-right:4px}
+ .cover{padding:clamp(160px,46vw,270px) 18px 18px;background-size:auto 81%;background-position:76% 0;min-height:0;border-radius:19px}
+ .cover:before{background:linear-gradient(0deg,#ffefdc 0%,#ffefdc 30%,#ffefdcd4 42%,transparent 60%)}
+ .eyebrow{font-size:12px}h1{font-size:clamp(23px,6.35vw,33px);margin:5px 0 4px}.cover p{font-size:14px}
+ .heading{margin:18px 1px 10px}h2{font-size:17px}.heading .quiet{font-size:12px}
+ nav{grid-template-columns:repeat(2,1fr);gap:8px}button{font-size:15px;padding:10px 6px}
+ .paper{margin-top:13px;border-radius:17px}.entry{display:block}.scene{width:100%;min-height:0}.scene svg{height:auto;min-height:0}
+ .note,#work{padding:17px}.note h3,.answer h3{font-size:19px}.note p{font-size:15px}.label{margin-bottom:6px}
+ .grid{grid-template-columns:1fr;gap:10px;margin:13px 0}#attempts li{display:block}#attempts b{display:block;margin-bottom:3px}
+ footer{display:block;margin:13px 2px 22px}footer span{display:block;margin-top:4px}
+}
+@media(max-width:360px){.eyebrow{display:none}header span{letter-spacing:0}.heading .quiet{font-size:11px}}
+</style></head>
+<body><main>
+<header><strong><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#638499" d="M2 12c5-4 11-4 15 1s8 5 13 0v4c-4 6-11 7-16 1S6 14 2 17Z"/><path fill="#e09a68" d="M3 20q6-4 12 1t13 0q-5 9-15 3-4-3-10-2Z"/><circle cx="22" cy="7" r="4" fill="#e09a68"/></svg>Agent Soul</strong><span>小鱼的生活手记　/　176</span></header>
+<div class="cover"><div class="eyebrow">小鱼的方向　/　离线实验</div><h1>两条纸船，谁走得快？</h1><p>水面上只剩几道波纹。<br>小鱼把这次的发现夹进了手账。</p></div>
+<div class="heading"><h2>这一页，什么时候翻开？</h2><span class="quiet">点选时刻，回看当时</span></div>
+<nav aria-label="回放时刻"><button data-state="busy"><span>01</span>忙着</button><button data-state="thenFree"><span>02</span>空下来</button><button data-state="next"><span>03</span>隔天问起</button><button data-state="withdrawn"><span>04</span>撤回来源</button></nav>
+<section class="paper" aria-label="当时的记录" aria-live="polite">
+<div class="entry" id="entry">
+<figure class="scene" aria-label="夕阳下，两只折纸小船浮在河面上">
+<svg viewBox="0 0 520 263" preserveAspectRatio="xMidYMid slice" role="img" aria-label="纸船和晚霞">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#e4ced6"/><stop offset="1" stop-color="#ffdfa9"/></linearGradient>
+<linearGradient id="river" x2=".2" y2="1"><stop stop-color="#fdd2a9"/><stop offset=".45" stop-color="#d8dfd1"/><stop offset="1" stop-color="#90bac0"/></linearGradient>
+<linearGradient id="glow" x2="0" y2="1"><stop stop-color="#fffad5"/><stop offset="1" stop-color="#ffebb4" stop-opacity="0"/></linearGradient>
+<g id="boat"><ellipse rx="72" ry="6" cy="5" fill="#5f7876" opacity=".22"/><path d="M-79-36L-38 1H41L80-36 8-20Z" fill="currentColor"/><path d="M-44-27L-6-79 40-27 3-15Z" fill="currentColor"/><path d="M-44-27L-6-79 -10-25 3-15Z" fill="#fff" opacity=".66"/><path d="M-79-36L-38 1H41Z" fill="#fff" opacity=".4"/><path d="M-39 1L80-36 41 1Z" fill="#743f4b" opacity=".13"/><path d="M-79-36L2-12 80-36M-44-27L-6-79 40-27M-6-79L-10-25 2-12" fill="none" stroke="#71565f" stroke-opacity=".22" stroke-linejoin="round" stroke-width="1.2"/></g>
+</defs>
+<path fill="url(#sky)" d="M0 0H520V120H0Z"/>
+<circle cx="332" cy="76" r="42" fill="#fff6cd"/>
+<path d="M0 94Q73 57 145 97Q212 62 263 100Q298 120 378 104Q467 43 520 61V121H0Z" fill="#c1a3b1"/>
+<path d="M0 83Q86 78 158 109L290 120L409 105Q480 78 520 88V126H0Z" fill="#7f9195"/>
+<path d="M0 110H520V263H0Z" fill="url(#river)"/>
+<path d="M301 110H375L446 263H240Z" fill="url(#glow)"/>
+<g fill="none" stroke-linecap="round" stroke="#fff8db" stroke-width="2.5"><path d="M63 25h38m-10 6h52m249 17h80M287 117h99m-74 7h42m-78 4h25m30 6h47m-91 9h68m-58 11h20m30-4h11m-84 16h35m-5 19h55m-44 35h106m-242 21h99M33 176h58m342-22h63M69 223h43m315-19h20"/></g>
+<path d="M217 45q7-3 12 4q3-7 11-6m15-19q5-3 9 3q4-6 9-4" fill="none" stroke="#88727f" stroke-width="2.3" stroke-linecap="round"/>
+<use href="#boat" transform="translate(360 171) scale(.77)" color="#f29759"/>
+<use href="#boat" transform="translate(187 216) rotate(-3)" color="#fff5de"/>
+<path d="M47 209h38m169-12h46m-183 31h101m87-49h63m63 15h40M13 244h52m157-11h72" fill="none" stroke="#f3f3dd" stroke-width="2.3" stroke-linecap="round"/>
+</svg>
+</figure>
+<div class="note"><span class="label" id="label"></span><h3 id="title"></h3><p id="description"></p><small id="hint"></small></div>
+</div>
+<div id="work" hidden></div>
+</section>
+<footer><span>这是合成记录的离线回放。切换时刻只改变本页展示，不会发消息或删除文件。</span><span>生活手记　·　176</span></footer>
+<noscript>请在开启 JavaScript 的浏览器里回看这一页。</noscript>
+</main>
 <script type="application/json" id="data">@@report@@</script>
 <script>
-const r=JSON.parse(document.getElementById('data').textContent)
-for(const s of r.next.sources){const d=document.createElement('div');d.className='card';d.innerHTML='<span class="tag">'+s.label+'</span><p>'+s.samples.join('、')+' '+s.unit+'</p>';document.getElementById('sources').append(d)}
-for(const s of r.next.steps){const d=document.createElement('span');d.className='step';d.textContent=s.method==='paired'?'逐项对照失败：样本数 3 / 4':'平均数 '+s.left+' 对 '+s.right+'，'+(s.lower==='right'?'橘帆船更快':'白帆船更快');document.getElementById('steps').append(d)}
-document.getElementById('result').textContent='第二次比较留下了一个清楚的结果，橘帆船的平均时间是 '+r.next.steps[1].right+' 秒，白帆船是 '+r.next.steps[1].left+' 秒。'
-document.getElementById('choice').textContent='这次我先记成「等你有空再说」，没有在你忙的时候打扰。'
-document.getElementById('decision').textContent='我愿意把它留在自己的工作台里。你问起时，我能回到两条原始记录和中途失败的那一步。'
+'use strict'
+const $=id=>document.getElementById(id)
+const r=JSON.parse($('data').textContent)
+const labels={
+  busy:['第一天 · 正在忙','手账先合着。','小鱼已经做完了比较。你还在忙，她把纸页折了个角，先去做自己的事。','这一次，只有你问起时才翻开。'],
+  thenFree:['第一天 · 空下来了','空下来，也可以不说。','你手头的事忙完了。小鱼没有把刚才的发现补发过来，纸页还夹在原处。','试试隔天问她一句，昨天在忙什么？'],
+  withdrawn:['后来 · 来源已撤回','这页比较已经收起来了。','其中一份记录撤回后，小鱼自己也查不到这份作品。再问起时，原来的比较和结论都不会出现。','可切回早先的时刻，回看撤回前的示例。']
+}
+function add(parent,name,text,style){
+  const el=document.createElement(name)
+  if(style)el.className=style
+  if(text!==undefined)el.textContent=text
+  parent.append(el)
+  return el
+}
+const format=n=>Number(n.toFixed(3)).toString()
+function showWork(){
+  const {sources,steps}=r.next
+  const average=steps.find(step=>step.method==='mean'&&!step.error)
+  const failed=steps.find(step=>step.method==='paired'&&step.error==='different-counts')
+  if(!average||!failed||sources.length!==2)return false
+  const host=$('work'),means=[average.left,average.right]
+  const scale=Math.max(1,...sources.flatMap(s=>s.samples))
+  const top=add(host,'div',undefined,'answer')
+  add(top,'h3','隔天问起 · 昨天在忙什么？')
+  const faster=average.lower==='left'?0:1
+  const difference=Math.abs(average.left-average.right)
+  add(top,'p',!difference?'两条纸船的平均用时相同。':
+    sources[faster].label+'平均快了 '+format(difference)+' '+sources[faster].unit+'。','conclusion').id='conclusion'
+  const grid=add(host,'div',undefined,'grid')
+  for(const [i,s] of sources.entries()){
+    const card=add(grid,'div',undefined,'card')
+    const head=add(card,'div',undefined,'source-head')
+    add(head,'strong',s.label)
+    const result=add(head,'div')
+    add(result,'small','平均用时　')
+    add(result,'b',format(means[i])+' '+s.unit)
+    const track=add(card,'div',undefined,'track')
+    add(track,'div',undefined,'bar').style.width=100*means[i]/scale+'%'
+    add(card,'p','每次用时　'+s.samples.join('、')+' '+s.unit,'samples')
+  }
+  const list=add(host,'ol')
+  list.id='attempts'
+  const first=add(list,'li')
+  add(first,'b','先试过逐次配对')
+  add(first,'span','一条记了 '+failed.counts[0]+' 次，另一条记了 '+failed.counts[1]+' 次。没法一一配对，这一步停了。')
+  const second=add(list,'li')
+  add(second,'b','后来改比平均值')
+  add(second,'span',sources.map((s,i)=>s.label+'用时合计 '+s.samples.reduce((a,b)=>a+b,0)+' '+s.unit+'，除以 '+s.samples.length+' 次，平均 '+format(means[i])+' '+s.unit).join('。')+'。')
+  const details=add(host,'details')
+  add(details,'summary','翻看原始记录和版本')
+  for(const s of sources){
+    const line=add(details,'p',s.quote)
+    add(line,'code',s.ref+' · 第 '+s.revision+' 版 · '+s.hash)
+  }
+  return true
+}
+function select(key){
+  $('work').replaceChildren()
+  const asked=r.choice==='asked'&&r.next?.status==='preview'
+  const reveal=asked&&key==='next'&&showWork()
+  $('entry').hidden=Boolean(reveal)
+  $('work').hidden=!reveal
+  for(const button of document.querySelectorAll('nav button'))button.setAttribute('aria-pressed',String(button.dataset.state===key))
+  if(reveal)return
+  const expected=key==='withdrawn'?r.withdrawn?.owner==='silent'&&r.withdrawn?.self==='missing':r[key]==='silent'
+  const copy=asked&&expected&&labels[key]||['没有可用的预览','这页暂时合着。','当前没有足够的记录来还原这一刻。','本页没有发送消息。']
+  for(const [i,id] of ['label','title','description','hint'].entries())$(id).textContent=copy[i]
+}
+for(const button of document.querySelectorAll('nav button'))button.addEventListener('click',()=>select(button.dataset.state))
+select('busy')
 </script>
-</main></body></html>
+</body>
+</html>

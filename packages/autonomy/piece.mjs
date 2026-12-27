@@ -69,6 +69,7 @@ export function pieceStore({db,get,run,transaction,soulId,inquiry,presence=()=> 
   const allowed=state=>state.enabled && policy()?.enabled && inquiry.canObserve()
   const read=ref=>series(get('SELECT * FROM observations WHERE ref=?',ref))
   const proof=(id,sources,history,choice)=>sha(JSON.stringify([soulId,id,sources,history,choice]))
+  const permissionKey=row=>sha(JSON.stringify([row.proof,row.permit_generation]))
   function load(row) {
     const sources=[read(row.a),read(row.b)]
     if (!sources.every(Boolean)||pairing(sources)!==row.pair||
@@ -81,6 +82,18 @@ export function pieceStore({db,get,run,transaction,soulId,inquiry,presence=()=> 
   }
   function expire(at) {
     if (!installed()) return
+    // Older disposable spaces had no distinct permission generation. Revoke
+    // their previews before the first read and require a fresh host decision.
+    if (!get("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='piece_invalidate_permit'")) {
+      db.exec(`
+        ALTER TABLE pieces ADD COLUMN permit_generation INTEGER NOT NULL DEFAULT 0;
+        UPDATE pieces SET permit_until=NULL;
+        CREATE TRIGGER piece_invalidate_permit AFTER UPDATE OF permit_until ON pieces
+        WHEN NEW.permit_until IS NULL BEGIN
+          UPDATE pieces SET permit_generation=permit_generation+1 WHERE id=OLD.id;
+        END;
+      `)
+    }
     run("UPDATE pieces SET phase='closed',token=NULL WHERE token IS NOT NULL AND until_ms<=?",at)
     run('UPDATE pieces SET permit_until=NULL WHERE permit_until<=?',at)
   }
@@ -165,7 +178,7 @@ export function pieceStore({db,get,run,transaction,soulId,inquiry,presence=()=> 
     return transaction(now,state=>{
       if(!allowed(state))return status('off')
       const row=typeof id==='string'&&get("SELECT * FROM pieces WHERE id=? AND phase='kept'",id)
-      return row?{status:'ready',...load(row),choice:row.choice,digest:row.proof}:status('missing')
+      return row?{status:'ready',...load(row),choice:row.choice,digest:permissionKey(row)}:status('missing')
     })
   }
   function permitPiece(id,grant,now) {
@@ -179,7 +192,7 @@ export function pieceStore({db,get,run,transaction,soulId,inquiry,presence=()=> 
       if(!allowed(state))return status('off')
       const row=get("SELECT * FROM pieces WHERE id=? AND phase='kept'",id)
       if(!row||row.choice==='private'||!exact(grant,['soulId','audience','digest','until'])||
-         grant.soulId!==soulId||grant.audience!=='owner'||grant.digest!==row.proof||
+         grant.soulId!==soulId||grant.audience!=='owner'||grant.digest!==permissionKey(row)||
          !Number.isSafeInteger(grant.until)||grant.until<=at)return status('denied')
       load(row)
       run('UPDATE pieces SET permit_until=? WHERE id=?',timestamp(grant.until),id)
@@ -194,7 +207,9 @@ export function pieceStore({db,get,run,transaction,soulId,inquiry,presence=()=> 
       if(!allowed(state)||typeof id!=='string'||!exact(context,['origin','audience','trigger','availability'])||
         context.origin!=='synthetic'||context.audience!=='owner'||!['asked','idle'].includes(context.trigger))
         return silent
-      const activity=context.availability==='window'?presence(state,at):context.availability
+      const observed=presence(state,at)
+      if(observed==='busy')return silent
+      const activity=context.availability==='window'?observed:context.availability
       if(activity!=='free')return silent
       const row=get("SELECT * FROM pieces WHERE id=? AND phase='kept' AND permit_until>?",id,at)
       if(!row||row.choice==='private')return silent

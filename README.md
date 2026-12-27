@@ -40,6 +40,8 @@ node scripts/preview_dsh.mjs agent-soul.html --workspace
 
 另有一段独立的[八秒钟短片](docs/RESUME_175.md)。在仓库根目录运行 `npm run demo:video -- video-demo`，用浏览器打开新目录里的《小鱼看见了什么.html》。看看杯子倒下前后，画面、声音、字幕、弹幕和评论分别能告诉你什么。演示只用原创材料，重放已记录的模型判断，无需登录视频平台。
 
+还可以在[隔离工作台](docs/RESUME_178.md)换两组用时，看看平均数和中位数会不会选出不同的船。演示命令为 `npm run demo:studio -- ../studio-demo`，请用一个尚不存在的目录。另见[选定窗口的共享范围](docs/RESUME_177.md)和[求助前后的核验](docs/RESUME_179.md)。
+
 ## 选择接入方式
 
 | 想做什么 | 使用入口 | 如何开始 |

@@ -136,8 +136,8 @@ export function openSpace({ directory, soulId }) {
   const inquiry = inquiryStore({ db, get, all, run, transaction })
   const search = searchStore({ db, get, all, run, transaction, inquiry })
   const video = videoStore({ db, get, all, run, transaction, soulId })
-  const pieces = pieceStore({ db, get, all, run, transaction, soulId, inquiry })
   const windows = windowStore({ db, get, run, transaction, soulId })
+  const pieces = pieceStore({ db, get, run, transaction, soulId, inquiry, presence: windows.availability })
   const advice = adviceStore({ db, get, run, transaction, soulId })
 
   function observations() {

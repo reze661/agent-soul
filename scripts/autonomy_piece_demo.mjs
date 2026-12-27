@@ -1,13 +1,12 @@
 // Rehearsal in three processes. There is no channel or background sender.
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs'
+import {mkdtempSync,mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {resolve,join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createSpace,openSpace} from '../packages/autonomy/space.mjs'
 import {renderPiece} from './autonomy_piece_reader.mjs'
-import {readFileSync} from 'node:fs'
 
 const script=fileURLToPath(import.meta.url)
 export const start=Date.parse('2026-05-09T03:00:00Z'),day=86400000

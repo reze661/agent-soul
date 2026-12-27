@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { adviceQuestion } from '../packages/autonomy/advice.mjs'
 import { createSpace, openSpace } from '../packages/autonomy/space.mjs'
 
-export const candidateOrigin='scripted-fixture'
+export const candidateOrigin='independent-chat-replay'
 export const candidate={program:['means','counts','mul','sum','counts','sum','div']}
 export const blindTrial={origin:'independent-chat-session',program:['means','counts','mul','sum','counts','sum','div']}
 const bad={program:['means','sum','means','len','div']}
@@ -67,7 +67,8 @@ export async function demonstrateAdvice() {
     const rejected=await run(bad)
     assert.equal(rejected.status,'counterexample')
     assert.equal(space.adviceState(start).learned,false)
-    const accepted=await run(candidate)
+    assert.deepEqual(candidate.program,blindTrial.program)
+    const accepted=await run({program:blindTrial.program})
     assert.equal(accepted.status,'verified')
     const today=space.solveWait(unequal,start+1)
     assert.equal(today.value,3.5)
