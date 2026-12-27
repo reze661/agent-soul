@@ -8,6 +8,7 @@ import { advanceRetention, checkRetention, retentionSchema } from '../core-memor
 import { inquiryStore } from './inquiry.mjs'
 import { searchStore } from './search.mjs'
 import { videoStore } from './video.mjs'
+import { pieceStore } from './piece.mjs'
 import { APPLICATION_ID, schema, clockSchema } from './schema.mjs'
 import { compare, fingerprint, observation, preference, reference, repeatedLabel, timestamp } from './choice.mjs'
 
@@ -115,6 +116,7 @@ export function openSpace({ directory, soulId }) {
       inquiry.expire(at)
       search.expire(at)
       video.expire(at)
+      pieces.expire(at)
       const result = action(state, at)
       // Like owner retention, a torn file/DB update must fail closed on recovery.
       if (count() !== before) advanceRetention(db, file)
@@ -130,6 +132,7 @@ export function openSpace({ directory, soulId }) {
   const inquiry = inquiryStore({ db, get, all, run, transaction })
   const search = searchStore({ db, get, all, run, transaction, inquiry })
   const video = videoStore({ db, get, all, run, transaction, soulId })
+  const pieces = pieceStore({ db, get, all, run, transaction, soulId, inquiry })
 
   function observations() {
     const rows = all('SELECT * FROM observations ORDER BY observed,ref')
@@ -406,5 +409,5 @@ export function openSpace({ directory, soulId }) {
     takeReview, finishReview, reviewOnce } = inquiry
   return Object.freeze({ configure, observe, withdraw, begin, claim, finish, inspect, schedule,
     clockState, wake, setInquiry, setReview, takeInquiry, finishInquiry, inquiries,
-    takeReview, finishReview, reviewOnce, ...search.api, ...video.api, close: () => db.close() })
+    takeReview, finishReview, reviewOnce, ...search.api, ...video.api, ...pieces.api, close: () => db.close() })
 }
