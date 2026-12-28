@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { advanceRetention, checkRetention, retentionSchema } from '../core-memoryd/owner-retention.mjs'
 import { inquiryStore } from './inquiry.mjs'
+import { intentStore } from './intent.mjs'
 import { journeyStore } from './three-days.mjs'
 import { searchStore } from './search.mjs'
 import { videoStore } from './video.mjs'
@@ -137,6 +138,7 @@ export function openSpace({ directory, soulId }) {
   const journal = journeyStore({ db, get, all, run, transaction,
     presence: (state,at) => windows.availability(state,at) })
   const inquiry = inquiryStore({ db, get, all, run, transaction, journal })
+  const intent = intentStore({ db, get, run, transaction })
   const search = searchStore({ db, get, all, run, transaction, inquiry })
   const video = videoStore({ db, get, all, run, transaction, soulId })
   const windows = windowStore({ db, get, run, transaction, soulId })
@@ -220,14 +222,22 @@ export function openSpace({ directory, soulId }) {
     return transaction(now, state => openQuestion(state, now))
   }
 
+  function fullyReserved(state) {
+    const reserved = get("SELECT count(*) AS n FROM attempts WHERE state='active'").n
+    return state.spent + reserved >= state.budget
+  }
+
   function openQuestion(state, now, provided, selected) {
     if (!state.enabled) return status('off')
     const rows = provided ?? observations()
     const choice = selected ?? preference(rows, now)
     if (!choice) return status('rest')
     const topic = choice.key
+    const hold = intent.blocked(topic, now)
+    if (hold) return hold
     const existing = get("SELECT id FROM questions WHERE topic=? AND state='open'", topic)
     if (existing) return { status: 'existing', id: existing.id }
+    if (intent.hasDecision(topic) && fullyReserved(state)) return status('budget')
     const first = rows.findLast(r => r.kind === 'sample' && r.topic === topic)
     if (!first || get('SELECT 1 FROM questions WHERE first_ref=?', first.ref)) return status('rest')
     const focus = repeatedLabel(first)
@@ -247,10 +257,11 @@ export function openSpace({ directory, soulId }) {
     if (!state.enabled) return status('off')
     const q = get('SELECT * FROM questions WHERE id=?', id)
     if (!q) return status('absent')
+    const hold = intent.blocked(q.topic, now)
+    if (hold) return hold
     if (q.state === 'done') return status('done')
     if (get("SELECT 1 FROM attempts WHERE question=? AND state='active'", id)) return status('busy')
-    const reserved = get("SELECT count(*) AS n FROM attempts WHERE state='active'").n
-    if (state.spent + reserved >= state.budget) return status('budget')
+    if (fullyReserved(state)) return status('budget')
     const rows = provided ?? observations()
     const choice = selected ?? preference(rows, now)
     if (choice?.key !== q.topic) return status('rest')
@@ -272,6 +283,10 @@ export function openSpace({ directory, soulId }) {
     if (!attempt || !state.enabled || state.policy !== attempt.policy || state.spent >= state.budget)
       return status('stale')
     const q = get("SELECT * FROM questions WHERE id=? AND state='open'", attempt.question)
+    if (q && intent.blocked(q.topic, now)) {
+      run("UPDATE attempts SET state='cancelled' WHERE token=?", token)
+      return status('stale')
+    }
     const rows = provided ?? observations()
     const choice = selected ?? preference(rows, now)
     if (!q || choice?.key !== q.topic) {
@@ -338,9 +353,11 @@ export function openSpace({ directory, soulId }) {
   }
 
   function review(state, now) {
-    if (state.spent >= state.budget) return status('budget')
     const rows = observations()
     const choice = preference(rows, now)
+    const hold = intent.review(choice?.key, now)
+    if (hold) return hold
+    if (state.spent >= state.budget) return status('budget')
     if (!choice) return status('rest')
     const q = get("SELECT id FROM questions WHERE state='open' AND topic=?", choice.key)
     if (!q) {
@@ -373,7 +390,7 @@ export function openSpace({ directory, soulId }) {
       const hasComparison = offer && Boolean(get('SELECT 1 FROM wake_samples LIMIT 1') ||
         get("SELECT 1 FROM questions WHERE state='open' LIMIT 1"))
       const decision = offer && !(offer.status === 'inquiry-budget' && hasComparison)
-        ? offer : (pending ? review(state, now) : status('quiet'))
+        ? offer : (pending ? review(state, now) : intent.idle(now))
       const nextAt = timestamp(now + row.interval_ms)
       const missed = Math.floor((now - row.next_at) / row.interval_ms)
       // A burst may include a second sample for this question AND a newer
@@ -391,7 +408,8 @@ export function openSpace({ directory, soulId }) {
       run('UPDATE wake_clock SET next_at=?,checks=checks+1,reviews=reviews+?,pending=?',
         nextAt, Number(pending), Number(more))
       // A scheduler sees a coarse outcome, never an observation, prompt or token.
-      const ready = ['rest','quiet'].includes(decision.status) && search.ready(state)
+      // A cached label hold must not hide an independent offer on idle ticks.
+      const ready = (!pending || decision.status === 'rest') && search.ready(state)
       return { status:ready ? 'search-ready' : decision.status, nextAt, missed, reviewed:pending }
     }, false, gate)
   }
@@ -417,6 +435,7 @@ export function openSpace({ directory, soulId }) {
   const { setInquiry, setReview, takeInquiry, finishInquiry, inquiries,
     takeReview, finishReview, reviewOnce } = inquiry
   return Object.freeze({ configure, observe, withdraw, begin, claim, finish, inspect, schedule,
+    decideIntent: intent.decideIntent, readIntent: intent.readIntent,
     clockState, wake, setInquiry, setReview, takeInquiry, finishInquiry, inquiries,
     takeReview, finishReview, reviewOnce, ...search.api, ...video.api, ...pieces.api, ...windows.api,
     ...advice.api, ...journal.api, finishDay: inquiry.finishDay,

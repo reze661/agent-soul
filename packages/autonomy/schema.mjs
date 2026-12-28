@@ -51,6 +51,21 @@ export const schema = `
   END;
 `
 
+// Created on the first accepted decision, including in existing v1 spaces.
+// A held clock can report the new status at the deadline without reviewing
+// the same material on every tick. A deadline never grants permission.
+export const intentSchema = `
+  CREATE TABLE label_intent (
+    topic TEXT PRIMARY KEY CHECK(topic IN ('art','cat')),
+    mode TEXT NOT NULL CHECK(mode IN ('pause','drop','resume')),
+    decided INTEGER NOT NULL CHECK(decided>=0), until_ms INTEGER,
+    held INTEGER NOT NULL DEFAULT 0 CHECK(held IN (0,1)),
+    CHECK((mode='pause' AND until_ms IS NOT NULL AND until_ms>decided)
+       OR (mode!='pause' AND until_ms IS NULL))
+  ) STRICT;
+  CREATE UNIQUE INDEX held_label ON label_intent(held) WHERE held=1;
+`
+
 // Installed only when an enabled synthetic space explicitly opts in.
 // A single checkpoint coalesces missed dates. Only unconsumed samples may
 // start a question. Referenced samples cannot implicitly become new topics.
