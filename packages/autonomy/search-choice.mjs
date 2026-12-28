@@ -91,9 +91,28 @@ function open(dir, id, create = true) {
     if (proof !== digest(id, state, requests, evidence)) return report(id, 'error', requests)
     return report(id, state, requests, JSON.parse(evidence).sources)
   }
+  function admit(visitor) {
+    db.exec('BEGIN IMMEDIATE')
+    let locked = true
+    const release = () => {
+      if (!locked) return
+      locked = false
+      releaseAdmission = undefined
+      db.exec('ROLLBACK') // no writes in this critical section
+    }
+    try {
+      checkRetention(db, file)
+      releaseAdmission = release
+      return visitor(release)
+    } finally { release() }
+  }
   return {
     close: () => db.close(),
     active,
+    visit: visitor => admit(release => {
+      const exists = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='choices'").get()
+      return visitor(exists ? project(row()) : null, release)
+    }),
     read: () => transaction(() => {
       const exists = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='choices'").get()
       return exists ? project(row()) : null
@@ -116,30 +135,21 @@ function open(dir, id, create = true) {
       // used by revoke. Release at the first field read, synchronous re-entry,
       // return or throw, whichever happens first. A transport may synchronously
       // consult a peer after inspecting the request, or return a pending promise.
-      let entered = false, locked = false
-      const release = () => {
-        if (!locked) return
-        locked = false
-        releaseAdmission = undefined
-        db.exec('ROLLBACK') // no writes in this critical section
-      }
+      let entered = false
       try {
-        const fields = {}
-        for (const key of Object.keys(request)) {
-          Object.defineProperty(fields, key, {enumerable:true, configurable:true,
-            get() { release(); return request[key] },
-            set(value) { release(); request[key] = value }
-          })
-        }
-        db.exec('BEGIN IMMEDIATE')
-        locked = true
-        checkRetention(db, file)
-        check()
-        entered = true
-        releaseAdmission = release
-        return send(fields)
+        return admit(release => {
+          const fields = {}
+          for (const key of Object.keys(request)) {
+            Object.defineProperty(fields, key, {enumerable:true, configurable:true,
+              get() { release(); return request[key] },
+              set(value) { release(); request[key] = value }
+            })
+          }
+          check()
+          entered = true
+          return send(fields)
+        })
       } finally {
-        release()
         if (!entered) this.undoDispatch()
       }
     },
@@ -161,6 +171,14 @@ function open(dir, id, create = true) {
       return project(row())
     })
   }
+}
+
+// Trusted, local consumers only. Pass only the limited projection to the
+// visitor. A returned Promise does not prolong the synchronous handoff.
+export function withCurrentChoice({dir, id}, visitor) {
+  const store = open(dir, id, false)
+  try { return store ? store.visit(visitor) : visitor(null, () => {}) }
+  finally { store?.close() }
 }
 
 export async function readChoice({dir, id}) {

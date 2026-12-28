@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none';form-action 'none'">
+<title>第二天还会说起吗 · 小鱼的手记 183</title>
+<style>
+/*HANDWRITING*/
+.copy{padding:23px 0 6px}.copy>p{max-width:48em}
+#measured{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px}
+article{grid-column:span 2;padding:18px 20px;background:#fffefa;border:1px solid #e2e1d8;border-radius:16px}
+article:nth-child(-n+2){grid-column:span 3}
+article h3{font-size:20px;margin:2px 0 6px}
+article blockquote{margin:10px 0 4px;font-size:17px;padding:12px 15px}
+.quiet,#count{font-size:14px;color:var(--quiet)}
+fieldset{display:flex;flex-wrap:wrap;gap:8px 22px;margin:15px 0;border:0;padding:0}
+label{display:flex;cursor:pointer;gap:8px;align-items:center}
+input{width:18px;height:18px;margin:0;accent-color:var(--sea)}
+#count{font-weight:600;align-self:center;margin-left:auto;color:var(--sea)}
+@media(max-width:720px){#measured{grid-template-columns:1fr;gap:10px}article,article:nth-child(-n+2){grid-column:1}fieldset{display:grid;grid-template-columns:1fr 1fr;gap:10px 6px}#count{margin:0;grid-column:1/-1}.copy{padding-top:18px}article{padding:14px 16px}article h3{font-size:18px}}
+</style></head>
+<body>
+<header><div class="brand">小鱼的手记</div><div class="issue">第 183 期 · 离线实验</div></header>
+<main><div class="hero"><img src="data:image/png;base64,<!--COVER-->" alt="晚霞照进窗边，小鱼正在写手记。"><div class="eyebrow">第二天的选择</div><h1>她会不会再想起？</h1><p>昨天读到的材料，今天可以继续，也可以放下。</p></div>
+<section class="copy"><h2>如果你今天问起</h2><p>试着取消一个条件，看看还剩哪些内容。这里重放五组虚构记录的实测结果，每一组都经历了进程重启。</p>
+<fieldset aria-label="切换模拟条件"><label><input type="checkbox" checked>你问起了</label><label><input type="checkbox" checked>你现在有空</label><label><input type="checkbox" checked>允许分享</label><label><input type="checkbox" checked>她现在愿意</label><output id="count" aria-live="polite"></output></fieldset>
+<div id="measured">/*MEASURED*/</div></section></main>
+<footer><span>五组都是脚本对照。勾选只切换本地回放，不会更改真实权限或发送消息。</span><span>16 种条件 · 80 次核对</span></footer>
+<script>
+const inputs=Array.from(document.querySelectorAll('input'))
+function render(){
+  const mask=inputs.reduce((m,c,i)=>m+(c.checked?1<<i:0),0)
+  let shown=0
+  for(const row of document.querySelectorAll('article')){
+    const visible=row.dataset.results[mask]==='1'
+    const text=row.querySelector('blockquote')
+    if(text)text.hidden=!visible
+    row.querySelector('.quiet').hidden=visible
+    if(visible)shown++
+  }
+  document.getElementById('count').textContent='可展示 '+shown+' / 5'
+}
+inputs.forEach(c=>c.addEventListener('change',render))
+render()
+</script></body></html>
