@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { advanceRetention, checkRetention, retentionSchema } from '../core-memoryd/owner-retention.mjs'
 import { inquiryStore } from './inquiry.mjs'
+import { idleStore } from './idle.mjs'
 import { intentStore } from './intent.mjs'
 import { journeyStore } from './three-days.mjs'
 import { searchStore } from './search.mjs'
@@ -87,8 +88,13 @@ export function openSpace({ directory, soulId }) {
     throw err
   }
 
-  function remove(ref, revision) {
+  function eraseObservation(ref) {
+    idle.beforeRemoval()
     run('DELETE FROM observations WHERE ref=?', ref)
+  }
+
+  function remove(ref, revision) {
+    eraseObservation(ref)
     run(`INSERT INTO sources VALUES(?,?,1) ON CONFLICT(ref) DO UPDATE
          SET revision=excluded.revision,withdrawn=1`, ref, revision)
   }
@@ -139,6 +145,7 @@ export function openSpace({ directory, soulId }) {
     presence: (state,at) => windows.availability(state,at) })
   const inquiry = inquiryStore({ db, get, all, run, transaction, journal })
   const intent = intentStore({ db, get, run, transaction })
+  const idle = idleStore({ db, get, all, run, transaction, observations, intent, link, clockRow, leaseMs:LEASE_MS })
   const search = searchStore({ db, get, all, run, transaction, inquiry })
   const video = videoStore({ db, get, all, run, transaction, soulId })
   const windows = windowStore({ db, get, run, transaction, soulId })
@@ -198,7 +205,7 @@ export function openSpace({ directory, soulId }) {
         return status(old?.fingerprint === row.fingerprint && fingerprint(old) === row.fingerprint
           ? 'duplicate' : 'conflict')
       }
-      if (previous) run('DELETE FROM observations WHERE ref=?', ref)
+      if (previous) eraseObservation(ref)
       run(`INSERT INTO sources VALUES(?,?,0) ON CONFLICT(ref) DO UPDATE
            SET revision=excluded.revision,withdrawn=0`, ref, revision)
       run(`INSERT INTO observations(ref,revision,topic,kind,depth,scope,actor,observed,expires,content,fingerprint)
@@ -219,7 +226,7 @@ export function openSpace({ directory, soulId }) {
   }
 
   function begin(now) {
-    return transaction(now, state => openQuestion(state, now))
+    return transaction(now, state => idle.active() ? status('busy') : openQuestion(state, now))
   }
 
   function fullyReserved(state) {
@@ -238,7 +245,7 @@ export function openSpace({ directory, soulId }) {
     const existing = get("SELECT id FROM questions WHERE topic=? AND state='open'", topic)
     if (existing) return { status: 'existing', id: existing.id }
     if (intent.hasDecision(topic) && fullyReserved(state)) return status('budget')
-    const first = rows.findLast(r => r.kind === 'sample' && r.topic === topic)
+    const first = idle.legacyRows(rows).findLast(r => r.kind === 'sample' && r.topic === topic)
     if (!first || get('SELECT 1 FROM questions WHERE first_ref=?', first.ref)) return status('rest')
     const focus = repeatedLabel(first)
     if (!focus) return status('rest')
@@ -265,7 +272,7 @@ export function openSpace({ directory, soulId }) {
     const rows = provided ?? observations()
     const choice = selected ?? preference(rows, now)
     if (choice?.key !== q.topic) return status('rest')
-    const second = rows.find(r => r.kind === 'sample' && r.topic === q.topic && r.observed > q.opened)
+    const second = idle.legacyRows(rows).find(r => r.kind === 'sample' && r.topic === q.topic && r.observed > q.opened)
     if (!second) return status('waiting')
     link(q.id, [second, ...choice.sources])
     const token = randomUUID()
@@ -335,9 +342,19 @@ export function openSpace({ directory, soulId }) {
     }
   }
 
-  function schedule({ enabled, intervalMs }, now) {
+  function schedule(options, now) { return setSchedule(options, now, false) }
+  function scheduleIdle(options, now) { return setSchedule(options, now, true) }
+
+  function setSchedule({ enabled, intervalMs }, now, useIdle) {
     if (typeof enabled !== 'boolean' || (enabled && (!Number.isSafeInteger(intervalMs) ||
         intervalMs < 100 || intervalMs > 86400000))) throw Error('invalid clock schedule')
+    function gate(state) {
+      if (!state.enabled) return
+      const row = clockRow()
+      if (row && row.next_at !== null && idle.active(row) !== useIdle) return status('busy')
+      if (enabled && useIdle && get("SELECT 1 FROM questions WHERE state='open' LIMIT 1"))
+        return status('busy')
+    }
     return transaction(now, (state, at) => {
       const row = clockRow()
       if (!enabled || !state.enabled) {
@@ -346,10 +363,12 @@ export function openSpace({ directory, soulId }) {
       }
       if (row && row.next_at !== null && row.interval_ms === intervalMs) return describe(row)
       if (!row) db.exec(clockSchema)
+      const generation = randomUUID()
+      if (useIdle) idle.start(generation)
       run('UPDATE wake_clock SET generation=?,interval_ms=?,next_at=?',
-        randomUUID(), intervalMs, timestamp(at + intervalMs))
+        generation, intervalMs, timestamp(at + intervalMs))
       return describe(clockRow())
-    }, !enabled)
+    }, !enabled, gate)
   }
 
   function review(state, now) {
@@ -361,7 +380,7 @@ export function openSpace({ directory, soulId }) {
     if (!choice) return status('rest')
     const q = get("SELECT id FROM questions WHERE state='open' AND topic=?", choice.key)
     if (!q) {
-      const first = rows.findLast(r => r.kind === 'sample' && r.topic === choice.key)
+      const first = idle.legacyRows(rows).findLast(r => r.kind === 'sample' && r.topic === choice.key)
       if (!first || !get('SELECT 1 FROM wake_samples WHERE ref=?', first.ref)) return status('rest')
       return openQuestion(state, now, rows, choice)
     }
@@ -381,6 +400,13 @@ export function openSpace({ directory, soulId }) {
       if (now < row.next_at) return { status:'early', nextAt:row.next_at }
     }
     return transaction(now, state => {
+      const nextAt = timestamp(now + row.interval_ms)
+      const missed = Math.floor((now - row.next_at) / row.interval_ms)
+      if (idle.active(row)) {
+        const decision = idle.perform(state, now)
+        run('UPDATE wake_clock SET next_at=?,checks=checks+1,reviews=reviews+1', nextAt)
+        return { status:decision, nextAt, missed, reviewed:true }
+      }
       // Expiry or lease recovery in transaction() may have marked new work.
       const pending = clockRow().pending === 1
       // A new present record first gets one chance to revisit an existing question.
@@ -391,8 +417,6 @@ export function openSpace({ directory, soulId }) {
         get("SELECT 1 FROM questions WHERE state='open' LIMIT 1"))
       const decision = offer && !(offer.status === 'inquiry-budget' && hasComparison)
         ? offer : (pending ? review(state, now) : intent.idle(now))
-      const nextAt = timestamp(now + row.interval_ms)
-      const missed = Math.floor((now - row.next_at) / row.interval_ms)
       // A burst may include a second sample for this question AND a newer
       // sample for the next one. Keep exactly one review opportunity for it.
       const hasFresh = inquiry.canObserve() && Boolean(get('SELECT 1 FROM inquiry_fresh LIMIT 1'))
@@ -435,6 +459,7 @@ export function openSpace({ directory, soulId }) {
   const { setInquiry, setReview, takeInquiry, finishInquiry, inquiries,
     takeReview, finishReview, reviewOnce } = inquiry
   return Object.freeze({ configure, observe, withdraw, begin, claim, finish, inspect, schedule,
+    scheduleIdle, idleOptions:idle.idleOptions, idleHistory:idle.idleHistory,
     decideIntent: intent.decideIntent, readIntent: intent.readIntent,
     clockState, wake, setInquiry, setReview, takeInquiry, finishInquiry, inquiries,
     takeReview, finishReview, reviewOnce, ...search.api, ...video.api, ...pieces.api, ...windows.api,
