@@ -221,6 +221,45 @@ async function test(root) {
   })
   assert.deepEqual(outcome,expected('both','revoked',1))
   assert.equal(calls.length,1)
+  // Re-enter before accessing even a single request field. The already
+  // admitted first request counts, and no second request may start.
+  const reentrant = {dir,id:'inside-send'}
+  let receipt, enteredCount = 0
+  const interrupted = await runChoice({...options(dir,reentrant.id),send(req) {
+    enteredCount++
+    receipt = revokeChoice(reentrant)
+    assert.equal(req.method,'GET')
+    return wire(req)
+  }})
+  assert.deepEqual(await receipt,{id:reentrant.id,status:'revoked'})
+  assert.equal(enteredCount,1)
+  assert.deepEqual(interrupted,expected(reentrant.id,'revoked',1))
+  // Simulate a competing writer between the durable reservation and final
+  // admission. Do not interfere with the SQLite query's value.
+  for (const target of [1,2]) {
+    const key = {dir,id:'between-'+target}, prepare = DatabaseSync.prototype.prepare
+    let reserved = 0, sent = 0, peer
+    try {
+      DatabaseSync.prototype.prepare = function(sql) {
+        const stmt = prepare.call(this,sql)
+        if (sql.startsWith('UPDATE choices SET requests=requests+1')) reserved++
+        if (sql.startsWith('SELECT 1 FROM choices WHERE id=') && !this.isTransaction &&
+            !peer && reserved === target) {
+          const get = stmt.get
+          stmt.get = function(...args) {
+            const value = get.apply(this,args)
+            peer = revokeChoice(key)
+            return value
+          }
+        }
+        return stmt
+      }
+      const r = await runChoice({...options(dir,key.id),send(req) { sent++; return wire(req) }})
+      assert.deepEqual(await peer,{id:key.id,status:'revoked'})
+      assert.equal(sent,target-1)
+      assert.deepEqual(r,expected(key.id,'revoked',sent))
+    } finally { DatabaseSync.prototype.prepare = prepare }
+  }
   const early = {dir,id:'before'}
   await revokeChoice(early)
   assert.deepEqual(await runChoice(options(dir,early.id)),expected(early.id,'rejected',0))

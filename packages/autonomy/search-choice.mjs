@@ -44,9 +44,12 @@ function location(dir, id, create) {
   return stat || create ? file : null
 }
 
-// The picker and the transport never run inside a transaction. A process killed
-// after the claim leaves an occupied id with no published evidence.
+// The very short final admission lock orders entry to the fixture callback
+// against a concurrent withdrawal. A callback re-entering a public API has
+// necessarily already started. Never keep a lock across an await.
+let releaseAdmission
 function open(dir, id, create = true) {
+  releaseAdmission?.()
   const file = location(dir, id, create)
   if (!file) return null
   const db = new DatabaseSync(file)
@@ -108,6 +111,38 @@ function open(dir, id, create = true) {
     undoDispatch: () => transaction(() => {
       db.prepare('UPDATE choices SET requests=requests-1 WHERE id=?').run(id)
     }),
+    enter(check, send, request) {
+      // Reservation has already committed. Recheck under the same writer lock
+      // used by revoke. Release at the first field read, synchronous re-entry,
+      // return or throw, whichever happens first. A transport may synchronously
+      // consult a peer after inspecting the request, or return a pending promise.
+      let entered = false, locked = false
+      const release = () => {
+        if (!locked) return
+        locked = false
+        releaseAdmission = undefined
+        db.exec('ROLLBACK') // no writes in this critical section
+      }
+      try {
+        const fields = {}
+        for (const key of Object.keys(request)) {
+          Object.defineProperty(fields, key, {enumerable:true, configurable:true,
+            get() { release(); return request[key] },
+            set(value) { release(); request[key] = value }
+          })
+        }
+        db.exec('BEGIN IMMEDIATE')
+        locked = true
+        checkRetention(db, file)
+        check()
+        entered = true
+        releaseAdmission = release
+        return send(fields)
+      } finally {
+        release()
+        if (!entered) this.undoDispatch()
+      }
+    },
     revoke: () => transaction(() => {
       const changed = db.prepare(`INSERT INTO choices(id,state) VALUES(?,'revoked')
         ON CONFLICT(id) DO UPDATE SET state='revoked', evidence=NULL, proof=NULL WHERE state!='revoked'`).run(id)
@@ -196,7 +231,7 @@ export async function runChoice(options) {
         // A synchronous disk flush can outlast the remaining budget. The timer
         // cannot fire during that flush, so recheck before crossing the boundary.
         try { check() } catch (error) { store.undoDispatch(); throw error }
-        return send(request)
+        return store.enter(check, send, request)
       })
     }
     const result = await Promise.race([work().catch(() => ({status:'error'})), interrupted.promise])

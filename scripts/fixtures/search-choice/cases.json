@@ -8,11 +8,11 @@
     "search": {
       "batchcomplete": true,
       "query": {
-        "searchinfo": { "totalhits": 1938 },
+        "searchinfo": { "totalhits": 3 },
         "search": [
-          { "ns": 0, "title": "极光", "pageid": 36214 },
-          { "ns": 0, "title": "極光幣", "pageid": 2714998 },
-          { "ns": 0, "title": "极光行动", "pageid": 500001 }
+          { "ns": 0, "title": "虚构的薄荷湾光帆", "pageid": 920006731, "snippet": "INDEX_ONLY_DECOY" },
+          { "ns": 0, "title": "折纸岛的极光信箱", "pageid": 920006733 },
+          { "ns": 0, "title": "铜铃海峡的紫色雪桥", "pageid": 920006739 }
         ]
       }
     },
@@ -21,27 +21,23 @@
       "query": {
         "pages": [
           {
-            "pageid": 36214,
+            "pageid": 920006731,
             "ns": 0,
-            "title": "极光",
-            "lastrevid": 96160044,
-            "extract": "極光，是一種等離子體現象，主要發生在具有磁場的行星上的高緯度區域。"
+            "title": "虚构的薄荷湾光帆",
+            "lastrevid": 970002177,
+            "extract": "薄荷湾的纸船托起三片青色光帆。第二句只供截取测试。"
           }
         ]
       }
     },
     "missingDetail": {
       "batchcomplete": true,
-      "query": {
-        "pages": [
-          { "pageid": 36214, "missing": true }
-        ]
-      }
+      "query": { "pages": [{ "pageid": 920006731, "missing": true }] }
     }
   },
   "europepmc": {
     "search": {
-      "hitCount": 74,
+      "hitCount": 3,
       "request": {
         "queryString": "TITLE:\"birdsong\" AND SRC:MED AND OPEN_ACCESS:Y AND HAS_ABSTRACT:Y",
         "resultType": "lite",
@@ -49,27 +45,27 @@
       },
       "resultList": {
         "result": [
-          { "id": "43023834", "source": "MED", "isOpenAccess": "Y", "title": "Rhythm in birdsong and human music" },
-          { "id": "43023835", "source": "MED", "isOpenAccess": "Y", "title": "Acoustic structure of dawn chorus" },
-          { "id": "43023836", "source": "MED", "isOpenAccess": "Y", "title": "Seasonal variation in avian vocalization" }
+          { "id": "930005821", "source": "MED", "isOpenAccess": "Y", "title": "Paper gulls of the imaginary Moss Clock", "abstractText": "INDEX_ONLY_DECOY" },
+          { "id": "930005827", "source": "MED", "isOpenAccess": "Y", "title": "The tin larks of Lantern Shoal" },
+          { "id": "930005829", "source": "MED", "isOpenAccess": "Y", "title": "An invented finch in a glass orchard" }
         ]
       }
     },
     "detail": {
       "hitCount": 1,
       "request": {
-        "queryString": "EXT_ID:43023834 AND SRC:MED AND OPEN_ACCESS:Y",
+        "queryString": "EXT_ID:930005827 AND SRC:MED AND OPEN_ACCESS:Y",
         "resultType": "core",
         "pageSize": 1
       },
       "resultList": {
         "result": [
           {
-            "id": "43023834",
+            "id": "930005827",
             "source": "MED",
             "isOpenAccess": "Y",
-            "title": "Rhythm in birdsong and human music",
-            "abstractText": "Animal rhythm is receiving growing attention across behavioral biology and musicology."
+            "title": "The tin larks of Lantern Shoal",
+            "abstractText": "Two clockwork larks chirped beside a floating lantern. A second sentence stays outside the excerpt."
           }
         ]
       }
