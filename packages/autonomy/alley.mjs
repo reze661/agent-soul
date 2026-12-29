@@ -21,7 +21,7 @@ const jot = '如果此刻有一句想留给自己的话，可以写下来，也�
 const choose = '照自己现在的心意选一项。只回一个 JSON 对象 {"id":"所选代号"}。'
 const view = ({title,text}) => ({title,text})
 const hasOnly = (o,k) => o && Object.hasOwn(o,k) && Object.keys(o).length===1
-const validLine = s => s==='' || (typeof s==='string' && s.length<=120 && /\p{Script=Han}/u.test(s) &&
+export const validLine = s => s==='' || (typeof s==='string' && s.length<=120 && /\p{Script=Han}/u.test(s) &&
   s.trim()===s && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}<>]/u.test(s))
 
 export function alleyPage(id) {

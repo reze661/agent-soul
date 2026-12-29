@@ -1,6 +1,7 @@
 // Explicit single-journey experiment. No timers, provider, delivery or I/O.
 // Every public call goes through the synthetic space's binding and write lock.
 import { randomUUID } from 'node:crypto'
+import { forkSchema, forkStore, forkPage } from './fork.mjs'
 import { alleySchema, alleyStore, alleyPage } from './alley.mjs'
 import { recallSchema, recallStore, page189 } from './recall.mjs'
 import { START, shelf188, page188 } from './curiosity-cards.mjs'
@@ -92,7 +93,8 @@ export function curiosityStore({db,get,all,run,transaction,observations,clockRow
       events.push({stage,outcome})
       if (outcome==='read') {
         const page=JSON.parse(row.page)
-        const expected=stage==='move' ? alleyPage(page.id) :
+        const expected=stage==='pick' ? forkPage(page.id) :
+          stage==='move' ? alleyPage(page.id) :
           ['free','after'].includes(stage) ? page189(page.id) : page188(page.id,story.variant,stage==='afternoon')
         if (JSON.stringify(expected)!==row.page)
           throw Error('shelf page changed')
@@ -105,7 +107,7 @@ export function curiosityStore({db,get,all,run,transaction,observations,clockRow
     }
     return {story,events,memory:{question:root.question,citations:root.citations,reads,notes}}
   }
-  function start(variant,now,recall,alley=false) {
+  function start(variant,now,edition) {
     if (!['baseline','contrast'].includes(variant)) return status('rejected')
     return transaction(now,state=>{
       if (installed()) return status('existing')
@@ -113,8 +115,9 @@ export function curiosityStore({db,get,all,run,transaction,observations,clockRow
       if (!root || fullyReserved(state)) return status('empty')
       db.exec(schema)
       run('INSERT INTO shelf_story VALUES(1,?,?,?,?,0)',root.id,variant,state.policy,root.generation)
-      if (recall) db.exec(recallSchema)
-      if (alley) db.exec(alleySchema)
+      if (edition>=189) db.exec(recallSchema)
+      if (edition>=190) db.exec(alleySchema)
+      if (edition>=191) db.exec(forkSchema)
       return status('ready')
     })
   }
@@ -199,7 +202,9 @@ export function curiosityStore({db,get,all,run,transaction,observations,clockRow
   const shared={get,run,transaction,snapshot,expire,fullyReserved,parse:parse188}
   const recall=recallStore({...shared,enabled:usesRecall})
   const alley=alleyStore({...shared,enabled:()=>has('shelf_alley')})
-  return {start188:(variant,now)=>start(variant,now,false),prepare188,finish188,state188,preview188,
-    start189:(variant,now)=>start(variant,now,true),...recall,
-    start190:(variant,now)=>start(variant,now,true,true),...alley}
+  const fork=forkStore({...shared,enabled:()=>has('shelf_fork')})
+  return {start188:(variant,now)=>start(variant,now,188),prepare188,finish188,state188,preview188,
+    start189:(variant,now)=>start(variant,now,189),...recall,
+    start190:(variant,now)=>start(variant,now,190),...alley,
+    start191:(variant,now)=>start(variant,now,191),...fork}
 }
