@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { lstatSync,existsSync } from 'node:fs'
 import { isStopped,matchStopPhrase,triggerStop } from '../guard-proxy/stop.mjs'
 import { createGuardProxyServer } from '../guard-proxy/server.mjs'
+import { checkAccount } from '../core-memoryd/account-authority.mjs'
+import { ownerLocation } from '../core-memoryd/owner-writer.mjs'
 import { openInboxJournal } from '../channels/onebot-qq/journal.mjs'
 import { readOwnerNotes, readNotebookIndex, readOwnerImpact, readCorrectionSnapshot, readDecisionSnapshot, readOwnerAgenda } from '../core-memoryd/owner-notebook.mjs'
 import { checkCorrectionSnapshot } from '../core-memoryd/owner-correction.mjs'
@@ -413,8 +415,10 @@ export function createRuntime({configPath='',env=process.env,voice=null,vision=n
       if (cfg.channels.onebot.deliveryEnabled) {
         r.sender=await claimSender(cfg.channels.onebot.selfId)
         check()
+        try { checkAccount(ownerLocation(cfg),cfg.channels.onebot.handoffId) }
+        catch { throw new ConfigError('account_handoff') }
       }
-      try { r.journal=openInboxJournal(cfg.paths.dataDir) } catch { throw new ConfigError('journal') }
+      try { r.journal=openInboxJournal(cfg.paths.dataDir,8192,!cfg.channels.onebot.deliveryEnabled) } catch { throw new ConfigError('journal') }
       const proxy=createGuardProxyServer(cfg,{prefix,key,signal:controller.signal})
       r.guard=proxy.server
       r.modelResult=proxy.modelResult

@@ -11,6 +11,7 @@ const load = name => import(process.argv[2]
   ? pathToFileURL(resolve(process.argv[2], 'packages/core-memoryd', name))
   : new URL('../packages/core-memoryd/' + name, import.meta.url))
 const { ensureMemorydSchema } = await load('schema.mjs')
+const { initializeLegacy,stopLegacy } = await load('legacy-fence.mjs')
 const { stageOwner, transitionOwner } = await load('owner-migration.mjs')
 const { openWriter, ownerLocation } = await load('owner-writer.mjs')
 const { suspendReviews } = await load('owner-plan-proof.mjs')
@@ -80,6 +81,9 @@ const realNow = Date.now
 try {
   Date.now = () => now
   legacy()
+  initializeLegacy(old)
+  stopLegacy(old)
+  process.env.HOME=process.env.USERPROFILE=cfg.paths.dataDir
   const batch = stageOwner(cfg, old)
   c.handoffId = batch.id
   assert.throws(inspect)
@@ -161,6 +165,7 @@ try {
   function approvedCopy(name) {
     cfg.paths.dataDir = join(home,name)
     mkdirSync(cfg.paths.dataDir)
+    process.env.HOME=process.env.USERPROFILE=cfg.paths.dataDir
     const next = stageOwner(cfg,old)
     c.handoffId = next.id
     transitionOwner(cfg,old,next.id,'activate')
@@ -221,6 +226,7 @@ try {
   // between inspection and a decision must invalidate even this first digest.
   cfg.paths.dataDir = join(home,'pending-review')
   mkdirSync(cfg.paths.dataDir)
+  process.env.HOME=process.env.USERPROFILE=cfg.paths.dataDir
   const pendingBatch = stageOwner(cfg,old)
   c.handoffId = pendingBatch.id
   transitionOwner(cfg,old,pendingBatch.id,'activate')

@@ -24,7 +24,7 @@ owner_ref 只说明资料所在的分区。owner_id 需与旧主人、已核验�
 
 使用可信本地代码导入 packages/core-memoryd/owner-migration.mjs。配置和文件路径禁止取自聊天。下列所有切换都在旧任务已经停止、未开通发送的状态进行。
 
-1. 由宿主停掉旧写入方、归档同步、补发与反思，核对队列清空。将 cfg.channels.onebot 的 paused 设为 true，deliveryEnabled 和 backfill 设为 false，ownerWriter 设为 agent-soul，legacyWriterStopped 为 true。后者只是外部声明，程序不会自行验证旧进程已经退出。保留原主人配置和角色映射。cfg.paths.dataDir 必须是已存在的独立目录。
+1. 由宿主停掉旧写入方、归档同步、补发与反思，核对队列清空。将 cfg.channels.onebot 的 paused 设为 true，deliveryEnabled 和 backfill 设为 false，ownerWriter 设为 agent-soul，legacyWriterStopped 为 true。该声明仍需宿主负责。198 的启用还必须在同一旧库上通过 initializeLegacy/stopLegacy 的持久冻结、在途清算和写入触发器核验。未接入这些钩子的旧进程、其他数据库和外部队列仍需人工核对。保留原主人配置和角色映射。cfg.paths.dataDir 必须是已存在的独立目录。
 2. old 中提供旧版单人库的绝对路径 path、补发队列的绝对路径 queuePath、字符串 selfId 和 ownerId、原角色 character、原主人 ownerRef 和经宿主核实的 bindingVerified。队列必须存在且为零字节，不接受通过清空文件跳过补发。旧表必须齐全，未完成的提取、错误绑定或零匹配都会中止。
 3. 调用 stageOwner(cfg, old)。保留结果 id 和 report。只输出计数，审阅 excludedFacts、excludedPlans 和 unmappedTurns。出现不能解释的差异时保持旧版。候选库处于 staged，不可启动。若转移中断，等事务回滚后保留失败文件，在新的空目录重新核对。开放约定的 due_at 会和可信交接时刻比较，已到或过期的记录不进入 open_loops。可由可信宿主设置 `channels.onebot.handoffAt` 为正整数毫秒时间，未提供时读取本机时钟。显式时间只能提高判定下限，不能使本机已到期的记录重新有效。离线复测历史样本需同步使用合成时钟。
 4. 用 transitionOwner(cfg, old, id, 'inspect') 检查候选库。用 'activate' 重新核对来源、目标摘要、队列和 SQLite 完整性。启用前再次读取本机时间，并与暂存时刻和当前可信交接时刻取最大值。若已有约定到期，整批保持 staged，可检查或撤回，再在全新目录重建。旧规则生成的候选同样需要重建。确认通过后将 id 交给受信宿主的 onebot.handoffId。这个值只用于匹配批次。候选状态变化不会自行开启收发。旧系统可能存在未接入协议的后台任务，真实上线前仍需单独进行宿主停写验证。

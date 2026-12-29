@@ -1,3 +1,4 @@
+import { initializeLegacy, stopLegacy } from '../packages/core-memoryd/legacy-fence.mjs'
 // Isolated migration harness. Optional argument selects the existing v2 writer source directory.
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
@@ -12,6 +13,7 @@ import {ownerLocation,openWriter} from '../packages/core-memoryd/owner-writer.mj
 import {readNotebookIndex,readOwnerImpact} from '../packages/core-memoryd/owner-notebook.mjs'
 
 const base=mkdtempSync(join(tmpdir(),'migrate-owner-'))
+process.env.HOME=process.env.USERPROFILE=base
 const path=join(base,'old.db'), queuePath=join(base,'write-queue.jsonl')
 const old={path,queuePath,ownerId:'10',selfId:'2',character:'legacy',ownerRef:'sample',bindingVerified:true}
 const db=new DatabaseSync(path)
@@ -133,17 +135,20 @@ try {
   tdb.exec("UPDATE memories SET content='edited' WHERE legacy_id=1");tdb.close()
   assert.throws(()=>transitionOwner(tamper,old,damaged.id,'activate'),/native data changed/)
   console.log('PASS exclusive staging, changed queue, source WAL drift and target mismatch blocked')
-  const version=db.prepare('PRAGMA data_version').get().data_version
   const clean=config('clean')
   const first=stageOwner(clean,old)
   assert.deepEqual(first.report,{facts:2,plans:2,quotes:3,tombstones:1,completed:1,unmappedTurns:0,excludedFacts:2,excludedPlans:2,closed:1})
   db.exec("UPDATE raw_messages SET content='changed foreign row' WHERE id=2")
+  assert.throws(()=>transitionOwner(clean,old,first.id,'activate'),/legacy_fence_198|not frozen/)
+  initializeLegacy(old)
+  stopLegacy(old)
+  const version=db.prepare('PRAGMA data_version').get().data_version
   // An empty correction table must not invalidate a staged database from before the extension.
   const correctionSchema='CREATE TABLE IF NOT EXISTS owner_corrections(memory_id TEXT PRIMARY KEY, content TEXT NOT NULL, created_at INTEGER NOT NULL, version INTEGER NOT NULL)'
   const unused=new DatabaseSync(file(clean))
   try { unused.exec(correctionSchema) } finally { unused.close() }
   assert.equal(transitionOwner(clean,old,first.id,'activate').state,'active')
-  assert.throws(()=>openWriter(clean),/not active/)
+  assert.throws(()=>openWriter(clean),/not active|account handoff mismatch/)
   clean.channels.onebot.handoffId=first.id
   writer=openWriter(clean)
   assert.throws(()=>transitionOwner(clean,old,first.id,'rollback'),/not released/)

@@ -24,19 +24,20 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
     db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=80')
     // Only the embedded, dedicated reader supplies this binding. A staged,
     // rolled back or unrelated DB must never become a read-only shortcut.
-    const authorized = () => {
+    const authorizedFor = scope => {
       if (native) {
         try {checkRetention(db,path)} catch {return false}
       }
-      if (!handoff) return true
+      if (!scope) return true
       try {
         const owner = db.prepare('SELECT binding FROM owner_writer WHERE slot=1').get()
-        if (!native || !handoff.binding || owner?.binding!==handoff.binding) return false
-        if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_handoff'").get()) return handoff.id===''
+        if (!native || !scope.binding || owner?.binding!==scope.binding) return false
+        if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_handoff'").get()) return scope.id===''
         const row = db.prepare('SELECT binding,id,state FROM owner_handoff WHERE slot=1').get()
-        return !!handoff.id && row?.binding===handoff.binding && row.id===handoff.id && row.state==='active'
+        return !!scope.id && row?.binding===scope.binding && row.id===scope.id && row.state==='active'
       } catch { return false }
     }
+    const authorized=()=>authorizedFor(handoff)
     if (!authorized()) throw Error('owner handoff not active')
     const version = db.prepare('PRAGMA data_version')
     const stable = () => version.get().data_version
@@ -110,8 +111,31 @@ export function openOwnerStore({ path, selfId, ownerId, character, ownerRef, for
       ' ORDER BY p.due_at,p.id')
     const origin=native && db.prepare('SELECT source FROM open_loops WHERE id=?')
     const identity={selfId,ownerId,ownerRef,character}
+    const inputBinding=createHash('sha256').update(JSON.stringify(identity)).digest('hex')
+    // A standalone reader can also point to an unmigrated dedicated store.
+    // No host grant means a migration can never be selected this way.
+    const dedicated=native && !handoff && !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_writer'").get()
+    const inputScope=handoff ?? (dedicated ? {binding:inputBinding,id:''} : null)
     return Object.freeze({
       authorized,
+      // Use the same canonical input key as transfer() and openWriter(). A
+      // pending assertion already has a confirmed delivery, even before its
+      // reflection commits. A bot's output ID alone is not an owner input.
+      seenInput(key) {
+        const parts=JSON.parse(key)
+        if (!native || typeof parts?.[3]!=='string' ||
+            !/^-?[1-9]\d{0,18}$/.test(parts[3]) || key!==JSON.stringify([selfId,'private',ownerId,parts[3]]))
+          throw Error('unbound owner input')
+        if (!inputScope) return false // ordinary memoryd schema has no owner ledger
+        const digest=createHash('sha256').update(inputBinding+'\0'+key).digest('hex')
+        db.exec('BEGIN')
+        try {
+          if (inputScope.binding!==inputBinding || !authorizedFor(inputScope)) throw Error('inactive handoff')
+          return !!db.prepare(`SELECT 1 FROM owner_processed WHERE input=?
+            UNION ALL SELECT 1 FROM owner_revoked WHERE key=?
+            UNION ALL SELECT 1 FROM owner_pending WHERE input=? LIMIT 1`).get(digest,digest,digest)
+        } finally { db.exec('ROLLBACK') }
+      },
       due(binding, now) {
         if (!native || binding.selfId!==selfId || binding.ownerId!==ownerId || !Number.isSafeInteger(now))return []
         const params={ $owner:ownerRef, $source:source, $channel:channel, $character:character, $now:now }

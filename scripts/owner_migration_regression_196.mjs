@@ -1,3 +1,4 @@
+import { initializeLegacy, stopLegacy } from '../packages/core-memoryd/legacy-fence.mjs'
 // Synthetic SQLite only. Test each decision against the same valid private quote.
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
@@ -68,6 +69,7 @@ function seed(db){
   plan('依赖未通过的事实',now+1000,'f5')
 }
 function config(time){
+  process.env.HOME=process.env.USERPROFILE=mkdtempSync(join(root,'profile-'))
   const onebot={selfId:'2',ownerId:'10',enabled:true,paused:true,deliveryEnabled:false,backfill:false,
     legacyWriterStopped:true,ownerWriter:'agent-soul',sessionId:'synthetic',revision:'r196'}
   if(time!==undefined)onebot.handoffAt=time
@@ -80,6 +82,8 @@ try {
   Date.now=()=>clock
   writeFileSync(old.queuePath,'')
   withDb(old.path,seed)
+  initializeLegacy(old)
+  stopLegacy(old)
   const original=fingerprints()
   for(const bad of [null,0,-1,1.5,'tomorrow',Infinity])assert.throws(()=>stageOwner(config(bad),old),/invalid handoff time/)
   const cfg=config(now-100)

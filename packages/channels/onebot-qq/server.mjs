@@ -5,6 +5,8 @@ import { createServer } from 'node:http'
 import { timingSafeEqual } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { ensureDataDirs, loadConfig, readApiKey } from '../../shared/config.mjs'
+import { lockAccount,checkTransport,checkAccount } from '../../core-memoryd/account-authority.mjs'
+import { openInboxJournal,boundJournal } from './journal.mjs'
 import { openSocial } from './social.mjs'
 import { asksGroupStory } from './social-policy.mjs'
 import { openInbound } from './inbound.mjs'
@@ -52,6 +54,51 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   const appCfg = cfg ?? loadConfig()
   ensureDataDirs(appCfg)
   const client = appCfg.channels?.onebot
+  const initiallyLive=client?.deliveryEnabled===true
+  let scope,ownedJournal
+  function release(){
+    try{ownedJournal?.close()}finally{scope?.close()}
+  }
+  try{
+    if(initiallyLive){
+      scope=lockAccount(client.selfId)
+      const loc=ownerLocation(appCfg)
+      const linked=checkTransport(appCfg,loc,scope)
+      if(linked){
+        if(opts.orchestrator||opts.ownerStore)throw Error('bound owner history required')
+        if(!opts.journal)ownedJournal=openInboxJournal(appCfg.paths.dataDir)
+        const journal=opts.journal??ownedJournal
+        if(!boundJournal(journal,appCfg.paths.dataDir))throw Error('bound inbox required')
+        opts={...opts,journal,handoff:{id:client.handoffId,binding:loc.binding}}
+      }
+      let claimHealthy=true
+      const claim=key=>{
+        try{return scope.claim(key)}
+        catch{claimHealthy=false;return false}
+      }
+      const owns=opts.ownsAccount,self=client.selfId,id=client.handoffId
+      opts={...opts,claim,ownsAccount:()=>{
+        try{
+          if(!claimHealthy || !scope.live() || self!==client.selfId || id!==client.handoffId || owns?.()===false)return false
+          if(linked){
+            const current=ownerLocation(appCfg)
+            if(!client.legacyWriterStopped||!client.readOwnerStore||!client.allowOwnerContext||
+                current.binding!==loc.binding || current.path!==loc.path)return false
+            checkAccount(loc,id,198)
+          }
+          return true
+        }catch{return false}
+      }}
+    }else{
+      // A preview cannot be promoted by mutating its live configuration.
+      opts={...opts,ownsAccount:()=>appCfg.channels.onebot.deliveryEnabled!==true}
+    }
+    return buildAdapter(appCfg,opts,release)
+  }catch(error){release();throw error}
+}
+
+function buildAdapter(appCfg,opts,release){
+  const client=appCfg.channels.onebot
   const journal = opts.journal
   if ((client?.transport ?? 'http') !== (opts.wsUrl ? 'ws' : 'http')) throw Error('invalid transport binding')
   // Never open the legacy store from a channel or a message. The standalone
@@ -111,17 +158,19 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
   function dispose() {
     if (disposed) return
     disposed=true
-    pending.reset()
-    pacing.close()
-    shutdown.abort()
-    forward?.stop()
-    social?.close()
-    try { initiative?.stop() } finally {
-      try { reflection?.stop() } finally {
-        if (!opts.orchestrator) orchestrator.close()
-        ownedStore?.close()
+    try{
+      pending.reset()
+      pacing.close()
+      shutdown.abort()
+      forward?.stop()
+      social?.close()
+      try { initiative?.stop() } finally {
+        try { reflection?.stop() } finally {
+          if (!opts.orchestrator) orchestrator.close()
+          ownedStore?.close()
+        }
       }
-    }
+    }finally{release()}
   }
   try {
     if (!opts.orchestrator && journal) {
@@ -148,7 +197,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
     try { suspendReviews(appCfg.paths.dataDir,reviewScope) }
     catch { initiative?.stop() }
   }
-  const receive = createInbox({journal,onRecall:key=>{
+  const receive = createInbox({journal,claim:opts.claim,onRecall:key=>{
     if (reviewScope && !reflection) {
       const [self,kind,target]=JSON.parse(key)
       if (self===client.selfId && kind==='private' && target===client.ownerId) suspend()
@@ -169,7 +218,7 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
     let turn
     const skip = skipped => ({ ok: true, skipped, delivered: false })
     try {
-      if (!live()) return skip('expired')
+      if (!live() || opts.ownsAccount?.()===false) return skip('expired')
       if (social?.leave(ev)) return skip('group_decrease')
       turn = receive(ev, () => appCfg.channels?.onebot, live, boundary, controller.signal)
       if (turn.skipped) {
@@ -205,10 +254,6 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
         initiative?.cancel()
         return skip('not_direct')
       }
-      if (!group) {
-        if (isolated) initiative?.cancel()
-        else initiative?.incoming(turn)
-      }
       const url = getSendUrl()
       if (appCfg.channels.onebot.deliveryEnabled !== true || !url) return skip('preview_only')
       if (!turn.event.isGroup && opts.emergencyStop?.(turn.event.text)) {
@@ -218,6 +263,15 @@ export function createOneBotAdapterServer(cfg = null, opts = {}) {
         return skip('stopped')
       }
       if (!available()) return skip('writer_unavailable')
+      if (!group) {
+        // A new inbox may have no record of this owner's earlier delivery.
+        // Check before queuing, reading media or starting any model request.
+        const history=reflection ?? ownedStore
+        if (client.handoffId && !history) return skip('writer_unavailable')
+        if (history && history.seenInput(turn.key)) return skip('duplicate_or_capacity')
+        if (isolated) initiative?.cancel()
+        else initiative?.incoming(turn)
+      }
       if (isolated && opts.orchestrator) return skip('unsupported')
       const quote=isolated && turn.replyRef ? orchestrator.ownerContext.reference(turn) : null
       if (isolated && turn.replyRef && !quote) return skip('unverified_reference')

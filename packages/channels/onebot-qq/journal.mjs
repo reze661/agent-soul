@@ -3,13 +3,15 @@
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync, lstatSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 const digest = key => createHash('sha256').update(key).digest()
 const lifetime = 300000 // Covers a 150 s abandoned writer lease plus the full input window.
 
-export function openInboxJournal(dir, limit = 8192) {
-  const file = join(dir, 'onebot-inbox.sqlite')
+const issued=new WeakMap()
+export const boundJournal=(journal,dir)=>issued.get(journal)===resolve(dir,'onebot-inbox.sqlite') && journal.healthy()
+export function openInboxJournal(dir, limit = 8192, preview = false) {
+  const file = join(dir, preview ? 'onebot-preview.sqlite' : 'onebot-inbox.sqlite')
   if (existsSync(file) && !lstatSync(file).isFile()) throw Error('invalid inbox')
   const db = new DatabaseSync(file, { allowExtension: false })
   let failed = false, closed = false
@@ -69,12 +71,14 @@ export function openInboxJournal(dir, limit = 8192) {
         return accepted
       })
     }
-    return {
+    const journal={
       reserve, healthy,
       recalled: (key, time) => run(() => stamp.get().blocked_ms > time || lookup.get(digest(key))?.state === 'recalled', true),
       attempt: (key, time) => run(() => attempt.run(digest(key),time).changes === 1),
       finish: (key, ok) => run(() => finish.run(ok ? 'confirmed' : 'unknown',digest(key)).changes === 1),
       close() { if (!closed) { closed = true; db.close() } },
     }
+    issued.set(journal,resolve(file))
+    return journal
   } catch (error) { db.close(); throw error }
 }

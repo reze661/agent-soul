@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = process.argv[2] ? resolve(process.argv[2]) : fileURLToPath(new URL('../', import.meta.url))
 const load = name => import(pathToFileURL(join(root, 'packages', 'core-memoryd', name + '.mjs')))
 const { ensureMemorydSchema } = await load('schema')
+const { initializeLegacy,stopLegacy } = await load('legacy-fence')
 const { stageOwner, transitionOwner } = await load('owner-migration')
 const { ownerLocation } = await load('owner-writer')
 const { openOwnerStore } = await load('owner-store')
@@ -231,6 +232,9 @@ try {
   seed()
   checkUnquotedMigration()
   supplementQuotes()
+  process.env.HOME=process.env.USERPROFILE=home
+  initializeLegacy(quoted)
+  stopLegacy(quoted)
   const batch = stageOwner(cfg,quoted)
   assert.equal(batch.report.facts,521)
   assert.equal(batch.report.plans,173)

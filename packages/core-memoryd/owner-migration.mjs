@@ -4,6 +4,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, openSync, statSync, lstatSync, realpathSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { initializeOwnerDb, ownerLocation } from './owner-writer.mjs'
+import { assertLegacyStopped } from './legacy-fence.mjs'
+import { lockAccount, checkAccount } from './account-authority.mjs'
+import { openInboxJournal } from '../channels/onebot-qq/journal.mjs'
 import { checkRetention } from './owner-retention.mjs'
 import { factProof } from './owner-notebook.mjs'
 import { canProve, planProof, generation } from './owner-plan-proof.mjs'
@@ -176,11 +179,21 @@ function transfer(src,dst,p) {
     return {input,batch:batches.get(input)}
   }
   for(const r of src.prepare("SELECT message_id,user_raw_id,user_at FROM qq_turns WHERE user_id=? AND status='done' ORDER BY turn_key").iterate(i.ownerId)){
-    if(!/^-?[1-9]\d{0,18}$/.test(String(r.message_id))||!positive(r.user_raw_id)||!raw.get(r.user_raw_id,channel)){
+    if(!/^-?[1-9]\d{0,18}$/.test(String(r.message_id))){
       stats.unmappedTurns++;continue
     }
     const key=hash(binding+'\0'+JSON.stringify([i.selfId,'private',i.ownerId,String(r.message_id)]))
-    need(!turns.has(r.user_raw_id)&&!batches.has(key),'ambiguous turn')
+    need(!batches.has(key),'ambiguous turn')
+    if(!positive(r.user_raw_id)||!raw.get(r.user_raw_id,channel)){
+      // A missing original can never prove a fact, but a known completed
+      // platform input still prevents a second reply to that message.
+      dst.prepare("INSERT INTO owner_processed(input,output,batch,session,at) VALUES(?,?,?,'migration',?)")
+        .run(key,newId('output',key),newId('batch',key),positive(r.user_at)?r.user_at:p.handoffAt)
+      batches.set(key,newId('batch',key))
+      stats.unmappedTurns++
+      continue
+    }
+    need(!turns.has(r.user_raw_id),'ambiguous turn')
     turns.set(r.user_raw_id,key)
     batchFor(r.user_raw_id,'',r.user_at)
     stats.completed++
@@ -278,7 +291,7 @@ export function stageOwner(cfg,old) {
     dst=new DatabaseSync(p.path,{allowExtension:false})
     checkRetention(dst,p.path)
     dst.exec("CREATE TABLE owner_handoff(slot INTEGER PRIMARY KEY CHECK(slot=1),id TEXT NOT NULL,binding TEXT NOT NULL,origin TEXT NOT NULL,state TEXT NOT NULL,policy INTEGER NOT NULL,handoff_at INTEGER NOT NULL,source_hash TEXT,target_hash TEXT,report TEXT)")
-    dst.prepare("INSERT INTO owner_handoff(slot,id,binding,origin,state,policy,handoff_at) VALUES(1,?,?,?,?,196,?)").run(id,p.binding,p.origin,'building',p.handoffAt)
+    dst.prepare("INSERT INTO owner_handoff(slot,id,binding,origin,state,policy,handoff_at) VALUES(1,?,?,?,?,198,?)").run(id,p.binding,p.origin,'building',p.handoffAt)
     initializeOwnerDb(dst)
     return transaction(dst,()=>{
       dst.prepare('INSERT INTO owner_writer(slot,binding) VALUES(1,?)').run(p.binding)
@@ -304,10 +317,11 @@ export function transitionOwner(cfg,old,id,action) {
   checkStopped(cfg,p)
   need(lstatSync(p.path).isFile(),'missing staged file')
   const db=new DatabaseSync(p.path,{allowExtension:false})
-  let src
+  let src,authority
+  const loc=ownerLocation(cfg)
   try {
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=250')
-    return transaction(db,()=>{
+    const result=transaction(db,()=>{
       const row=db.prepare('SELECT * FROM owner_handoff WHERE slot=1').get()
       need(row && row.id===id && row.binding===p.binding && row.origin===p.origin && row.report,'wrong stage')
       const writer=db.prepare('SELECT * FROM owner_writer WHERE slot=1').get()
@@ -327,17 +341,36 @@ export function transitionOwner(cfg,old,id,action) {
       checkStopped(cfg,p)
       need(start===version.get().data_version,'concurrent legacy write')
       if(action==='activate'){
-        need(row.policy===196 && positive(row.handoff_at),'outdated stage; rebuild in a fresh directory')
+        need(row.policy===198 && positive(row.handoff_at),'outdated stage; rebuild in a fresh directory')
+        const freeze=assertLegacyStopped(old)
+        authority=lockAccount(p.i.selfId)
+        if(authority.current())checkAccount(loc,id,198)
+        else openInboxJournal(cfg.paths.dataDir).close()
         const first=db.prepare("SELECT min(due_at) AS due FROM open_loops WHERE status='open'").get().due
         // A fixed staging time may never extend a plan past actual activation.
         const at=Math.max(row.handoff_at,p.handoffAt,Date.now())
         need(first==null||(positive(first)&&first>at),'plan expired before activation; rebuild in a fresh directory')
+        need(assertLegacyStopped(old)===freeze,'legacy fence changed')
+        authority.bind(loc,id,freeze)
+      }else if(row.policy===198){
+        authority=lockAccount(p.i.selfId)
+        if(row.state==='active'||authority.current()?.batch===id){
+          checkAccount(loc,id,198)
+          // A platform attempt can outlive a crash even with no new owner
+          // facts. Never discard that claim by rolling back to a blank inbox.
+          need(authority.unused(),'inbox used; preserve and reconcile before switching')
+          const journal=new DatabaseSync(join(cfg.paths.dataDir,'onebot-inbox.sqlite'),{readOnly:true,allowExtension:false})
+          try{need(journal.prepare('SELECT seen_ms FROM watermark WHERE slot=1').get()?.seen_ms===0,
+            'inbox used; preserve and reconcile before switching')}finally{journal.close()}
+        }
       }
       const state=action==='activate'?'active':'rolled-back'
       db.prepare('UPDATE owner_handoff SET state=? WHERE slot=1').run(state)
       return {state,report}
     })
-  } finally {src?.close();db.close()}
+    if(action==='rollback')authority?.release(loc,id)
+    return result
+  } finally {authority?.close();src?.close();db.close()}
 }
 
 // Freeze before backup. A verified copy is intentionally not a second sender.

@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 const root = resolve(process.argv[2] || fileURLToPath(new URL('..', import.meta.url)))
 const load = name => import(pathToFileURL(join(root, 'packages/core-memoryd', name + '.mjs')))
+const { initializeLegacy,stopLegacy } = await load('legacy-fence')
 const { stageOwner, transitionOwner } = await load('owner-migration')
 const { factProof, readCorrectionSnapshot, readNotebookIndex, readOwnerImpact, readOwnerNotes } = await load('owner-notebook')
 const { checkCorrectionSnapshot } = await load('owner-correction')
@@ -90,20 +91,28 @@ function migrateFixture() {
     src.close()
   }
   const offline = withSettings({ ownerWriter: 'agent-soul', paused: true })
+  // Create the independent mutation fixture before freezing the primary.
+  const alternate = join(dir,'alternate.sqlite')
+  copyFileSync(old.path, alternate)
+  process.env.HOME=process.env.USERPROFILE=dir
+  initializeLegacy(old)
+  stopLegacy(old)
   const stage = stageOwner(offline, old)
   assert.equal(stage.report.facts, 5)
   assert.equal(stage.report.plans, 2)
   c.handoffId = stage.id
   denied(cfg)
   transitionOwner(offline, old, stage.id, 'activate')
-  checkPassiveCorrection(old, plans)
+  try { checkPassiveCorrection(old, plans, alternate) }
+  finally { process.env.HOME=process.env.USERPROFILE=dir }
 }
 
-function checkPassiveCorrection(old, plans) {
+function checkPassiveCorrection(old, plans, alternate) {
   // A complete fact can be corrected even when its duplicate follow-up has no due time.
   const dataDir = mkdtempSync(join(dir, 'passive-'))
   const source = { ...old, path: join(dataDir, 'old.sqlite') }
-  copyFileSync(old.path, source.path)
+  copyFileSync(alternate, source.path)
+  process.env.HOME=process.env.USERPROFILE=dataDir
   const src = new DatabaseSync(source.path)
   try {
     src.exec(`UPDATE memories SET status='retired' WHERE id='hidden-5';
@@ -111,6 +120,8 @@ function checkPassiveCorrection(old, plans) {
   } finally { src.close() }
   const offline = withSettings({ ownerWriter: 'agent-soul', paused: true, handoffId: '' })
   offline.paths = { dataDir }
+  initializeLegacy(source)
+  stopLegacy(source)
   const { id } = stageOwner(offline, source)
   transitionOwner(offline, source, id, 'activate')
   const live = withSettings({ ownerWriter: 'agent-soul', deliveryEnabled: true, allowReflection: true,

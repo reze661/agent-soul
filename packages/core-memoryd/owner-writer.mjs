@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import { join, isAbsolute } from 'node:path'
 import { existsSync, lstatSync } from 'node:fs'
+import { checkAccount } from './account-authority.mjs'
 import { agendaSchema, eligiblePlans, recordPlanDecision } from './owner-agenda.mjs'
 import { backlogSchema, openBacklog } from './owner-backlog.mjs'
 import { retentionSchema, checkRetention, advanceRetention } from './owner-retention.mjs'
@@ -65,7 +66,10 @@ export function ownerLocation(cfg) {
 export function openWriter(cfg, now=Date.now) {
   if(cfg.channels?.onebot?.ownerWriter!=='agent-soul' || cfg.channels.onebot.legacyWriterStopped!==true ||
      !isAbsolute(cfg.paths.dataDir))throw Error('handoff required')
-  const {identity:ident,binding,path}=ownerLocation(cfg)
+  const location=ownerLocation(cfg)
+  const {identity:ident,binding,path}=location
+  let policy
+  checkAccount(location,cfg.channels.onebot.handoffId)
   const token=randomUUID()
   const channel=['onebot',ident.selfId,'private',ident.ownerId].join(':')
   if(existsSync(path) && !lstatSync(path).isFile())throw Error('invalid store file')
@@ -75,7 +79,7 @@ export function openWriter(cfg, now=Date.now) {
   const state=()=>db.prepare('SELECT * FROM owner_writer WHERE slot=1').get()
   const handoffId=cfg.channels.onebot.handoffId
   const owns=()=>!closed && cfg.channels.onebot.handoffId===handoffId && state().token===token && state().until_ms>now()
-  const check=()=>{checkRetention(db,path);if(!owns() || cfg.channels?.onebot?.ownerWriter!=='agent-soul' || cfg.channels.onebot.legacyWriterStopped!==true || digest(JSON.stringify(writerIdentity(cfg)))!==binding) throw Error('stale writer')}
+  const check=()=>{checkAccount(location,handoffId,policy);checkRetention(db,path);if(!owns() || cfg.channels?.onebot?.ownerWriter!=='agent-soul' || cfg.channels.onebot.legacyWriterStopped!==true || digest(JSON.stringify(writerIdentity(cfg)))!==binding) throw Error('stale writer')}
   const keyFor=k=>digest(binding+'\0'+k)
   function inScope(k) {
     try {
@@ -100,6 +104,9 @@ export function openWriter(cfg, now=Date.now) {
         const control=db.prepare('SELECT * FROM owner_handoff WHERE slot=1').get()
         if(control?.state!=='active' || control.binding!==binding || cfg.channels.onebot.handoffId!==control.id)
           throw Error('owner handoff not active')
+        policy=control.policy
+        if(policy!=null && policy!==198)throw Error('outdated handoff')
+        checkAccount(location,handoffId,policy)
       } else if(cfg.channels.onebot.handoffId) throw Error('missing handoff database')
       db.prepare('INSERT OR IGNORE INTO owner_writer(slot,binding) VALUES(1,?)').run(binding)
       const s=state()

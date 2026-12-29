@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root=process.argv[2]?resolve(process.argv[2]):fileURLToPath(new URL('../',import.meta.url))
 const load=name=>import(pathToFileURL(join(root,'packages',name+'.mjs')))
 const {ensureMemorydSchema}=await load('core-memoryd/schema')
+const {initializeLegacy,stopLegacy}=await load('core-memoryd/legacy-fence')
 const {stageOwner,transitionOwner}=await load('core-memoryd/owner-migration')
 const {inspectPlans,reviewPlan}=await load('core-memoryd/owner-plan-review')
 const {ownerLocation}=await load('core-memoryd/owner-writer')
@@ -49,9 +50,12 @@ function prepare() {
       .run('other'+i,'整理合成资料'+i,start-1000,start-1000)
   } finally {db.close()}
   writeFileSync(old.queuePath,'')
+  initializeLegacy(old)
+  stopLegacy(old)
   stage()
 }
 function stage() {
+  process.env.HOME=process.env.USERPROFILE=cfg.paths.dataDir
   const batch=stageOwner(cfg,old)
   c.handoffId=batch.id
   transitionOwner(cfg,old,batch.id,'activate')
@@ -83,7 +87,7 @@ async function startAdapter(mode='deliver',readOnly=false) {
     const response=await realFetch('http://127.0.0.1:'+adapter.server.address().port+'/onebot/event',{
       method:'POST',headers:{'x-adapter-token':'SYNTHETIC-ADAPTER-ONLY',connection:'close'},signal:AbortSignal.timeout(5000),
       body:JSON.stringify({post_type:'message',message_type:'private',sub_type:'friend',self_id:42,user_id:user,
-        sender:{user_id:user},message_id:++serial,time:Math.floor(start/1000),message:text})})
+        sender:{user_id:user},message_id:++serial,time:Math.floor(start/1000)+1,message:text})})
     return (await response.json()).delivered
   }
 }

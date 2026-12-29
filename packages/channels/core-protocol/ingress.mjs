@@ -90,7 +90,7 @@ export function admit(e, cfg, now = Date.now()) {
 
 // A recalled event may arrive before the original. Keep tombstones longer than
 // the whole accepted input window. On saturation, reject new work until expiry.
-export function createInbox({ now = Date.now, capacity = 2048, journal = null, onRecall = () => {} } = {}) {
+export function createInbox({ now = Date.now, capacity = 2048, journal = null, claim = null, onRecall = () => {} } = {}) {
   const seen = new Map()
   let blockedUntil = 0
   function reserve(k, t, recalled) {
@@ -117,6 +117,7 @@ export function createInbox({ now = Date.now, capacity = 2048, journal = null, o
         const [,kind,target] = JSON.parse(recall)
         if (kind === 'group' ? !list(cfg.allowedGroups).includes(target) : target !== safe(cfg.ownerId)) return deny('not_allowed')
       }
+      claim?.(recall)
       reserve(recall, start, true)
       journal?.reserve(recall, start, true)
       onRecall(recall)
@@ -130,7 +131,7 @@ export function createInbox({ now = Date.now, capacity = 2048, journal = null, o
     if (!live() || (journal && !journal.healthy())) return deny('unavailable')
     if (start < blockedUntil) return deny('capacity')
     const item = reserve(turn.key, start, false)
-    if (!item || (journal && !journal.reserve(turn.key, start, false))) return deny('duplicate_or_capacity')
+    if (!item || (claim && !claim(turn.key)) || (journal && !journal.reserve(turn.key, start, false))) return deny('duplicate_or_capacity')
     const matches = config => {
       if ((turn.event.isGroup && cfgQuick !== config?.quickFollow) || delivery !== config?.deliveryEnabled || (!turn.event.isGroup && pin(config) !== session)) return false
       const current = admit(e, config, now())
