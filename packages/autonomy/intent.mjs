@@ -33,7 +33,7 @@ function describe(row, now) {
   return { status: now < row.until_ms ? 'paused' : 'eligible', until: row.until_ms }
 }
 
-export function intentStore({ db, get, run, transaction }) {
+export function intentStore({ db, get, run, transaction, onDecision }) {
   // Never cache installation or a decision across transactions. A different
   // process may have been the first writer since this handle was opened.
   const installed = () => get("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='label_intent'")
@@ -64,6 +64,7 @@ export function intentStore({ db, get, run, transaction }) {
       run(`INSERT INTO label_intent(topic,mode,decided,until_ms) VALUES(?,?,?,?)
            ON CONFLICT(topic) DO UPDATE SET mode=excluded.mode,decided=excluded.decided,
              until_ms=excluded.until_ms,held=0`, topic, mode, now, until)
+      onDecision?.(topic)
       if (mode !== 'resume') {
         run(`UPDATE attempts SET state='cancelled' WHERE state='active' AND question IN
              (SELECT id FROM questions WHERE topic=?)`, topic)

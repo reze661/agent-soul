@@ -1,6 +1,7 @@
 import { preference, repeatedLabel } from './choice.mjs'
 
 const week = 7 * 86_400_000
+const restHalfLife = 3 * 3_600_000
 const epsilon = 1e-9
 
 // Results are in settlement order. A newer neutral result replaces an older
@@ -8,7 +9,12 @@ const epsilon = 1e-9
 function adjustment(results, topic, now) {
   const last = results.findLast(r => r.topic === topic && r.verified <= now)
   if (!last || now - last.verified >= week) return 0
-  return Math.max(-1, Math.min(1, last.after - 1)) * (1 - (now - last.verified) / week)
+  const bonus = Math.max(-1, Math.min(1, last.after - 1)) * (1 - (now - last.verified) / week)
+  // The caller attaches the first actual rest to its specific settlement.
+  if (last.after !== 0 || !Object.hasOwn(last, 'restedAt')) return bonus
+  const { restedAt } = last
+  if (!Number.isSafeInteger(restedAt) || restedAt < last.verified || restedAt > now) return bonus
+  return bonus * 2 ** (-(now - restedAt) / restHalfLife)
 }
 
 function earliestPair(rows, used) {

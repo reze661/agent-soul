@@ -1,5 +1,6 @@
 // Explicit synthetic spaces only. Optional local replay, no automatic startup.
 import { randomUUID } from 'node:crypto'
+import { types } from 'node:util'
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { advanceRetention, checkRetention, retentionSchema } from '../core-memoryd/owner-retention.mjs'
 import { inquiryStore } from './inquiry.mjs'
 import { idleStore } from './idle.mjs'
+import { recoveryStore } from './recovery.mjs'
 import { intentStore } from './intent.mjs'
 import { journeyStore } from './three-days.mjs'
 import { searchStore } from './search.mjs'
@@ -144,8 +146,9 @@ export function openSpace({ directory, soulId }) {
   const journal = journeyStore({ db, get, all, run, transaction,
     presence: (state,at) => windows.availability(state,at) })
   const inquiry = inquiryStore({ db, get, all, run, transaction, journal })
-  const intent = intentStore({ db, get, run, transaction })
-  const idle = idleStore({ db, get, all, run, transaction, observations, intent, link, clockRow, leaseMs:LEASE_MS })
+  const recovery = recoveryStore({ db, get, all, run })
+  const intent = intentStore({ db, get, run, transaction, onDecision:recovery.forget })
+  const idle = idleStore({ db, get, all, run, transaction, observations, intent, recovery, link, clockRow, leaseMs:LEASE_MS })
   const search = searchStore({ db, get, all, run, transaction, inquiry })
   const video = videoStore({ db, get, all, run, transaction, soulId })
   const windows = windowStore({ db, get, run, transaction, soulId })
@@ -342,16 +345,34 @@ export function openSpace({ directory, soulId }) {
     }
   }
 
-  function schedule(options, now) { return setSchedule(options, now, false) }
-  function scheduleIdle(options, now) { return setSchedule(options, now, true) }
+  function schedule(options, now) { return setSchedule(options, now, 'classic') }
+  function scheduleIdle(options, now) { return setSchedule(options, now, 'idle') }
+  function scheduleRecovery(options, now) {
+    if (!options || typeof options !== 'object' || types.isProxy(options) ||
+        ![null,Object.prototype].includes(Object.getPrototypeOf(options)))
+      throw Error('invalid clock schedule')
+    // Snapshot data properties once. Never execute a caller's getter here.
+    const fields = Object.getOwnPropertyDescriptors(options)
+    const keys = Reflect.ownKeys(fields)
+    if (!keys.includes('enabled') || keys.some(key =>
+      !['enabled','intervalMs'].includes(key) || !fields[key].enumerable || !Object.hasOwn(fields[key],'value')))
+      throw Error('invalid clock schedule')
+    const enabled = fields.enabled.value
+    const intervalMs = Object.hasOwn(fields,'intervalMs') ? fields.intervalMs.value : undefined
+    return setSchedule({enabled, intervalMs}, now, 'recovery')
+  }
 
-  function setSchedule({ enabled, intervalMs }, now, useIdle) {
+  function setSchedule({ enabled, intervalMs }, now, mode) {
+    const useIdle = mode !== 'classic'
     if (typeof enabled !== 'boolean' || (enabled && (!Number.isSafeInteger(intervalMs) ||
         intervalMs < 100 || intervalMs > 86400000))) throw Error('invalid clock schedule')
     function gate(state) {
       if (!state.enabled) return
       const row = clockRow()
-      if (row && row.next_at !== null && idle.active(row) !== useIdle) return status('busy')
+      if (row && row.next_at !== null) {
+        const current = recovery.active(row) ? 'recovery' : idle.active(row) ? 'idle' : 'classic'
+        if (current !== mode) return status('busy')
+      }
       if (enabled && useIdle && get("SELECT 1 FROM questions WHERE state='open' LIMIT 1"))
         return status('busy')
     }
@@ -365,6 +386,7 @@ export function openSpace({ directory, soulId }) {
       if (!row) db.exec(clockSchema)
       const generation = randomUUID()
       if (useIdle) idle.start(generation)
+      if (mode === 'recovery') recovery.start(generation)
       run('UPDATE wake_clock SET generation=?,interval_ms=?,next_at=?',
         generation, intervalMs, timestamp(at + intervalMs))
       return describe(clockRow())
@@ -403,7 +425,7 @@ export function openSpace({ directory, soulId }) {
       const nextAt = timestamp(now + row.interval_ms)
       const missed = Math.floor((now - row.next_at) / row.interval_ms)
       if (idle.active(row)) {
-        const decision = idle.perform(state, now)
+        const decision = idle.perform(state, now, recovery.active(row))
         run('UPDATE wake_clock SET next_at=?,checks=checks+1,reviews=reviews+1', nextAt)
         return { status:decision, nextAt, missed, reviewed:true }
       }
@@ -459,7 +481,7 @@ export function openSpace({ directory, soulId }) {
   const { setInquiry, setReview, takeInquiry, finishInquiry, inquiries,
     takeReview, finishReview, reviewOnce } = inquiry
   return Object.freeze({ configure, observe, withdraw, begin, claim, finish, inspect, schedule,
-    scheduleIdle, idleOptions:idle.idleOptions, idleHistory:idle.idleHistory,
+    scheduleIdle, scheduleRecovery, idleOptions:idle.idleOptions, idleHistory:idle.idleHistory,
     decideIntent: intent.decideIntent, readIntent: intent.readIntent,
     clockState, wake, setInquiry, setReview, takeInquiry, finishInquiry, inquiries,
     takeReview, finishReview, reviewOnce, ...search.api, ...video.api, ...pieces.api, ...windows.api,

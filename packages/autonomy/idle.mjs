@@ -28,7 +28,7 @@ const idleSchema = `
   ) STRICT;
 `
 
-export function idleStore({ db, get, all, run, transaction, observations, intent, link, clockRow, leaseMs }) {
+export function idleStore({ db, get, all, run, transaction, observations, intent, recovery, link, clockRow, leaseMs }) {
   const exists = name => Boolean(get("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", name))
   const installed = () => exists('idle_driver')
   function active(row = clockRow()) {
@@ -65,17 +65,18 @@ export function idleStore({ db, get, all, run, transaction, observations, intent
       ORDER BY r.verified,r.rowid`).map(r => ({ ...r }))
   }
 
-  function select(state, now, rows) {
+  function select(state, now, rows, prior) {
     const holds = {}
     for (const key of ['cat','art']) holds[key] = intent.blocked(key, now)?.status ?? 'open'
-    return chooseIdle({ rows, results:results(false), holds, used:usedRefs(),
+    return chooseIdle({ rows, results:prior, holds, used:usedRefs(),
       remaining:state.budget - state.spent, now })
   }
 
   function idleOptions(now) {
     return transaction(now, state => {
       if (!state.enabled || !active()) return { status:'off' }
-      const { status, topic, candidates } = select(state, now, observations())
+      const prior = recovery.active(clockRow()) ? recovery.history() : results(false)
+      const { status, topic, candidates } = select(state, now, observations(), prior)
       return { status, topic, candidates }
     })
   }
@@ -89,9 +90,11 @@ export function idleStore({ db, get, all, run, transaction, observations, intent
     })
   }
 
-  function perform(state, now) {
+  function perform(state, now, recover) {
     const rows = observations()
-    const choice = select(state, now, rows)
+    const prior = recover ? recovery.history() : results(false)
+    const choice = select(state, now, rows, prior)
+    if (recover && choice.status === 'rest') recovery.record(choice.candidates, prior, now)
     if (choice.status !== 'ready') return choice.status
     const { topic, pair:[first, second] } = choice
     const sources = preference(rows.filter(r => r.topic === topic), now).sources
