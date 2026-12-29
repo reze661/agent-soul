@@ -94,6 +94,7 @@ for (const f of scripts) {
 }
 
 const tmp = mkdtempSync(join(tmpdir(), 'agent-soul-smoke-'))
+process.env.HOME=process.env.USERPROFILE=tmp
 const servers = []
 const archives = []
 const dbs = []

@@ -61,6 +61,7 @@ const fake = createServer(async (req, res) => {
 })
 
 const home = mkdtempSync(join(tmpdir(), 'soul-social-'))
+process.env.HOME=process.env.USERPROFILE=home
 const realNow = Date.now
 let offset = 0
 try {

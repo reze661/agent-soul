@@ -198,6 +198,9 @@ try {
     {token:env.TEST_TOKEN,sendUrl:origin,guardUrl:origin})
   assert.throws(()=>standalone(configPath),/account sender busy/)
   await runtime.stop()
+  const wrong=readRuntime(configPath,env).cfg
+  wrong.paths.memorydDb=join(home,'different.sqlite')
+  assert.throws(()=>createOneBotAdapterServer(wrong),/bound owner history required/)
   const adapter=standalone(configPath)
   try {
     endpoint='http://'+loop+':'+await listen(adapter.server)

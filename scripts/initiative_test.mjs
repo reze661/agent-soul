@@ -56,6 +56,7 @@ console.log('PASS follow-up decisions, quiet hours, no pressure, source meaning 
 
 const realFetch=globalThis.fetch
 const root=mkdtempSync(join(tmpdir(),'initiative-'))
+process.env.HOME=process.env.USERPROFILE=root
 const config=(dir,mode='deliver')=>({
   paths:{dataDir:dir,logsDir:dir,backupDir:dir,memorydDb:join(dir,'fixture.db')},
   persona:{characterId:'demo',ownerId:'owner',rolePrompt:'PRIVATE CARD',timezoneOffsetHours:8},ports:{guardProxy:1,memoryd:2},

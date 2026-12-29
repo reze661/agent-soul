@@ -17,6 +17,7 @@ const {startReflection}=await load('core-memoryd/owner-reflection.mjs')
 const {openWriter}=await load('core-memoryd/owner-writer.mjs')
 const child=process.argv[3]==='--child'
 const base=child ? process.argv[4] : mkdtempSync(join(tmpdir(),'soul-pending-'))
+process.env.HOME=process.env.USERPROFILE=base
 const start=child ? Number(process.argv[5]) : Date.now()
 const minute=60000,hour=60*minute,water='我最近很喜欢画水彩'
 let time=start,online=true,running=true,ctx,inbox,session,db,app,cfg,c,calls=[],generate

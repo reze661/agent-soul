@@ -12,6 +12,7 @@ const load=name=>import(pathToFileURL(join(root,'packages/dsh-plugin',name+'.mjs
 const {apply}=await load('index')
 const {readRuntime}=await load('config')
 const loop='127.0.0.1',tmp=mkdtempSync(join(tmpdir(),'review-boundary-'))
+process.env.HOME=process.env.USERPROFILE=tmp
 const cfgPath=join(tmp,'runtime.json'),originalNow=Date.now
 const start=server=>new Promise((ok,bad)=>{server.once('error',bad);server.listen(0,loop,()=>ok(server.address().port))})
 const close=server=>server?.listening?new Promise(ok=>{server.close(ok);server.closeAllConnections()}):Promise.resolve()

@@ -30,6 +30,7 @@ if (process.send && process.argv.includes('--worker')) {
 async function run() {
   const full = process.argv.includes('--full-lease')
   const home = mkdtempSync(join(tmpdir(),'soul-recovery-'))
+  process.env.HOME=process.env.USERPROFILE=home
   const dataDir = join(home,'runtime'), configPath = join(home,'fixture.json')
   const loop = '127.0.0.1'
   const listen = async (s, port=0) => {

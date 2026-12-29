@@ -15,6 +15,7 @@ const { readNotebookIndex, readOwnerImpact, readCorrectionSnapshot } = await loa
 const now = Date.now()
 const secret = randomBytes(32)
 const dir = mkdtempSync(join(resolve(tmpdir()), 'owner-impact-158-'))
+process.env.HOME=process.env.USERPROFILE=dir
 const c = {
   selfId: '2', ownerId: '10', allowedPrivateUsers: ['10'], sessionId: 'fixture', revision: 'one',
   enabled: true, paused: false, backfill: false, legacyWriterStopped: true, handoffId: 'fixture-handoff',

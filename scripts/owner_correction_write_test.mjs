@@ -10,6 +10,7 @@ import { readCorrectionSnapshot, readNotebookIndex } from '../packages/core-memo
 import { openWriter, ownerLocation } from '../packages/core-memoryd/owner-writer.mjs'
 
 const dir=mkdtempSync(join(tmpdir(),'owner-correction-write-'))
+process.env.HOME=process.env.USERPROFILE=dir
 mkdirSync(dir,{recursive:true})
 const c={enabled:true,ownerId:'10',selfId:'42',sessionId:'correction-session',revision:'correction-revision',
   allowedPrivateUsers:['10'],allowedGroups:[],allowOwnerContext:true,allowModelProcessing:true,allowReflection:true,

@@ -15,6 +15,7 @@ import { stagePack } from '../packages/expression/stage.mjs'
 import { styleHint } from '../packages/expression/style.mjs'
 
 const dir=mkdtempSync(join(tmpdir(),'expression-'))
+process.env.HOME=process.env.USERPROFILE=dir
 const c={enabled:true,ownerId:'10',selfId:'2',sessionId:'one',revision:'1',allowOwnerContext:true,allowReflection:true,
   paused:false,backfill:false,deliveryEnabled:true,participantsInformed:true,allowModelProcessing:true,
   allowedPrivateUsers:['10'],allowedGroups:['10','11'],expression:{enabled:true,packDir:dir,voice:'sometimes'}}

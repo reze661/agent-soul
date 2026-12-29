@@ -10,6 +10,7 @@ import { startReflection } from '../packages/core-memoryd/owner-reflection.mjs'
 import { initializeOwnerDb, ownerLocation } from '../packages/core-memoryd/owner-writer.mjs'
 
 const dir=mkdtempSync(join(tmpdir(),'expression-runtime-'))
+process.env.HOME=process.env.USERPROFILE=dir
 const c={enabled:true,ownerId:'10',selfId:'2',sessionId:'168',revision:'r1',allowedPrivateUsers:['10'],allowedGroups:[],
   participantsInformed:true,allowOwnerContext:true,allowModelProcessing:true,allowReflection:true,readOwnerStore:true,
   ownerWriter:'agent-soul',legacyWriterStopped:true,paused:false,backfill:false,deliveryEnabled:true,recoverReflection:false,

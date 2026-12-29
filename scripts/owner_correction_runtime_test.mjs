@@ -13,6 +13,7 @@ const {openOwnerStore}=await load('core-memoryd/owner-store.mjs')
 const {apply}=await load('dsh-plugin/index.mjs')
 
 const loop='127.0.0.1', home=mkdtempSync(join(tmpdir(),'owner-correction-runtime-')), dataDir=join(home,'data')
+process.env.HOME=process.env.USERPROFILE=home
 const configPath=join(home,'runtime.json'), selfId='52', ownerId='10', handoffId='runtime-correction-handoff'
 const persona={ownerId:'runtime-owner',characterId:'runtime-character',timezoneOffsetHours:8}
 const sessionId='runtime-correction-session', revision='runtime-correction-revision'

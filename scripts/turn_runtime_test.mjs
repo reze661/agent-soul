@@ -207,6 +207,7 @@ async function groupTurns(start) {
 }
 
 const home = mkdtempSync(join(tmpdir(), 'soul-turns-'))
+process.env.HOME=process.env.USERPROFILE=home
 const probe = createServer()
 try {
   const endpoint = 'http://' + loop + ':' + await listen(fake)

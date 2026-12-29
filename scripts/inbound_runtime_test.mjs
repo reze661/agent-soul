@@ -13,6 +13,7 @@ const {createRuntime}=await load('dsh-plugin/runtime')
 const {createOneBotAdapterServer}=await load('channels/onebot-qq/server')
 const {createInbox,admit}=await load('channels/core-protocol/ingress')
 const home=mkdtempSync(join(tmpdir(),'isolated-inbound-'))
+process.env.HOME=process.env.USERPROFILE=home
 const configPath=join(home,'synthetic.json'),dataDir=join(home,'data')
 const token='SYNTHETIC-INPUT-TOKEN',key='SYNTHETIC-MODEL-KEY'
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='

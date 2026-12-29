@@ -12,6 +12,7 @@ const load=name=>import(pathToFileURL(join(root,'packages',name)))
 const {openWriter,ownerLocation}=await load('core-memoryd/owner-writer.mjs')
 const {apply}=await load('dsh-plugin/index.mjs')
 const home=mkdtempSync(join(tmpdir(),'expression-panel-')), dataDir=join(home,'data'), configPath=join(home,'runtime.json')
+process.env.HOME=process.env.USERPROFILE=home
 const loop='127.0.0.1', selfId='1682', ownerId='1681', handoffId='expression-panel-handoff'
 const persona={ownerId:'panel-owner',characterId:'panel-character',timezoneOffsetHours:8}
 const owner={selfId,ownerId,sessionId:'panel-session',revision:'panel-revision',allowedPrivateUsers:[ownerId],allowedGroups:[],

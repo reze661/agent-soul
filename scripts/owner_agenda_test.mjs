@@ -17,6 +17,7 @@ const {startInitiative}=await load('initiative/scheduler')
 const {OwnerContext}=await load('channels/core-protocol/owner-context')
 const {createInbox}=await load('channels/core-protocol/ingress')
 const dir=mkdtempSync(join(tmpdir(),'owner-agenda-')), hour=3600000
+process.env.HOME=process.env.USERPROFILE=dir
 const now=Date.UTC(2026,11,26,1), secret=randomBytes(32), revision='review'
 const c={enabled:true,ownerId:'10',selfId:'42',sessionId:'fixture',revision,allowedPrivateUsers:['10'],allowedGroups:[],
   allowOwnerContext:true,allowModelProcessing:true,allowReflection:true,readOwnerStore:true,ownerWriter:'agent-soul',

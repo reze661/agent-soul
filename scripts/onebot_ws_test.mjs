@@ -15,6 +15,7 @@ const { createRuntime } = await import(pathToFileURL(join(root, 'packages/dsh-pl
 const loop = '127.0.0.1'
 const token = 'SYNTHETIC-ONEBOT-WS-TOKEN', key = 'SYNTHETIC-WS-MODEL-KEY'
 const home = mkdtempSync(join(tmpdir(), 'soul-ws-'))
+process.env.HOME=process.env.USERPROFILE=home
 const configPath = join(home, 'runtime.json'), dataDir = join(home, 'data')
 const prompts = [], sends = [], sessions = []
 const mediaReads = [], visionCalls = [], sentVia = []

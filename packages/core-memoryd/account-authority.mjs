@@ -164,9 +164,13 @@ export function checkTransport(cfg,loc,lock) {
     if(!has){need(!row && !c.handoffId);return false}
     const active=db.prepare('SELECT * FROM owner_handoff WHERE slot=1').get()
     need(active?.state==='active' && active.id===c.handoffId && active.binding===loc.binding,'owner handoff not active')
-    need(active.policy==null || active.policy===198,'outdated handoff')
+    need(active.policy===198 || (active.policy==null && !Object.hasOwn(active,'origin')),'outdated handoff')
     check(row,loc,c.handoffId,active.policy)
-    if(row)need(c.readOwnerStore===true && c.legacyWriterStopped===true && c.allowOwnerContext===true,'owner history required')
+    if(row){
+      need(c.enabled===true && c.sessionId?.trim() && c.readOwnerStore===true &&
+        c.legacyWriterStopped===true && c.allowOwnerContext===true,'owner history required')
+      need(c.ownerWriter==='agent-soul' || cfg.paths.memorydDb===loc.path,'bound owner history required')
+    }
     return !!row
   }finally{db.close()}
 }

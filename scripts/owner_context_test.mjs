@@ -12,6 +12,7 @@ import { createInbox } from '../packages/channels/core-protocol/ingress.mjs'
 import { OwnerContext } from '../packages/channels/core-protocol/owner-context.mjs'
 
 const dir=mkdtempSync(join(tmpdir(),'owner-context-')), path=join(dir,'synthetic.db')
+process.env.HOME=process.env.USERPROFILE=dir
 const writer=new DatabaseSync(path)
 let clock=Date.now()
 const cfg={enabled:true,allowedPrivateUsers:['10'],allowedGroups:['10'],ownerId:'10',selfId:'2',

@@ -83,7 +83,7 @@ try {
   legacy()
   initializeLegacy(old)
   stopLegacy(old)
-  process.env.HOME=process.env.USERPROFILE=cfg.paths.dataDir
+  process.env.HOME=process.env.USERPROFILE=mkdtempSync(join(home,'profile-'))
   const batch = stageOwner(cfg, old)
   c.handoffId = batch.id
   assert.throws(inspect)
@@ -165,7 +165,7 @@ try {
   function approvedCopy(name) {
     cfg.paths.dataDir = join(home,name)
     mkdirSync(cfg.paths.dataDir)
-    process.env.HOME=process.env.USERPROFILE=cfg.paths.dataDir
+    process.env.HOME=process.env.USERPROFILE=mkdtempSync(join(home,'profile-'))
     const next = stageOwner(cfg,old)
     c.handoffId = next.id
     transitionOwner(cfg,old,next.id,'activate')
@@ -226,7 +226,7 @@ try {
   // between inspection and a decision must invalidate even this first digest.
   cfg.paths.dataDir = join(home,'pending-review')
   mkdirSync(cfg.paths.dataDir)
-  process.env.HOME=process.env.USERPROFILE=cfg.paths.dataDir
+  process.env.HOME=process.env.USERPROFILE=mkdtempSync(join(home,'profile-'))
   const pendingBatch = stageOwner(cfg,old)
   c.handoffId = pendingBatch.id
   transitionOwner(cfg,old,pendingBatch.id,'activate')

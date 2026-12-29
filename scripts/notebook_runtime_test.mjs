@@ -16,6 +16,7 @@ const { apply } = await load('dsh-plugin/index.mjs')
 const loop = '127.0.0.1'
 const prefix = '/api/agent-soul-runtime'
 const home = mkdtempSync(join(tmpdir(), 'notebook-runtime-'))
+process.env.HOME=process.env.USERPROFILE=home
 const dataDir = join(home, 'data')
 const configPath = join(home, 'runtime.json')
 const handoffId = 'synthetic-notebook-handoff'

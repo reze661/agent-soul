@@ -13,6 +13,7 @@ import vm from 'node:vm'
 import { buildDsh, isOutsideSourceTree } from './build_dsh.mjs'
 
 const root=mkdtempSync(join(tmpdir(),'plugin-'))
+process.env.HOME=process.env.USERPROFILE=root
 const servers=[],runtimes=[],timers=[]
 const listen=async(server,port=0)=>{
   servers.push(server)

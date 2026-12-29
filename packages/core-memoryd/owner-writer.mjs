@@ -105,7 +105,7 @@ export function openWriter(cfg, now=Date.now) {
         if(control?.state!=='active' || control.binding!==binding || cfg.channels.onebot.handoffId!==control.id)
           throw Error('owner handoff not active')
         policy=control.policy
-        if(policy!=null && policy!==198)throw Error('outdated handoff')
+        if(policy!==198 && (policy!=null || Object.hasOwn(control,'origin')))throw Error('outdated handoff')
         checkAccount(location,handoffId,policy)
       } else if(cfg.channels.onebot.handoffId) throw Error('missing handoff database')
       db.prepare('INSERT OR IGNORE INTO owner_writer(slot,binding) VALUES(1,?)').run(binding)

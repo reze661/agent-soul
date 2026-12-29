@@ -351,6 +351,7 @@ export function transitionOwner(cfg,old,id,action) {
         const at=Math.max(row.handoff_at,p.handoffAt,Date.now())
         need(first==null||(positive(first)&&first>at),'plan expired before activation; rebuild in a fresh directory')
         need(assertLegacyStopped(old)===freeze,'legacy fence changed')
+        need(start===version.get().data_version,'concurrent legacy write')
         authority.bind(loc,id,freeze)
       }else if(row.policy===198){
         authority=lockAccount(p.i.selfId)

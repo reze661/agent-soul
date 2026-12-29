@@ -7,6 +7,7 @@ import { createInbox, admit } from '../packages/channels/core-protocol/ingress.m
 import { SoulOrchestrator } from '../packages/channels/core-protocol/index.mjs'
 import { createOneBotAdapterServer } from '../packages/channels/onebot-qq/server.mjs'
 const home = mkdtempSync(join(tmpdir(), 'soul-ingress-'))
+process.env.HOME=process.env.USERPROFILE=home
 const conf = { enabled: true, sessionId:'case-one', allowReflection:true, selfId: '2', ownerId: '10', allowedPrivateUsers: ['10'], allowedGroups: ['10','11','12','13','14','15','16','17','18','19','20'],
   participantsInformed: true, allowModelProcessing: true, allowOwnerContext: true, backfill: false,
   paused: false, revision: 'a', deliveryEnabled: true }

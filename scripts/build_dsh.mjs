@@ -18,7 +18,7 @@ const files=[
   ...['growth','interests','profile','review','stage','tone'].map(n=>'packages/persona/'+n+'.mjs'),
   ...['ledger','discoveries','note','policy','rhythm','scheduler'].map(n=>'packages/initiative/'+n+'.mjs'),
   ...['budget','stop','server'].map(n=>'packages/guard-proxy/'+n+'.mjs'),
-  ...['DSH_RUNTIME','NOTEBOOK','INITIATIVE','EXPRESSION','PERSONA','OWNER_MIGRATION','OWNER_CONTEXT','OWNER_WRITER','ONEBOT','GROUP_SOCIAL'].map(n=>'docs/'+n+'.md'),
+  ...['DSH_RUNTIME','NOTEBOOK','INITIATIVE','EXPRESSION','PERSONA','OWNER_MIGRATION','LEGACY_HANDOFF_198','OWNER_CONTEXT','OWNER_WRITER','ONEBOT','GROUP_SOCIAL'].map(n=>'docs/'+n+'.md'),
 ]
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
 // A sibling output has the repository's parent as its own parent (exactly "..").

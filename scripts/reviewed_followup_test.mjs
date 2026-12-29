@@ -55,7 +55,7 @@ function prepare() {
   stage()
 }
 function stage() {
-  process.env.HOME=process.env.USERPROFILE=cfg.paths.dataDir
+  process.env.HOME=process.env.USERPROFILE=mkdtempSync(join(dir,'profile-'))
   const batch=stageOwner(cfg,old)
   c.handoffId=batch.id
   transitionOwner(cfg,old,batch.id,'activate')
