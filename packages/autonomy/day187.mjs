@@ -205,7 +205,12 @@ export async function runDay187(options = {}) {
   const {budget=3, asked=true, availability='free', variant='baseline', timeoutMs=30_000} = options
   const explicit = Object.hasOwn(options, 'provider')
   const provider = explicit ? options.provider : day187Stub
+  // A stateful daytime adapter may still remember private work. A caller can
+  // route the share request to a fresh context that never saw the diary.
+  const separate = Object.hasOwn(options, 'shareProvider')
+  const shareProvider = separate ? options.shareProvider : provider
   if (typeof provider !== 'function' || typeof asked !== 'boolean' ||
+      (separate && (!explicit || typeof shareProvider !== 'function')) ||
       !Number.isSafeInteger(budget) || budget < 0 || budget > 1000 ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600_000 ||
       !['free','busy','unknown'].includes(availability) || !['baseline','contrast'].includes(variant))
@@ -223,7 +228,8 @@ export async function runDay187(options = {}) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'soul-day187-'))
   const binding = {directory:join(root, 'space'), soulId:'synthetic-day187'}
   const diary = []
-  const invoke = request => ask(provider, {...request, instructions:DAY187_INSTRUCTIONS}, timeoutMs)
+  const invoke = request => ask(request.phase === 'share' ? shareProvider : provider,
+    {...request, instructions:DAY187_INSTRUCTIONS}, timeoutMs)
   try {
     initialize(binding, budget, paused, dropped)
     for (const [i, offset] of [0,4,9].entries()) {
