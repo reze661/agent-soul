@@ -22,12 +22,12 @@ export function page188(id, variant, afternoon) {
   return row && {id,title:row[1],text:row[afternoon && variant==='contrast' ? 3 : 2]}
 }
 
-export function seed188(space) {
+export function seed188(space,budget=2) {
   function must(result,expected) {
     if (result.status !== expected) throw Error('seed188 expected '+expected+', got '+result.status)
     return result
   }
-  must(space.configure({enabled:true,budget:2},START),'enabled')
+  must(space.configure({enabled:true,budget},START),'enabled')
   const {generation} = must(space.schedule({enabled:true,intervalMs:1000},START),'scheduled')
   must(space.setInquiry({enabled:true,limit:1},START),'enabled')
   for (const [i,[ref,value]] of scenes.entries()) {
