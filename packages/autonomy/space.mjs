@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { advanceRetention, checkRetention, retentionSchema } from '../core-memoryd/owner-retention.mjs'
+import { curiosityStore } from './curiosity.mjs'
 import { inquiryStore } from './inquiry.mjs'
 import { idleStore } from './idle.mjs'
 import { recoveryStore } from './recovery.mjs'
@@ -143,6 +144,7 @@ export function openSpace({ directory, soulId }) {
     }
   }
 
+  const curiosity = curiosityStore({ db, get, all, run, transaction, observations, clockRow, fullyReserved })
   const journal = journeyStore({ db, get, all, run, transaction,
     presence: (state,at) => windows.availability(state,at) })
   const inquiry = inquiryStore({ db, get, all, run, transaction, journal })
@@ -485,6 +487,6 @@ export function openSpace({ directory, soulId }) {
     decideIntent: intent.decideIntent, readIntent: intent.readIntent,
     clockState, wake, setInquiry, setReview, takeInquiry, finishInquiry, inquiries,
     takeReview, finishReview, reviewOnce, ...search.api, ...video.api, ...pieces.api, ...windows.api,
-    ...advice.api, ...journal.api, finishDay: inquiry.finishDay,
+    ...advice.api, ...journal.api, ...curiosity, finishDay: inquiry.finishDay,
     close: () => { windows.dispose(); db.close() } })
 }
