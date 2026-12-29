@@ -28,6 +28,8 @@ function healthy(db) {
 }
 function pin(cfg,old) {
   const {identity:i,binding,path}=ownerLocation(cfg)
+  const configuredAt=cfg?.channels?.onebot?.handoffAt
+  const handoffAt=Number.isSafeInteger(configuredAt)&&configuredAt>0?configuredAt:null
   need(old && i.ownerId===old.ownerId && i.selfId===old.selfId && old.ownerRef?.trim() &&
     old.character?.trim() && old.bindingVerified===true,'source mapping required')
   need(isAbsolute(old.path) && isAbsolute(old.queuePath) && lstatSync(old.path).isFile() &&
@@ -35,7 +37,7 @@ function pin(cfg,old) {
   const channel='private:'+i.ownerId
   const table='v2_'+hash('qq/v2/'+channel).slice(0,32)+'_open_loops'
   const origin=hash(JSON.stringify([binding,old.character,old.ownerRef,realpathSync(old.path),realpathSync(old.queuePath)]))
-  return {binding,path,i,channel,table,origin,old}
+  return {binding,path,i,channel,table,origin,old,handoffAt}
 }
 function checkStopped(cfg,p) {
   const c=cfg.channels.onebot
@@ -102,6 +104,7 @@ function transfer(src,dst,p) {
   const {i,binding,channel,old}=p
   const handoff=dst.prepare('SELECT id,binding FROM owner_handoff WHERE slot=1').get()
   const target=['onebot',i.selfId,'private',i.ownerId].join(':')
+  const sharedLanguage=/(?:我们一起|我和你|咱们|共同)/u
   const stats={facts:0,plans:0,quotes:0,tombstones:0,completed:0,unmappedTurns:0,excludedFacts:0,excludedPlans:0,closed:0}
   const map=new Map(), turns=new Map(), batches=new Map(), retired=new Set(), retiredIds=new Set()
   const newId=(kind,id)=>hash(JSON.stringify([binding,kind,String(id)]))
@@ -162,7 +165,11 @@ function transfer(src,dst,p) {
   for(const m of all.iterate(...args)){
     if(m.status!=='active'||m.invalid_reason!=null||m.superseded_by!=null||m.t_to!=null||
        !['normal','private'].includes(m.visibility)||retired.has(m.legacy_id)||retiredIds.has(m.id)||
-       (m.legacy_id!=null && !positive(m.legacy_id))||!m.content?.trim()||!positive(m.created_at)){
+       (m.legacy_id!=null && !positive(m.legacy_id))||!m.content?.trim()||!positive(m.created_at)||
+       m.kind!=='fact'||(m.about!=null&&String(m.about).trim()!=='')||
+       String(m.owner_id??'')===String(i.selfId)||String(m.owner_id??'').toLowerCase()==='self'||
+       ['shared','relationship','self'].includes(String(m.source_type??'').toLowerCase())||
+       sharedLanguage.test(String(m.content))){
       stats.excludedFacts++;continue
     }
     if(m.legacy_id!=null){
@@ -184,7 +191,8 @@ function transfer(src,dst,p) {
       }
       spans.push({id:msg.id,text:msg.content.slice(e.start,e.end),at:msg.at})
     }
-    if(invalid || new Set(spans.map(x=>x.id)).size>1){stats.excludedFacts++;continue}
+    // A derived or otherwise unquoted fact stays in the old source for review.
+    if(invalid || spans.length!==1 || spans[0].text!==m.content || new Set(spans.map(x=>x.id)).size>1){stats.excludedFacts++;continue}
     const id=newId('memory',m.id)
     const ref=batchFor(spans[0]?.id,'fact:'+m.id,m.created_at)
     dst.prepare("INSERT INTO memories(id,legacy_id,character,kind,content,keywords,owner_id,owner_ref,source_channel,source_channel_id,channel_id,visibility,importance,importance_raw,valence,status,source_type,t_from,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'onebot',?,?,'private',?,?,?,'active','migration',?,?,?)")
@@ -212,6 +220,7 @@ function transfer(src,dst,p) {
     const parent=map.get(r.source_memory_id)
     const msg=r.source_message_id==null?null:raw.get(r.source_message_id,channel)
     if(r.status!=='open'||!r.title?.trim()||!positive(r.created_at)||
+       (r.due_at!=null && (!Number.isSafeInteger(r.due_at) || r.due_at<=p.handoffAt))||
        (r.source_memory_id!=null && !parent) ||
        (r.source_message_id!=null && (!msg||typeof r.quote!=='string'||r.quote.length<2||r.quote.length>900||!msg.content.includes(r.quote))) ||
        (!msg&&!parent&&r.source!=='manual') || (msg&&parent&&parent.rawId!==msg.id)){
@@ -246,6 +255,7 @@ function checkReport(db,stats) {
 }
 export function stageOwner(cfg,old) {
   const p=pin(cfg,old)
+  p.handoffAt ??= Date.now()
   checkStopped(cfg,p)
   const src=source(p)
   let dst
@@ -259,8 +269,8 @@ export function stageOwner(cfg,old) {
     closeSync(openSync(p.path,'wx',0o600))
     dst=new DatabaseSync(p.path,{allowExtension:false})
     checkRetention(dst,p.path)
-    dst.exec("CREATE TABLE owner_handoff(slot INTEGER PRIMARY KEY CHECK(slot=1),id TEXT NOT NULL,binding TEXT NOT NULL,origin TEXT NOT NULL,state TEXT NOT NULL,source_hash TEXT,target_hash TEXT,report TEXT)")
-    dst.prepare("INSERT INTO owner_handoff(slot,id,binding,origin,state) VALUES(1,?,?,?,'building')").run(id,p.binding,p.origin)
+    dst.exec("CREATE TABLE owner_handoff(slot INTEGER PRIMARY KEY CHECK(slot=1),id TEXT NOT NULL,binding TEXT NOT NULL,origin TEXT NOT NULL,state TEXT NOT NULL,handoff_at INTEGER NOT NULL,source_hash TEXT,target_hash TEXT,report TEXT)")
+    dst.prepare("INSERT INTO owner_handoff(slot,id,binding,origin,state,handoff_at) VALUES(1,?,?,?,?,?)").run(id,p.binding,p.origin,'building',p.handoffAt)
     initializeOwnerDb(dst)
     return transaction(dst,()=>{
       dst.prepare('INSERT INTO owner_writer(slot,binding) VALUES(1,?)').run(p.binding)
@@ -292,6 +302,8 @@ export function transitionOwner(cfg,old,id,action) {
     return transaction(db,()=>{
       const row=db.prepare('SELECT * FROM owner_handoff WHERE slot=1').get()
       need(row && row.id===id && row.binding===p.binding && row.origin===p.origin && row.report,'wrong stage')
+      if (p.handoffAt!==null) need(row.handoff_at===p.handoffAt,'handoff time changed; rebuild in a fresh directory')
+      else p.handoffAt=row.handoff_at
       const writer=db.prepare('SELECT * FROM owner_writer WHERE slot=1').get()
       need(writer.binding===p.binding && writer.token===null,'writer not released')
       const report=JSON.parse(row.report)

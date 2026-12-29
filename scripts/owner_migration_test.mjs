@@ -28,11 +28,11 @@ function config(name) {
     legacyWriterStopped:true,ownerWriter:'agent-soul',sessionId:'one',revision:'r1'}}}
 }
 const key=n=>JSON.stringify(['2','private','10',String(n)])
-const rawText='保密前缀。我喜欢蓝色风筝。明天去公园放风筝。其余不搬。'
+const rawText='保密前缀。我喜欢蓝色风筝。明天去公园放风筝。我喜欢吃橘子。其余不搬。'
 const facts=[
   {legacyId:1,content:'我喜欢蓝色风筝',quote:'我喜欢蓝色风筝',messageId:1},
   {legacyId:2,content:'我以前住在松树旁边'},
-  {legacyId:3,content:'我喜欢吃橘子'},
+  {legacyId:3,content:'我喜欢吃橘子',quote:'我喜欢吃橘子',messageId:3},
   {legacyId:4,content:'群里的话不该搬',sourceChannelId:'group:10'},
   {legacyId:5,content:'另一个账号的资料',sourceChannelId:'private:11'},
   {legacyId:6,content:'这是其他人的话',quote:'其他人的话',messageId:2},
@@ -42,6 +42,7 @@ let writer,current
 const insertRaw=()=>{
   db.prepare("INSERT INTO raw_messages(id,channel,channel_id,is_self,content,at) VALUES(1,'qq','private:10',0,?,?)").run(rawText,at)
   db.prepare("INSERT INTO raw_messages(id,channel,channel_id,is_self,content,at) VALUES(2,'qq','private:11',0,'这是其他人的话',?)").run(at)
+  db.prepare("INSERT INTO raw_messages(id,channel,channel_id,is_self,content,at) VALUES(3,'qq','private:10',0,'我喜欢吃橘子',?)").run(at)
 }
 try {
   writeFileSync(queuePath,'')
@@ -75,7 +76,7 @@ try {
       const id='mem'+f.legacyId
       db.prepare("INSERT INTO memories(id,legacy_id,character,kind,content,owner_ref,source_channel,source_channel_id,created_at,updated_at) VALUES(?,?,'legacy','fact',?,?,'qq',?,?,?)").run(id,f.legacyId,f.content,f.ownerId??'sample',f.sourceChannelId??channel,at,at)
       if(f.quote){
-        const start=f.legacyId===1?rawText.indexOf(f.quote):2
+        const start=f.messageId===3?0:rawText.indexOf(f.quote)
         db.prepare("INSERT INTO memory_evidence(memory_id,message_id,start,end,resolved,relation) VALUES(?,?,?,?,1,'quote')").run(id,f.messageId,start,start+f.quote.length)
       }
     }
@@ -135,7 +136,7 @@ try {
   const version=db.prepare('PRAGMA data_version').get().data_version
   const clean=config('clean')
   const first=stageOwner(clean,old)
-  assert.deepEqual(first.report,{facts:2,plans:2,quotes:2,tombstones:1,completed:1,unmappedTurns:0,excludedFacts:2,excludedPlans:2,closed:1})
+  assert.deepEqual(first.report,{facts:2,plans:2,quotes:3,tombstones:1,completed:1,unmappedTurns:0,excludedFacts:2,excludedPlans:2,closed:1})
   db.exec("UPDATE raw_messages SET content='changed foreign row' WHERE id=2")
   // An empty correction table must not invalidate a staged database from before the extension.
   const correctionSchema='CREATE TABLE IF NOT EXISTS owner_corrections(memory_id TEXT PRIMARY KEY, content TEXT NOT NULL, created_at INTEGER NOT NULL, version INTEGER NOT NULL)'
@@ -164,7 +165,7 @@ try {
   assert.deepEqual(writer.pending([{input:key(77),output:key(88)}]),[])
   current=new DatabaseSync(file(use),{readOnly:true})
   assert.equal(current.prepare("SELECT count(*) n FROM raw_messages WHERE content LIKE '%保密前缀%' OR content LIKE '%其他人%'").get().n,0)
-  assert.equal(current.prepare('SELECT count(*) n FROM memory_evidence WHERE resolved=0').get().n,1)
+  assert.equal(current.prepare('SELECT count(*) n FROM memory_evidence WHERE resolved=0').get().n,0)
   assert.equal(current.prepare('SELECT count(*) n FROM memory_tombstones').get().n,1)
   // A valid older backup must not authorize the frozen primary after any revocation.
   // These two facts share a batch and timestamp, but have different input/output pairs.
