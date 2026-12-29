@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>肥鱼的一天 · 独立生活</title><style>/*STYLE*/</style></head>
+<body>
+<header><div class="bar">
+<button class="brand" data-go="home" aria-label="肥鱼的一天首页"><svg width="39" height="36" viewBox="0 0 44 40" aria-hidden="true"><path d="M3 20Q8 8 18 12C26 14 29 23 36 16Q32 9 42 8Q43 16 37 18C38 31 20 38 9 31Q1 27 3 20" fill="#397e89"/><path d="M9 26q9 7 20 0" stroke="#fff7e3" stroke-width="2.4" fill="none" stroke-linecap="round"/><circle cx="13" cy="20" r="1.7" fill="white"/><path d="M14 8Q13 4 9 5M16 8Q17 2 22 3" stroke="#397e89" fill="none" stroke-width="2" stroke-linecap="round"/></svg>肥鱼的一天</button>
+<nav aria-label="主导航" id="nav"></nav><button id="status" data-go="system"><i></i><span id="statusText">准备中</span></button>
+</div></header>
+<main>
+<div id="notice" role="status" hidden></div>
+<section class="cover" id="cover">
+<img id="q" alt="夕阳下的蓝色鲸鱼娘" src="<!--CHIBI-->"><img id="p" alt="夕阳下的拟人形态" hidden src="<!--PORTRAIT-->">
+<div class="date" id="date"></div><h1 id="headline">今天，先翻哪一页？</h1><p id="intro"></p>
+<div class="actions" id="controls"></div>
+<button id="switch" data-do="switch">切换形态</button>
+</section>
+<div id="strip"></div><div id="content"></div>
+<footer><span>小鱼的独立生活　·　本机原型 01</span><button data-go="model" id="env">本地规则 · 合成素材</button></footer>
+</main>
+<dialog id="modal" aria-labelledby="dialog-title"><div id="modalBody"></div><form method="dialog"><button class="close" autofocus value="close" aria-label="关闭" type="submit">×</button></form></dialog>
+<noscript>需要启用 JavaScript 才能运行这本手记。</noscript>
+<script>
+const Life=(()=>{/*ENGINE*/
+return {createLife,commandLife,advanceLife,viewLife}
+})()
+const icons=/*ICONS*/,navLabels=/*NAV*/
+/*APP*/
+</script></body></html>
