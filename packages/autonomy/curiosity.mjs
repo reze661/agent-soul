@@ -1,6 +1,7 @@
 // Explicit single-journey experiment. No timers, provider, delivery or I/O.
 // Every public call goes through the synthetic space's binding and write lock.
 import { randomUUID } from 'node:crypto'
+import { recallSchema, recallStore, page189 } from './recall.mjs'
 import { START, shelf188, page188 } from './curiosity-cards.mjs'
 import { validateProposal } from './inquiry.mjs'
 
@@ -56,6 +57,7 @@ const reflect = '你是知道自己是 AI 的大肥鱼。是否想给自己留�
 export function curiosityStore({db,get,all,run,transaction,observations,clockRow,fullyReserved}) {
   const has = name => !!get("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",name)
   const installed = () => has('shelf_story')
+  const usesRecall = () => has('shelf_recall')
   function rootFor(state) {
     const clock=clockRow()
     if (!state.enabled || !clock?.next_at || !has('inquiry_control') ||
@@ -89,7 +91,8 @@ export function curiosityStore({db,get,all,run,transaction,observations,clockRow
       events.push({stage,outcome})
       if (outcome==='read') {
         const page=JSON.parse(row.page)
-        if (JSON.stringify(page188(page.id,story.variant,stage==='afternoon'))!==row.page)
+        const expected=['free','after'].includes(stage) ? page189(page.id) : page188(page.id,story.variant,stage==='afternoon')
+        if (JSON.stringify(expected)!==row.page)
           throw Error('shelf page changed')
         reads.push(page)
       } else if (outcome==='noted') {
@@ -100,7 +103,7 @@ export function curiosityStore({db,get,all,run,transaction,observations,clockRow
     }
     return {story,events,memory:{question:root.question,citations:root.citations,reads,notes}}
   }
-  function start188(variant,now) {
+  function start(variant,now,recall) {
     if (!['baseline','contrast'].includes(variant)) return status('rejected')
     return transaction(now,state=>{
       if (installed()) return status('existing')
@@ -108,6 +111,7 @@ export function curiosityStore({db,get,all,run,transaction,observations,clockRow
       if (!root || fullyReserved(state)) return status('empty')
       db.exec(schema)
       run('INSERT INTO shelf_story VALUES(1,?,?,?,?,0)',root.id,variant,state.policy,root.generation)
+      if (recall) db.exec(recallSchema)
       return status('ready')
     })
   }
@@ -121,6 +125,7 @@ export function curiosityStore({db,get,all,run,transaction,observations,clockRow
       expire(at)
       const i=due.findLastIndex(t=>at>=t)
       const stage=stages[i]
+      if (stage==='tomorrow' && usesRecall()) return status('empty')
       if (i<0 || at>=due[i]+120000 || get('SELECT 1 FROM shelf_steps WHERE stage=?',stage)) return status('empty')
       const {memory}=snap
       const evening=stage==='evening'
@@ -139,7 +144,7 @@ export function curiosityStore({db,get,all,run,transaction,observations,clockRow
       if (!snap || snap.story.dropped || typeof token!=='string') return status('stale')
       expire(at)
       const row=get("SELECT stage FROM shelf_steps WHERE token=? AND outcome='issued'",token)
-      if (!row) return status('stale')
+      if (!row || !stages.includes(row.stage)) return status('stale')
       const {stage}=row
       const settle=(outcome,page=null,note=null)=>{
         run('UPDATE shelf_steps SET token=NULL,outcome=?,page=?,note=? WHERE stage=?',
@@ -188,5 +193,7 @@ export function curiosityStore({db,get,all,run,transaction,observations,clockRow
       return {status:'preview',entries:[{title:snap.memory.reads[0].title,quote:note.quote}]}
     })
   }
-  return {start188,prepare188,finish188,state188,preview188}
+  const recall=recallStore({get,run,transaction,snapshot,enabled:usesRecall,expire,fullyReserved,parse:parse188})
+  return {start188:(variant,now)=>start(variant,now,false),prepare188,finish188,state188,preview188,
+    start189:(variant,now)=>start(variant,now,true),...recall}
 }
