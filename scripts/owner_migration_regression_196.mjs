@@ -1,77 +1,131 @@
-// 196 migration boundary regression. Synthetic SQLite only.
+// Synthetic SQLite only. Test each decision against the same valid private quote.
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { ensureMemorydSchema } from '../packages/core-memoryd/schema.mjs'
 import { stageOwner, transitionOwner } from '../packages/core-memoryd/owner-migration.mjs'
-import { ownerLocation } from '../packages/core-memoryd/owner-writer.mjs'
+import { ownerLocation, openWriter } from '../packages/core-memoryd/owner-writer.mjs'
 
 const root=mkdtempSync(join(tmpdir(),'owner-migration-196-'))
-const now=1_800_000_000_000
-const day=86_400_000
-const channel='private:10'
+const now=1_800_000_000_000, at=now-1000, channel='private:10'
 const hash=x=>createHash('sha256').update(x).digest('hex')
 const tag='v2_'+hash('qq/v2/'+channel).slice(0,32)+'_open_loops'
-const cfg={paths:{dataDir:join(root,'native')},persona:{characterId:'target',ownerId:'owner'},channels:{onebot:{
-  selfId:'2',ownerId:'10',enabled:true,paused:true,deliveryEnabled:false,backfill:false,
-  legacyWriterStopped:true,ownerWriter:'agent-soul',sessionId:'synthetic',revision:'r196',handoffAt:now
-}}}
-mkdirSync(cfg.paths.dataDir)
-const oldPath=join(root,'old.sqlite'), queuePath=join(root,'queue.jsonl')
-writeFileSync(queuePath,'')
-const old={path:oldPath,queuePath,ownerId:'10',selfId:'2',character:'legacy',ownerRef:'sample',bindingVerified:true}
-try {
-  const db=new DatabaseSync(oldPath)
+const old={path:join(root,'old.db'),queuePath:join(root,'queue'),ownerId:'10',selfId:'2',
+  character:'legacy',ownerRef:'sample',bindingVerified:true}
+const literal='我喜欢蓝色风筝'
+const cases=[
+  {text:literal,accept:true,raw:'🪁旧页。'+literal+'。另一个话题。'},
+  {text:'我喜欢《我们一起走》这本书',accept:true,owner:'sample'},
+  {text:'我会折银色纸船',accept:true,about:'owner',owner:'10'},
+  {text:'书架旁挂着琥珀风铃',accept:true,subject:'owner'},
+  {text:'我们一起画过小船',about:'owner'}, {text:'你陪我写的那张卡片'},
+  {text:'我喜欢和你一起散步'}, {text:'我俩以前在码头等过雨'},
+  {text:'那天在海边画了小船'}, {text:'我们说好周末去露营'},
+  {about:'relationship'}, {subject:'self'}, {about:'owner',subject:'shared'},
+  {owner:'SeLf'}, {owner:'2'}, {owner:'11'}, {source:'shared'}, {kind:'event'},
+  {proof:'none'}, {proof:'derived'}, {proof:'mixed'}, {proof:'duplicate'},
+  {proof:'past-end'}, {proof:'unresolved'}, {evidence:'我喜欢纸灯'}, {self:1},
+  {room:'private:11'}, {raw:'她说'+literal}, {raw:literal+'吗？'}, {raw:'我喜欢蓝色纸船'}
+]
+function withDb(path,fn,readOnly=false){
+  const db=new DatabaseSync(path,{readOnly})
+  try{return fn(db)}finally{db.close()}
+}
+function seed(db){
   ensureMemorydSchema(db)
-  db.exec('ALTER TABLE memory_tombstones RENAME COLUMN created_at TO at')
-  db.exec('ALTER TABLE open_loops RENAME TO '+tag)
-  db.exec('CREATE TABLE qq_turns(turn_key TEXT PRIMARY KEY,user_id TEXT,message_id TEXT,user_at INTEGER,user_raw_id INTEGER,status TEXT,assistant_at INTEGER,created_at INTEGER,updated_at INTEGER)')
-  const raw='我喜欢蓝色风筝。明天去公园放风筝。'
-  db.prepare("INSERT INTO raw_messages(id,channel,channel_id,is_self,content,at) VALUES(1,'qq',?,0,?,?)").run(channel,'我喜欢蓝色风筝',now-1000)
-  db.prepare("INSERT INTO raw_messages(id,channel,channel_id,is_self,content,at) VALUES(3,'qq',?,0,?,?)").run(channel,'我们一起画过橙色的小船',now-1000)
-  db.prepare("INSERT INTO raw_messages(id,channel,channel_id,is_self,content,at) VALUES(4,'qq',?,0,?,?)").run(channel,'她喜欢旧唱片',now-1000)
-  db.prepare("INSERT INTO raw_messages(id,channel,channel_id,is_self,content,at) VALUES(5,'qq',?,0,?,?)").run(channel,'这是原句',now-1000)
-  const add=(id,kind,text,about=null)=>db.prepare("INSERT INTO memories(id,legacy_id,character,kind,content,owner_ref,source_channel,source_channel_id,created_at,updated_at,about) VALUES(?,?,?,?,?,'sample','qq',?,?,?,?)").run(id,Number(id.slice(1)),'legacy',kind,text,channel,now-1000,now-1000,about)
-  add('f1','fact','我喜欢蓝色风筝')
-  db.prepare("INSERT INTO memory_evidence(memory_id,message_id,start,end,resolved,relation) VALUES('f1',1,0,7,1,'quote')").run()
-  add('f2','fact','我以前住在松树旁边')
-  db.prepare("INSERT INTO memory_evidence(memory_id,relation,resolved) VALUES('f2','derived',0)").run()
-  add('f3','event','我们一起画过橙色的小船','relationship')
-  db.prepare("INSERT INTO memory_evidence(memory_id,message_id,start,end,resolved,relation) VALUES('f3',3,0,11,1,'quote')").run()
-  add('f4','fact','她喜欢旧唱片','self')
-  db.prepare("INSERT INTO memory_evidence(memory_id,message_id,start,end,resolved,relation) VALUES('f4',4,0,6,1,'quote')").run()
-  add('f5','fact','不匹配的结论')
-  db.prepare("INSERT INTO memory_evidence(memory_id,message_id,start,end,resolved,relation) VALUES('f5',5,0,4,1,'quote')").run()
-  db.prepare("UPDATE memories SET source_type='shared' WHERE id='f3'").run()
-  db.prepare("UPDATE memories SET owner_id='self' WHERE id='f4'").run()
-  db.prepare("INSERT INTO qq_turns VALUES('turn1','10','101',?,1,'done',?,?,?)").run(now-1000,now-1000,now-1000,now-1000)
-  const plan=(id,title,due)=>db.prepare('INSERT INTO '+tag+' (id,title,status,source_channel_id,source_memory_id,source_message_id,quote,source,due_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(id,title,'open',channel,'f1',1,'我喜欢蓝色风筝','reflect',due,now-1000,now-1000)
-  plan('future','未来去公园',now+day)
-  plan('expired','已经过期的约定',now-1)
-  plan('invalid','无效时间约定','not-a-time')
-  db.close()
-  const staged=stageOwner(cfg,old)
-  assert.equal(staged.state,'staged')
-  assert.deepEqual(staged.report,{facts:1,plans:1,quotes:2,tombstones:0,completed:1,unmappedTurns:0,excludedFacts:4,excludedPlans:2,closed:0})
+  db.exec('ALTER TABLE memory_tombstones RENAME COLUMN created_at TO at; ALTER TABLE open_loops RENAME TO '+tag+
+    '; ALTER TABLE memories ADD COLUMN subject TEXT; CREATE TABLE qq_turns(turn_key TEXT PRIMARY KEY,user_id TEXT,message_id TEXT,user_at INTEGER,user_raw_id INTEGER,status TEXT)')
+  for(const [i,row] of cases.entries()){
+    const n=i+1,id='f'+n,text=row.text??literal,raw=row.raw??text,start=Math.max(0,raw.indexOf(text))
+    db.prepare("INSERT INTO raw_messages(id,channel,channel_id,is_self,content,at) VALUES(?,'qq',?,?,?,?)")
+      .run(n,row.room??channel,row.self??0,raw,at)
+    db.prepare("INSERT INTO memories(id,legacy_id,character,kind,content,owner_ref,source_channel,source_channel_id,visibility,created_at,updated_at,about,subject,owner_id,source_type,evidence) VALUES(?,?,'legacy',?,?,'sample','qq',?,'private',?,?,?,?,?,?,?)")
+      .run(id,n,row.kind??'fact',text,channel,at,at,row.about??null,row.subject??null,row.owner??'user:owner',row.source??'manual',row.evidence??null)
+    if(['derived','mixed'].includes(row.proof))
+      db.prepare("INSERT INTO memory_evidence(memory_id,relation,resolved) VALUES(?,'derived',0)").run(id)
+    if(['none','derived'].includes(row.proof))continue
+    const count=row.proof==='duplicate'?2:1
+    for(let k=0;k<count;k++)
+      db.prepare("INSERT INTO memory_evidence(memory_id,message_id,start,end,resolved,relation) VALUES(?,?,?,?,?,'quote')")
+        .run(id,n,start,start+text.length+Number(row.proof==='past-end'),Number(row.proof!=='unresolved'))
+  }
+  db.prepare("INSERT INTO qq_turns VALUES('turn1','10','101',?,1,'done')").run(at)
+  const plan=(title,due,parent='f1',status='open',reason=null)=>
+    db.prepare('INSERT INTO '+tag+' (id,title,status,source_channel_id,source_memory_id,source,due_at,created_at,updated_at,close_reason) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(title,title,status,channel,parent,'reflect',due,at,at,reason)
+  plan('已过期',now-1)
+  plan('刚好到期',now)
+  plan('仍有效',now+1)
+  plan('未定日期',null)
+  plan('时间无效','not-a-time')
+  plan('缺失来源',null,null)
+  plan('取消的旧时间',now+1000,'f1','closed')
+  plan('标记矛盾',now+1000,'f1','open','cancelled')
+  plan('改期后的时间',now+2000)
+  plan('依赖未通过的事实',now+1000,'f5')
+}
+function config(time){
+  const onebot={selfId:'2',ownerId:'10',enabled:true,paused:true,deliveryEnabled:false,backfill:false,
+    legacyWriterStopped:true,ownerWriter:'agent-soul',sessionId:'synthetic',revision:'r196'}
+  if(time!==undefined)onebot.handoffAt=time
+  return {paths:{dataDir:mkdtempSync(join(root,'new-'))},persona:{characterId:'target',ownerId:'owner'},channels:{onebot}}
+}
+const fingerprints=()=>[old.path,old.queuePath].map(f=>hash(readFileSync(f)))
+const realNow=Date.now
+let clock=now
+try {
+  Date.now=()=>clock
+  writeFileSync(old.queuePath,'')
+  withDb(old.path,seed)
+  const original=fingerprints()
+  for(const bad of [null,0,-1,1.5,'tomorrow',Infinity])assert.throws(()=>stageOwner(config(bad),old),/invalid handoff time/)
+  const cfg=config(now-100)
+  const {id,report}=stageOwner(cfg,old)
+  const accepted=cases.flatMap((row,i)=>row.accept?[i+1]:[])
+  assert.deepEqual(report,{facts:4,plans:3,quotes:4,tombstones:0,completed:1,unmappedTurns:0,excludedFacts:cases.length-4,excludedPlans:6,closed:1})
   const target=ownerLocation(cfg).path
-  const out=new DatabaseSync(target,{readOnly:true})
-  assert.equal(out.prepare("SELECT count(*) n FROM memories WHERE status='active' AND visibility='private'").get().n,1)
-  assert.equal(out.prepare("SELECT count(*) n FROM memories WHERE kind='event'").get().n,0)
-  assert.equal(out.prepare("SELECT count(*) n FROM open_loops WHERE status='open'").get().n,1)
-  assert.equal(out.prepare('SELECT title FROM open_loops').get().title,'未来去公园')
-  out.close()
-  cfg.channels.onebot.handoffAt=now+1000
-  assert.throws(()=>transitionOwner(cfg,old,staged.id,'activate'),/handoff time changed/)
-  cfg.channels.onebot.handoffAt=now
-  assert.equal(transitionOwner(cfg,old,staged.id,'activate').state,'active')
-  cfg.channels.onebot.handoffId=staged.id
-  const changed=new DatabaseSync(target)
-  changed.prepare("UPDATE memories SET content='synthetic new write' WHERE legacy_id=1").run()
-  changed.close()
-  assert.equal(transitionOwner(cfg,old,staged.id,'inspect').changed,true)
-  assert.throws(()=>transitionOwner(cfg,old,staged.id,'rollback'),/preserve and reconcile/)
-  console.log('PASS 196 quote gate, subject/kind gate, handoffAt expiry gate, and rollback guard')
-} finally { rmSync(root,{recursive:true,force:true}) }
+  withDb(target,db=>{
+    assert.deepEqual(db.prepare("SELECT legacy_id FROM memories WHERE status='active' AND visibility='private' ORDER BY legacy_id").all().map(r=>r.legacy_id),accepted)
+    assert.deepEqual(db.prepare('SELECT content FROM raw_messages ORDER BY id').all().map(r=>r.content),accepted.map(n=>cases[n-1].text))
+    assert.deepEqual(db.prepare("SELECT title FROM open_loops WHERE status='open' ORDER BY due_at").all().map(r=>r.title),['未定日期','仍有效','改期后的时间'])
+  },true)
+  assert.equal(transitionOwner(cfg,old,id,'activate').state,'active')
+  cfg.channels.onebot.handoffId=id
+  const writer=openWriter(cfg)
+  try {assert.deepEqual(writer.reader.read(cfg.channels.onebot,'蓝色风筝',now).memories,[literal])}
+  finally {writer.close()}
+  withDb(target,db=>db.exec("UPDATE memories SET content='new write' WHERE legacy_id=1"))
+  assert.equal(transitionOwner(cfg,old,id,'inspect').changed,true)
+  assert.throws(()=>transitionOwner(cfg,old,id,'rollback'),/preserve and reconcile/)
+  for(const supplied of [undefined,now]){
+    for(const delay of [1,2]){
+      clock=now
+      const trial=config(supplied),stage=stageOwner(trial,old)
+      clock+=delay
+      const move=action=>transitionOwner(trial,old,stage.id,action)
+      assert.throws(()=>move('activate'),/plan expired/)
+      assert.deepEqual(move('inspect'),{state:'staged',changed:false,report:stage.report})
+      assert.equal(move('rollback').state,'rolled-back')
+    }
+  }
+  clock=now
+  const explicit=config(now),cutoff=stageOwner(explicit,old)
+  explicit.channels.onebot.handoffAt=now+1
+  assert.throws(()=>transitionOwner(explicit,old,cutoff.id,'activate'),/plan expired/)
+  const later=config(now+1),stage=stageOwner(later,old)
+  assert.equal(stage.report.plans,2)
+  later.channels.onebot.handoffAt=now+2
+  assert.equal(transitionOwner(later,old,stage.id,'activate').state,'active')
+  const stale=config(now),previous=stageOwner(stale,old)
+  withDb(ownerLocation(stale).path,db=>db.exec('ALTER TABLE owner_handoff DROP COLUMN policy'))
+  assert.throws(()=>transitionOwner(stale,old,previous.id,'activate'),/outdated stage/)
+  assert.equal(transitionOwner(stale,old,previous.id,'rollback').state,'rolled-back')
+  assert.deepEqual(fingerprints(),original)
+  console.log('PASS 196 private quote and subject matrix, exact retrieval, plan expiry at both boundaries, unchanged source and rollback guards')
+} finally {
+  Date.now=realNow
+  rmSync(root,{recursive:true,force:true})
+}

@@ -56,6 +56,15 @@ function stage() {
   c.handoffId=batch.id
   transitionOwner(cfg,old,batch.id,'activate')
   cfg.paths.memorydDb=ownerLocation(cfg).path
+  // The importer must exclude the unquoted row. Separately emulate a weak
+  // row already in an older native store to keep the adapter's uncertainty test.
+  const target=new DatabaseSync(cfg.paths.memorydDb)
+  try {
+    assert.equal(batch.report.excludedFacts,1)
+    assert.equal(target.prepare('SELECT count(*) n FROM memories').get().n,0)
+    target.prepare("INSERT INTO memories(id,character,content,owner_id,owner_ref,source_channel,source_channel_id,visibility,source_type,created_at,updated_at) VALUES('previous','demo','有一架紫藤花','owner','owner','onebot','onebot:42:private:10','private','migration',?,?)").run(at,at)
+    target.prepare("INSERT INTO memory_evidence(memory_id,relation,resolved,created_at) VALUES('previous','derived',0,?)").run(at)
+  } finally {target.close()}
 }
 function review(text,decision='approve') {
   const item=inspectPlans(cfg,start).find(x=>x.text===text)

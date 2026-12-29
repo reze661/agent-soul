@@ -21,7 +21,7 @@ const meal = '明天中午去吃自助餐', movie = '明天下午去看电影', 
 const home = mkdtempSync(join(tmpdir(), 'offline-plan-review-'))
 const old = { path:join(home, 'legacy.db'), queuePath:join(home, 'empty-queue'),
   ownerId:'10', selfId:'42', character:'sample', ownerRef:'fixture', bindingVerified:true }
-const c = { enabled:true, selfId:'42', ownerId:'10', sessionId:'fixture', revision:'r1',
+const c = { handoffAt:now, enabled:true, selfId:'42', ownerId:'10', sessionId:'fixture', revision:'r1',
   paused:true, deliveryEnabled:false, legacyWriterStopped:true, ownerWriter:'agent-soul', backfill:false,
   readOwnerStore:true, allowOwnerContext:true, allowedPrivateUsers:['10'], initiative:{mode:'off', plans:true} }
 const cfg = { paths:{dataDir:join(home, 'target')}, persona:{characterId:'demo', ownerId:'owner'}, channels:{onebot:c} }
@@ -38,7 +38,7 @@ function legacy() {
     const tag = 'v2_' + createHash('sha256').update('qq/v2/private:10').digest('hex').slice(0,32) + '_open_loops'
     db.exec('ALTER TABLE memory_tombstones RENAME COLUMN created_at TO at; ALTER TABLE open_loops RENAME TO ' + tag +
       '; CREATE TABLE qq_turns(turn_key TEXT PRIMARY KEY,user_id TEXT,message_id TEXT,user_at INTEGER,user_raw_id INTEGER,status TEXT)')
-    db.prepare("INSERT INTO memories(id,legacy_id,character,content,owner_ref,source_channel,source_channel_id,created_at,updated_at) VALUES('m',1,'sample',?,'fixture','qq','private:10',?,?)")
+    db.prepare("INSERT INTO memories(id,legacy_id,character,content,about,owner_ref,source_channel,source_channel_id,created_at,updated_at) VALUES('m',1,'sample',?,'owner','fixture','qq','private:10',?,?)")
       .run(meal,at,at)
     db.prepare("INSERT INTO memory_evidence(memory_id,message_id,relation,resolved,start,end,created_at) VALUES('m',1,'quote',1,0,?,?)").run(meal.length,at)
     function add(n, title, {raw=title, mapped=true, source='reflect', kind='followup', time=due, status='open', channel='private:10'}={}) {
@@ -76,7 +76,9 @@ function withTarget(fn) {
 }
 const later = due + 7*hour
 const texts = (writer, binding=c, time=later) => writer.reader.due(binding,time).map(r=>r.text).sort()
+const realNow = Date.now
 try {
+  Date.now = () => now
   legacy()
   const batch = stageOwner(cfg, old)
   c.handoffId = batch.id
@@ -238,5 +240,6 @@ try {
   }
   console.log('PASS suspension invalidates a pending digest both before the first approval and after another item was approved')
 } finally {
+  Date.now = realNow
   rmSync(home,{recursive:true,force:true})
 }

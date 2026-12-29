@@ -77,6 +77,7 @@ function migrateFixture() {
       .run(migrated.text, migrated.at, migrated.at)
     src.prepare(`INSERT INTO memory_evidence(memory_id, message_id, start, end, resolved, relation)
         VALUES('hidden-5', 1, 0, ?, 1, 'quote')`).run(migrated.text.length)
+    src.exec("UPDATE memories SET about='owner'")
     // One plan has its own attested quote, the other only a parent memory.
     src.prepare(`INSERT INTO ${plans}(id, title, created_at, updated_at, source, source_channel_id,
         source_message_id, source_memory_id, quote, due_at)

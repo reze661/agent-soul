@@ -28,7 +28,7 @@ function config(name) {
     legacyWriterStopped:true,ownerWriter:'agent-soul',sessionId:'one',revision:'r1'}}}
 }
 const key=n=>JSON.stringify(['2','private','10',String(n)])
-const rawText='保密前缀。我喜欢蓝色风筝。明天去公园放风筝。我喜欢吃橘子。其余不搬。'
+const rawText='保密前缀。我喜欢蓝色风筝。明天去公园放风筝。其余不搬。'
 const facts=[
   {legacyId:1,content:'我喜欢蓝色风筝',quote:'我喜欢蓝色风筝',messageId:1},
   {legacyId:2,content:'我以前住在松树旁边'},
@@ -76,7 +76,7 @@ try {
       const id='mem'+f.legacyId
       db.prepare("INSERT INTO memories(id,legacy_id,character,kind,content,owner_ref,source_channel,source_channel_id,created_at,updated_at) VALUES(?,?,'legacy','fact',?,?,'qq',?,?,?)").run(id,f.legacyId,f.content,f.ownerId??'sample',f.sourceChannelId??channel,at,at)
       if(f.quote){
-        const start=f.messageId===3?0:rawText.indexOf(f.quote)
+        const start=f.messageId===1?rawText.indexOf(f.quote):f.messageId===2?2:0
         db.prepare("INSERT INTO memory_evidence(memory_id,message_id,start,end,resolved,relation) VALUES(?,?,?,?,1,'quote')").run(id,f.messageId,start,start+f.quote.length)
       }
     }
